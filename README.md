@@ -11,7 +11,21 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
-### Mac app · Mac 应用
+### Mac Preview · Mac 预览版
+
+For Apple silicon and macOS 13 or later, look for an asset ending in `-Preview-arm64.dmg` and the matching `.sha256` file. Compare the SHA-256 digest, open the disk image, drag **Novel-Studio Preview.app** into Applications, eject the disk and double-click the installed copy. Python is bundled.
+
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择文件名以 `-Preview-arm64.dmg` 结尾的镜像和同名 `.sha256` 校验文件。核对 SHA-256 后打开镜像，将 **Novel-Studio Preview.app** 拖入「应用程序」，推出镜像，双击已安装的副本。应用内置 Python。
+
+The preview is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, first check that you trust the download and its checksum. Where your Mac allows it, choose **System Settings → Privacy & Security → Open Anyway** after the first launch attempt, then confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
+
+预览版采用临时签名，未经 Apple 公证。如果 macOS 提示无法验证开发者，请先确认下载来源可信且校验值一致。首次尝试打开后，若系统允许，请在 **系统设置 → 隐私与安全性** 中选择 **仍要打开**，再确认打开。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
+
+Use **手动更新…** in the app menu to visit Releases. Download and verify a newer Preview DMG, save your edits, quit and replace the installed preview. Its shelf and settings persist in `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`. Use `.epubstudio` backups to move books between the Web, Preview and production shelves.
+
+通过应用菜单的 **手动更新…** 打开发布页。下载并核对版本更高的 Preview 镜像，保存书稿并退出，再替换已安装的预览版。预览版书架与设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`。在 Web、预览版和正式版书架间迁移作品，请使用 `.epubstudio` 项目备份。
+
+### Mac app with signed updates · 支持签名更新的 Mac 正式版
 
 On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v…-arm64.dmg` file. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
 

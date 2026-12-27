@@ -1,5 +1,11 @@
 ## Novel Studio · 合页
 
+When a release offers an Apple silicon **Preview** DMG, the app includes Python and supports macOS 13 or later. Verify the matching SHA-256, open the disk image, drag **Novel-Studio Preview.app** to Applications, eject and launch the installed copy. This ad hoc signed preview is unnotarized. If macOS cannot verify it and you trust the checked download, look for **Open Anyway** in **System Settings → Privacy & Security** after attempting to open it. Use **手动更新…** to find a newer preview, then save, quit and replace the app. [Apple’s instructions](https://support.apple.com/en-us/102445)
+
+如发布提供 Apple 芯片 **Preview** 镜像，应用内置 Python，支持 macOS 13 或更高版本。请核对同名 SHA-256 校验文件，打开镜像，将 **Novel-Studio Preview.app** 拖入「应用程序」，推出镜像后打开已安装的副本。预览版采用临时签名，未经 Apple 公证。如 macOS 无法验证应用，且你已确认下载来源和校验值可信，请在首次尝试打开后查看 **系统设置 → 隐私与安全性 → 仍要打开**。通过 **手动更新…** 查找新预览版，保存书稿并退出后替换应用。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
+
+### Mac edition with signed updates · 支持签名更新的 Mac 正式版
+
 The Mac edition for Apple silicon now bundles the editor and Python in a standalone window. Use **Novel Studio → 检查更新…** to review and install signed releases. Closing the update window defers installation. Pending book edits save before restart and the updated app returns to your shelf.
 
 Apple 芯片 Mac 版内置编辑器与 Python，使用独立窗口。选择 **Novel Studio → 检查更新…** 查看并安装签名版本。关闭更新窗口可稍后处理。重启前会保存待处理的书稿修改，更新后返回书架。
@@ -11,6 +17,8 @@ Look for the turning-page icon in Finder and the Dock. Choose **Agent 对话** f
 The native Mac shelf supports Finder import, search, multiple selection and recovery. Double-click to open a book, resize the chapter sidebar, then use the toolbar to preview, adjust typography and export. Press ⌘O to import, ⌘F to search, ⌘S to save and ⇧⌘E to review and export.
 
 Mac 原生书架支持访达导入、搜索、多选和恢复。双击打开作品，拖动调整卷章侧栏宽度，通过工具栏预览、排版和导出。按 ⌘O 导入，⌘F 查找，⌘S 保存，⇧⌘E 核对与导出。
+
+### Bookshelf and editor · 书架与编辑器
 
 Choose **合页 · 合并书籍** on the Mac shelf or **合并书籍** on the Web. Mix local files and saved books, reorder them, keep their individual styles or borrow one template, then preview the outline and create a single editable anthology. Review the included sources before saving your EPUB.
 

@@ -1,7 +1,31 @@
 import AppKit
+
+#if MANUAL_PREVIEW
+@MainActor final class Updates: NSObject {
+    static let menuTitle = "手动更新…"
+
+    @objc func check(_ sender: Any?) {
+        let version = Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String
+        let alert = NSAlert()
+        alert.messageText = "Novel Studio Preview \(version)"
+        alert.informativeText = """
+            预览版采用临时签名，未经 Apple 公证。\n
+            请在 GitHub Releases 查找更高版本的 Preview-arm64.dmg，核对 SHA-256，保存书稿并退出，再替换“应用程序”中的预览版。书架保存在应用外。
+            """
+        alert.addButton(withTitle: "打开发布页")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let releases = URL(string: "https://github.com/\(Release.repo)/releases")!
+        if !NSWorkspace.shared.open(releases) {
+            message("无法打开发布页", releases.absoluteString)
+        }
+    }
+}
+#else
 import Sparkle
 
 @MainActor final class Updates: NSObject, SPUUpdaterDelegate {
+    static let menuTitle = "检查更新…"
     private var controller: SPUStandardUpdaterController?
     private var checking = false
     private var base = ""
@@ -70,3 +94,4 @@ import Sparkle
         }
     }
 }
+#endif

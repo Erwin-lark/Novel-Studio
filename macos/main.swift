@@ -135,7 +135,7 @@ func message(_ title: String, _ text: String) {
         let app = submenu("Novel Studio")
         app.addItem(withTitle: "关于 Novel Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         studio.add("settings", to: app, key: ",")
-        app.addItem(withTitle: "检查更新…", action: #selector(Updates.check(_:)), keyEquivalent: "").target = updates
+        app.addItem(withTitle: Updates.menuTitle, action: #selector(Updates.check(_:)), keyEquivalent: "").target = updates
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Novel Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Novel Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
