@@ -26,9 +26,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑书架 to select one or more projects and move them to recent deletion; restore them from the completion prompt. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑书架」可多选项目并移入最近删除，完成提示中可撤销恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 

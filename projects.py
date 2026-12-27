@@ -145,6 +145,32 @@ class Projects:
                     continue
             return sorted(result, key=lambda s: s["updated"], reverse=True)
 
+    def remove_to_trash(self, project_id):
+        """Hide one project by its opaque identity; keep it recoverable on disk."""
+        with self.lock:
+            source = self.directory(project_id)
+            if not (source / "project.json").is_file():
+                raise BookError("项目不存在或已删除。")
+            trash = self.root / ".trash"
+            trash.mkdir(mode=0o700, exist_ok=True)
+            target = trash / project_id
+            if target.exists():
+                raise BookError("此项目已有待恢复的删除记录，请先恢复后重试。")
+            source.rename(target)
+            self.report_cache.pop(project_id, None)
+            return {"id": project_id}
+
+    def restore_from_trash(self, project_id):
+        with self.lock:
+            trash = self.root / ".trash" / project_id
+            target = self.directory(project_id)
+            if not (trash / "project.json").is_file():
+                raise BookError("恢复记录不存在或已恢复。")
+            if target.exists():
+                raise BookError("书架上已有此项目，无法覆盖。")
+            trash.rename(target)
+            return self.get(project_id)
+
     def catalog(self, project_id, source_id):
         if not re.fullmatch(r"b[a-f0-9]{16}", source_id):
             raise BookError("无效来源编号。")

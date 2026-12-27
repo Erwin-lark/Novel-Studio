@@ -218,3 +218,17 @@ class MigrationTests(unittest.TestCase):
         page = self.action('preview', chapter=info['chapters'][0]['id']).decode()
         self.assertIn('body hr, body .studio-divider { width: 35%', page)
         self.assertIn('class="studio-divider">***', page)
+
+    def test_shelf_removal_is_identity_scoped_persistent_and_reversible(self):
+        one = self.shelf.create_from_txt('正文甲'.encode(), 'same.txt')
+        two = self.shelf.create_from_txt('正文乙'.encode(), 'same.txt')
+        source_files = fingerprint(self.shelf.directory(one['id']))
+        removed = self.shelf.remove_to_trash(one['id'])
+        self.assertEqual(removed['id'], one['id'])
+        self.assertEqual([item['id'] for item in self.shelf.list()], [two['id']])
+        self.assertEqual(source_files, fingerprint(self.shelf.root / '.trash' / one['id']))
+        with self.assertRaisesRegex(BookError, '不存在'):
+            self.shelf.remove_to_trash(one['id'])
+        restored = self.shelf.restore_from_trash(one['id'])
+        self.assertEqual(restored['id'], one['id'])
+        self.assertEqual({item['id'] for item in self.shelf.list()}, {one['id'], two['id']})

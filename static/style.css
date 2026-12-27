@@ -373,6 +373,7 @@ header {
   gap: 36px clamp(20px, 3.6vw, 48px);
 }
 .book {
+  position: relative;
   border: 0;
   border-radius: 3px;
   display: flex;
@@ -383,6 +384,32 @@ header {
   text-align: left;
   justify-content: flex-start;
 }
+.book.selected { outline: 2px solid var(--accent); outline-offset: 5px; }
+.shelfMark {
+  position: absolute;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  margin: 8px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: white;
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: 0 1px 5px #19244136;
+}
+.shelfActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -12px 0 22px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: white;
+}
+.dangerButton { color: #9c2828; border-color: #b94b4b; background: #fff8f7; }
 .bookMeta {
   display: flex;
   flex-direction: column;

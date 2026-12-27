@@ -268,6 +268,13 @@ class Handler(BaseHTTPRequestHandler):
         project_id = parts[2]
         action = "/".join(parts[3:])
         projects = self.server.projects
+        if action in {"remove", "restore"} and method == "POST":
+            body = self.body()
+            if action == "remove":
+                self.reply(projects.remove_to_trash(project_id))
+            else:
+                self.reply(projects.restore_from_trash(project_id))
+            return
         if method == "GET":
             if not action:
                 self.reply(projects.get(project_id))
