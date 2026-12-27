@@ -156,6 +156,9 @@ def prepare(directory, signing):
         if name.endswith('.py') or name.startswith('web/') or name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
             shutil.copyfile(ROOT / name, studio / name)
     shutil.copyfile(ROOT / 'macos/serve.py', studio / 'serve.py')
+    for suffix, target in [('js', 'app.js'), ('css', 'style.css')]:
+        with (studio / 'web/static' / target).open('ab') as output:
+            output.write(b'\n' + (ROOT / 'macos' / ('studio.' + suffix)).read_bytes())
     make_icon(directory, resources)
     unpack(directory, 'CPython.tar.zst', PYTHON,
            '6ad47cac88184b0b23167ac7554c3a11f73f455c0df8420f4c32ec18a992759a',
@@ -196,6 +199,12 @@ def metadata(tag, commit, signing, local):
                 SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
                 SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
                 SUSignedFeedFailureExpirationInterval=0, StudioCommit=commit)
+    info['CFBundleDocumentTypes'] = [dict(CFBundleTypeName='Novel Studio import', CFBundleTypeRole='Viewer',
+                                          LSHandlerRank='Alternate', LSItemContentTypes=[
+                                              'public.plain-text', 'org.idpf.epub-container', BUNDLE + '.project'])]
+    info['UTImportedTypeDeclarations'] = [dict(UTTypeIdentifier=BUNDLE + '.project',
+                                              UTTypeConformsTo=['public.data'],
+                                              UTTypeTagSpecification={'public.filename-extension': ['epubstudio']})]
     if local:
         info.update(CandidateOrigin=local, CFBundleName='Novel Studio Candidate')
     return info

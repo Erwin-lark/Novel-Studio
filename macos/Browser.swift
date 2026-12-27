@@ -1,9 +1,24 @@
 import AppKit
 import WebKit
 
+private final class Bridge: NSObject, WKScriptMessageHandler {
+    weak var owner: Browser?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let owner, let origin = owner.runtime?.url,
+              message.frameInfo.securityOrigin.host == origin.host,
+              message.frameInfo.securityOrigin.protocol == origin.scheme,
+              message.frameInfo.securityOrigin.port == origin.port,
+              let json = message.body as? String else { return }
+        owner.receive?(Data(json.utf8))
+    }
+}
+
 final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     let view: WKWebView
-    private var origin: URL?
+    fileprivate var runtime: Service.Runtime?
+    var receive: ((Data) -> Void)?
+    private let session = URLSession(configuration: .ephemeral)
+    private(set) var workingDirectory: URL?
     private var bootstrap: URL?
     private var destinations = [ObjectIdentifier: (temporary: URL, target: URL)]()
     private(set) var loaded = false
@@ -11,21 +26,63 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
 
     override init() {
         let configuration = WKWebViewConfiguration()
+        let bridge = Bridge()
+        configuration.userContentController.add(bridge, name: "studio")
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        bridge.owner = self
         view.uiDelegate = self
         view.navigationDelegate = self
         view.allowsBackForwardNavigationGestures = false
     }
 
     func connect(_ runtime: Service.Runtime) {
-        origin = runtime.url
+        self.runtime = runtime
         var url = URLComponents(url: runtime.url, resolvingAgainstBaseURL: false)!
         url.path = "/"
         url.queryItems = [URLQueryItem(name: "key", value: runtime.key)]
         bootstrap = url.url
         view.load(URLRequest(url: bootstrap!))
+    }
+
+    @MainActor func send(_ action: String, _ value: Any = "") async throws {
+        let result = try await view.callAsyncJavaScript("return await macStudio.send(action, value)",
+            arguments: ["action": action, "value": value], in: nil, contentWorld: .page)
+        if let reason = result as? String, !reason.isEmpty {
+            throw StudioError(reason: reason)
+        }
+    }
+
+    struct StudioError: LocalizedError {
+        let reason: String
+        var errorDescription: String? { reason }
+    }
+
+    func importFile(_ file: URL) async throws -> String {
+        let ext = file.pathExtension.lowercased()
+        guard let runtime, file.isFileURL, ["txt", "epub", "epubstudio"].contains(ext),
+              try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw StudioError(reason: "请选择 TXT、EPUB 或 .epubstudio 项目备份。")
+        }
+        var url = URLComponents(url: runtime.url, resolvingAgainstBaseURL: false)!
+        url.path = ext == "epubstudio" ? "/api/restore" : "/api/import"
+        url.queryItems = [URLQueryItem(name: "name", value: file.lastPathComponent)]
+        var request = URLRequest(url: url.url!, timeoutInterval: 180)
+        request.httpMethod = "POST"
+        request.setValue("epub_studio=" + runtime.key, forHTTPHeaderField: "Cookie")
+        request.setValue("1", forHTTPHeaderField: "X-Studio-Request")
+        let (data, response) = try await session.upload(for: request, fromFile: file)
+        struct Result: Decodable {
+            let id: String?
+            let error: String?
+        }
+        let result = try JSONDecoder().decode(Result.self, from: data)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let id = result.id else {
+            throw StudioError(reason: result.error ?? "请检查文件格式。")
+        }
+        workingDirectory = file.deletingLastPathComponent()
+        return id
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
@@ -53,7 +110,7 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let origin, let url = action.request.url else { decisionHandler(.cancel); return }
+        guard let origin = runtime?.url, let url = action.request.url else { decisionHandler(.cancel); return }
         let local = url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
         let blob = url.absoluteString.hasPrefix("blob:" + origin.absoluteString + "/")
         if action.shouldPerformDownload && action.sourceFrame.isMainFrame && (local || blob) {
@@ -69,6 +126,7 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard frame.isMainFrame, let window = view.window else { completionHandler(nil); return }
         let panel = NSOpenPanel()
+        if let workingDirectory { panel.directoryURL = workingDirectory }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
@@ -85,9 +143,11 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
             return
         }
         let panel = NSSavePanel()
+        if let workingDirectory { panel.directoryURL = workingDirectory }
         panel.nameFieldStringValue = (suggestedFilename as NSString).lastPathComponent
         panel.beginSheetModal(for: window) { [self] result in
             guard result == .OK, let target = panel.url else { completionHandler(nil); return }
+            workingDirectory = target.deletingLastPathComponent()
             let temporary = target.deletingLastPathComponent().appendingPathComponent(".\(UUID()).download")
             destinations[ObjectIdentifier(download)] = (temporary, target)
             completionHandler(temporary)

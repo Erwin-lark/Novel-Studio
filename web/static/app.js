@@ -70,7 +70,8 @@ const option = (value, label, current) =>
 const field = (label, id, value = "", type = "text") =>
   `<label>${label}<input type="${type}" id="${id}" value="${esc(value)}" autocomplete="off"></label>`;
 
-const small = matchMedia("(max-width: 1050px)");
+const small = matchMedia(window.webkit?.messageHandlers?.studio
+  ? "(max-width: 720px)" : "(max-width: 1050px)");
 let state,
   current,
   chapter,

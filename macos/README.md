@@ -4,6 +4,10 @@ Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git a
 
 在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游发行版获取 Sparkle 2.11.1 与 CPython 3.13.18，核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
 
+AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. A private service runs on an ephemeral loopback port and exits when the app closes its pipe.
+
+AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。本地服务使用随机回环端口，应用关闭管道时服务退出。
+
 ## Candidate rehearsal · 候选版演练
 
 Use a free high loopback port and a fresh output folder. Both ad hoc builds share a random candidate identifier, isolated Application Support directory and an ephemeral Ed25519 key pair. The private seed stays in memory and expires with this build process. The two apps trust only their pair's signed feed and images. Build a new pair to repeat from a clean shelf. Keep candidates local.
@@ -35,6 +39,10 @@ python3 -m http.server 61787 --bind 127.0.0.1 --directory dist/rehearsal/v1.2.1
 3. For failure cases stop the test server, or serve a disposable copy of the second directory with a byte changed in its XML or DMG. Check that retry works after restoring the original. Serve the first directory to the newer app to check downgrade refusal.
 
    测试失败路径时可停止测试服务器，或在第二版目录的副本中改动 XML 或 DMG 的一个字节。恢复原文件后重试。让新版读取第一版目录以检查拒绝降级。
+
+For UI regression testing, import an additional synthetic TXT with Finder and an EPUB using ⌘O. Search, select multiple books and restore them after removal. Double-click to edit, switch chapters, exercise undo and redo before and after saving, change a layout value, compare preview and export, and reopen the saved book. Check wide, narrow, light and dark windows and repeat after the update. Use a temporary destination for all exports.
+
+界面回归测试时，用访达另行导入模拟 TXT，再用 ⌘O 导入 EPUB。搜索、多选，删除后恢复。双击编辑，切换卷章，在保存前后分别撤销与重做。修改排版，比较预览和导出结果，重开已保存作品。检查宽窄窗口与深浅色，在更新后复查。所有导出均使用临时目录。
 
 ## Production channel · 正式通道
 

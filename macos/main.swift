@@ -8,8 +8,9 @@ func message(_ title: String, _ text: String) {
     alert.runModal()
 }
 
-@MainActor final class Application: NSObject, NSApplicationDelegate {
-    private let browser = Browser()
+@MainActor final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let studio = Studio()
+    private var browser: Browser { studio.browser }
     private let updates = Updates()
     private let service = Service()
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1220, height: 810),
@@ -22,13 +23,16 @@ func message(_ title: String, _ text: String) {
         makeMenu()
         window.isReleasedWhenClosed = false
         window.title = "合页 · Novel Studio"
-        window.minSize = NSSize(width: 660, height: 500)
+        window.minSize = NSSize(width: 600, height: 490)
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.delegate = self
+        studio.install(in: window)
+        window.setContentSize(NSSize(width: 1220, height: 770))
         if let screen = window.screen {
             window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
         }
         window.center()
         window.setFrameAutosaveName("Studio")
-        window.contentView = browser.view
         showWindow()
         service.onReady = browser.connect
         service.onFailure = { [weak self] reason in self?.failure(reason) }
@@ -44,6 +48,23 @@ func message(_ title: String, _ text: String) {
 
     @objc private func showWindow() { window.makeKeyAndOrderFront(nil) }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        studio.open(urls)
+        if window.contentViewController != nil { showWindow() }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if failed || !browser.loaded { return true }
+        guard !studio.busy, !exiting else { NSSound.beep(); return false }
+        Task {
+            do {
+                try await browser.send("save")
+                if !studio.busy && !exiting { sender.close() }
+            } catch { message("暂时无法关闭窗口", error.localizedDescription) }
+        }
+        return false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showWindow()
         return true
@@ -52,12 +73,17 @@ func message(_ title: String, _ text: String) {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if failed { return .terminateNow }
         guard !exiting else { return .terminateLater }
+        if studio.busy {
+            message("操作进行中", "请等待当前操作完成后再退出或重启。")
+            return .terminateCancel
+        }
         exiting = true
+        studio.terminating = true
         Task {
             if browser.loaded {
                 do {
                     let ready = try await browser.view.callAsyncJavaScript("""
-                        if (actionBusy || composing || transfer || $('modal').open) return "busy";
+                        if (actionBusy || composing || macStudio.composing || transfer || $('modal').open) return "busy";
                         document.body.inert = true;
                         try {
                             await save();
@@ -90,6 +116,7 @@ func message(_ title: String, _ text: String) {
 
     private func cancelTermination(explain: Bool = true) {
         exiting = false
+        studio.terminating = false
         browser.view.evaluateJavaScript("document.body.inert = false")
         NSApp.reply(toApplicationShouldTerminate: false)
         showWindow()
@@ -105,20 +132,51 @@ func message(_ title: String, _ text: String) {
         }
         let app = submenu("Novel Studio")
         app.addItem(withTitle: "关于 Novel Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        studio.add("settings", to: app, key: ",")
         app.addItem(withTitle: "检查更新…", action: #selector(Updates.check(_:)), keyEquivalent: "").target = updates
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Novel Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Novel Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = submenu("文件")
+        studio.add("import", to: file, key: "o")
+        studio.add("open", to: file)
+        studio.add("home", to: file, key: "l")
+        file.addItem(.separator())
+        for name in ["transfer", "web", "jobs", "add", "history"] { studio.add(name, to: file) }
+        file.addItem(.separator())
+        studio.add("save", to: file, key: "s")
+        studio.add("review", to: file, key: "e", modifiers: [.command, .shift])
+        file.addItem(.separator())
+        studio.add("remove", to: file, key: "\u{8}")
+        studio.add("restore", to: file)
+        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = submenu("编辑")
-        for (title, key, selector) in [("撤销", "z", "undo:"), ("重做", "Z", "redo:"), ("剪切", "x", "cut:"),
+        studio.add("undo", to: edit, key: "z")
+        studio.add("redo", to: edit, key: "z", modifiers: [.command, .shift])
+        edit.addItem(.separator())
+        for (title, key, selector) in [("剪切", "x", "cut:"),
                                        ("拷贝", "c", "copy:"), ("粘贴", "v", "paste:"), ("全选", "a", "selectAll:")] {
             edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
         }
+        studio.add("find", to: edit, key: "f")
+        edit.addItem(.separator())
+        studio.add("rename", to: edit)
+        studio.add("structure", to: edit)
+        let display = submenu("显示")
+        studio.add("sidebar", to: display, key: "s", modifiers: [.command, .control])
+        studio.add("preview", to: display, key: "p", modifiers: [.command, .shift])
+        for name in ["style", "info", "agent"] { studio.add(name, to: display) }
+        display.addItem(.separator())
+        studio.add("prev", to: display, key: "[")
+        studio.add("next", to: display, key: "]")
+        display.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.control, .command]
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windows.addItem(withTitle: "显示合页", action: #selector(showWindow), keyEquivalent: "1").target = self
         NSApp.windowsMenu = windows
+        studio.add("help", to: submenu("帮助"))
         NSApp.mainMenu = menu
     }
 }

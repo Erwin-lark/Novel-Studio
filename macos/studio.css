@@ -1,0 +1,37 @@
+/* AppKit supplies navigation, search and the window toolbar. */
+#home, .studioHeader, #left, #desk .tools, .rail, #work > .skip { display: none !important; }
+#work #desk { flex-direction: row; }
+#desk article { background: var(--paper); }
+#paper { padding: 0 28px 36px; }
+#page { max-width: 770px; background: transparent; box-shadow: none; padding: 54px 6% 72px; }
+#page p { color: var(--ink); }
+#page h1 { font-size: 28px; }
+#desk #right { width: 320px; flex: none; }
+#desk #right > .bar, #desk footer { min-height: 38px; padding: 2px 16px; }
+#desk footer { font: -apple-system-body; color: var(--dim); }
+#preview { margin-block: 8px; }
+#modal, #drawer, #details, #assistant, #right, .bar, footer, select, input, textarea {
+  background-color: var(--paper);
+}
+#modal, #drawer { color: var(--ink); }
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #ececf0; --dim: #bcbec7; --canvas: #1c1c1e; --paper: #242426;
+    --border: #444449; --input: #888892; --accent: #9dbeff; --tint: #31435c;
+    --error: #ffa7a5; --positive: #87ddac;
+  }
+  input::placeholder, textarea::placeholder { color: #aeafb7; }
+  button.primary { color: #fff; background: #275bb0; }
+  button.border, .example, #chat .inline select, .transfer .masterDrop {
+    background: var(--tint); color: var(--ink); border-color: var(--input);
+  }
+  #saveError, #warning { background: #4b2626; color: var(--error); }
+  .transferSteps [aria-current] span { background: #275bb0; }
+  button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
+  .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
+  #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools {
+    background-color: var(--canvas); color: var(--ink);
+  }
+  #preview, #transferPage { color-scheme: light; background-color: #fff; }
+}

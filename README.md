@@ -17,9 +17,13 @@ On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v
 
 在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择带 `Novel-Studio-v…-arm64.dmg` 的发行版。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
 
-Press ⌘S to save. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, then Control-click for actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
 
-按 ⌘S 保存。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
+按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息或制作助手，按 ⌘, 打开 Agent 设置。
+
+Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+
+按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 核对与导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
 
 The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **核对与导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
 
