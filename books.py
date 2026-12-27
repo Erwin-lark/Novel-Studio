@@ -926,9 +926,14 @@ class Renderer:
                     if first_heading:
                         el.tag = "{" + XHTML + "}" + sample["heading_tag"]
                         first_heading = False
-                    el.set("class", (sample["heading_class"] + " studio-title" + (" studio-group" if n["children"] else "")).strip())
-                elif sample.get('semantic') and scene_break(el):
-                    el.set('class', 'studio-divider')
+                    group = ' studio-group' if sample.get('semantic') and n['children'] else ''
+                    el.set("class", (sample["heading_class"] + " studio-title" + group).strip())
+                elif original_tag == 'hr' or scene_break(el):
+                    divider = sample.get('divider_class')
+                    if divider or sample.get('semantic'):
+                        el.set('class', ((divider or '') + ' studio-divider').strip())
+                    elif original_tag == 'p' and sample['p_class']:
+                        el.set('class', sample['p_class'])
                 elif original_tag == "p" and sample["p_class"]:
                     el.set("class", sample["p_class"])
             if part.text:

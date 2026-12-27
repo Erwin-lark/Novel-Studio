@@ -201,3 +201,20 @@ class MigrationTests(unittest.TestCase):
             self.action('remove')
             self.action('stage', 'b', '第二本'.encode(), name='二.txt')
         self.assertEqual(self.shelf.list(), [])
+
+    def test_template_and_migrated_preview_both_apply_divider(self):
+        from books import builtin_template_epub
+        raw = builtin_template_epub()
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            raw = replace_files(raw, {
+                'OEBPS/chapter.xhtml': z.read('OEBPS/chapter.xhtml').replace(b'</body>', b'<hr class="rule"/></body>'),
+                'OEBPS/style.css': z.read('OEBPS/style.css') + b' hr.rule {width:35%;border-top:1px solid #805631}'})
+        master = self.shelf.create_from_file(raw, 'master.epub')
+        master = self.shelf.upload(master['id'], raw, 'master.epub', 'template', master['revision'])
+        page = self.shelf.preview(master['id'], master['tree'][0]['id']).decode()
+        self.assertIn('class="rule studio-divider"', page)
+        self.start(project=master['id'])
+        info = self.action('stage', body='第一章 云\n多云。\n***\n放晴。'.encode(), name='test.txt')
+        page = self.action('preview', chapter=info['chapters'][0]['id']).decode()
+        self.assertIn('body hr, body .studio-divider { width: 35%', page)
+        self.assertIn('class="studio-divider">***', page)
