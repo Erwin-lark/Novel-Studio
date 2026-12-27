@@ -4,6 +4,10 @@ Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git a
 
 在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游发行版获取 Sparkle 2.11.1 与 CPython 3.13.18，核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
 
+The packager scales the transparent artwork in `macos/Studio.png` directly to standard 1× and 2× icon sizes, then assembles `Studio.icns` using iconutil. Check Finder and the Dock before and after updating. Verify **Agent 对话** from the library with zero, one and multiple selections and from a narrow editor. With an isolated gateway check settings return, scope, retry, proposal review, undo and switching books.
+
+打包工具将透明原稿 `macos/Studio.png` 直接缩放为标准 1× 和 2× 图标，用 iconutil 合成为 `Studio.icns`。升级前后在访达和程序坞检查图标。书架空选、单选、多选及窄窗编辑器都要测试 **Agent 对话**。用隔离网关验证设置返回、作用范围、重试、核对提案、撤销与切书。
+
 AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. A private service runs on an ephemeral loopback port and exits when the app closes its pipe.
 
 AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。本地服务使用随机回环端口，应用关闭管道时服务退出。

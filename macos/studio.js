@@ -7,6 +7,7 @@ const macStudio = (() => {
     prev: "上一章", next: "下一章", closePanel: "收起", reference: "参考", dismiss: "关闭",
   })) actionEl(action).append(label);
   $("chat").querySelector('[type="submit"]').append("发送");
+  panelNames.agent = "Agent 对话";
   $("location").classList.add("macLocation");
   $("desk").querySelector("article").prepend($("location"));
   function post(data) {
@@ -67,9 +68,10 @@ const macStudio = (() => {
     try {
       if (action === "undo" || action === "redo") {
         await historyAction(action);
-      } else if (action === "open") {
+      } else if (action === "open" || action === "openAgent") {
         await save();
         await open(await api("/projects/" + value));
+        if (action === "openAgent") await actions.agent();
       } else if (action === "bind") {
         await beginBinding(value);
       } else if (action === "moveNode") {

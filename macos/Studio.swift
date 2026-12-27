@@ -271,6 +271,41 @@ private struct Snapshot: Decodable {
 
     @objc private func doubleClick() { performCommand(library.trash ? "restore" : "open") }
 
+    private func openAgent() {
+        if editor {
+            view.window?.makeFirstResponder(browser.view)
+            run("agent")
+            return
+        }
+        let targets = library.agentTargets
+        if library.selection.count == 1 {
+            run("openAgent", targets[0].id)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "选择一本书开始 Agent 对话"
+        if targets.isEmpty {
+            alert.informativeText = library.search.isEmpty ? "先导入一本书，再选择要整理的章节。" : "没有匹配的书。请清空搜索或导入书籍。"
+            alert.addButton(withTitle: "导入书籍…")
+            alert.addButton(withTitle: "返回书架").keyEquivalent = "\u{1b}"
+            if alert.runModal() == .alertFirstButtonReturn { browse() }
+            return
+        }
+        alert.informativeText = "对话只作用于以下选中的一本书。核对建议后，再决定应用哪些修改。"
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 28))
+        picker.setAccessibilityLabel("目标书籍")
+        for (index, book) in targets.enumerated() {
+            let author = book.author.isEmpty ? "未填写作者" : book.author
+            picker.addItem(withTitle: "\(index + 1). \(book.title) · \(author) · \(book.chapters) 章")
+        }
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "开始对话")
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        if alert.runModal() == .alertFirstButtonReturn, targets.indices.contains(picker.indexOfSelectedItem) {
+            run("openAgent", targets[picker.indexOfSelectedItem].id)
+        }
+    }
+
     private func performCommand(_ name: String) {
         guard enabled(name) else { return }
         switch name {
@@ -283,6 +318,7 @@ private struct Snapshot: Decodable {
             view.window?.makeFirstResponder(sidebar.search)
             sidebar.search.selectText(nil)
         case "import": browse()
+        case "agent": openAgent()
         case "bind": run("bind", library.selection)
         case "open": run("open", library.selection[0])
         case "restore": run("restore", library.selection)
@@ -308,6 +344,7 @@ private struct Snapshot: Decodable {
         }
         guard !state.modal else { return false }
         switch name {
+        case "agent": return editor || !library.trash
         case "open": return !editor && !library.trash && library.table.numberOfSelectedRows == 1
         case "remove": return !editor && !library.trash && library.table.numberOfSelectedRows > 0 &&
             !(view.window?.firstResponder is NSTextView)
@@ -354,7 +391,7 @@ private struct Snapshot: Decodable {
         "bind": ("合页 · 合并书籍…", "books.vertical"),
         "transfer": ("排版迁移…", "doc.on.doc"), "web": ("网页采集…", "globe"), "jobs": ("采集记录…", "clock"),
         "preview": ("成书预览", "eye"), "review": ("核对与导出…", "square.and.arrow.up"),
-        "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("制作助手", "sparkles"),
+        "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("Agent 对话", "sparkles"),
         "structure": ("整理章节…", "list.bullet.indent"), "rename": ("修改章节标题…", "pencil"),
         "add": ("向当前书添加内容…", "text.badge.plus"), "history": ("本书采集记录…", "clock"),
         "undo": ("撤销", "arrow.uturn.backward"), "redo": ("重做", "arrow.uturn.forward"),
@@ -371,7 +408,7 @@ private struct Snapshot: Decodable {
     }
     private func configureControls() {
         let context = NSMenu()
-        for name in library.trash ? ["restore"] : ["open", "bind", "transfer", "remove"] { add(name, to: context) }
+        for name in library.trash ? ["restore"] : ["open", "agent", "bind", "transfer", "remove"] { add(name, to: context) }
         library.table.menu = context
         while !bar.items.isEmpty { bar.removeItem(at: bar.items.count - 1) }
         for identifier in toolbarDefaultItemIdentifiers(bar) { bar.insertItem(withItemIdentifier: identifier, at: bar.items.count) }
@@ -386,12 +423,12 @@ private struct Snapshot: Decodable {
         names.append(.flexibleSpace)
         let controls: [String]
         if editor {
-            controls = condensedBar ? ["structure", "preview", "review", "more"] :
+            controls = condensedBar ? ["preview", "agent", "review", "more"] :
                 ["undo", "redo", "add", "structure", "preview", "style", "info", "agent", "review", "more"]
         } else if library.trash {
             controls = ["home", "restore"]
         } else {
-            controls = ["web", "jobs", "import", "more"]
+            controls = ["web", "jobs", "agent", "import", "more"]
         }
         return names + controls.map { .init($0) }
     }
@@ -404,7 +441,7 @@ private struct Snapshot: Decodable {
             item.image = symbol("ellipsis.circle", item.label)
             let menu = NSMenu()
             var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "settings"]
-            if editor && condensedBar { extra = ["undo", "redo", "add", "style", "info", "agent"] + extra }
+            if editor && condensedBar { extra = ["undo", "redo", "add", "structure", "style", "info"] + extra }
             for action in extra { add(action, to: menu) }
             item.menu = menu
             item.showsIndicator = true
@@ -419,7 +456,7 @@ private struct Snapshot: Decodable {
         item.image = symbol(image, name)
         item.target = self
         item.action = #selector(toolbarAction)
-        if ["import", "review", "home", "preview"].contains(id.rawValue) { item.visibilityPriority = .high }
+        if ["import", "review", "home", "preview", "agent"].contains(id.rawValue) { item.visibilityPriority = .high }
         return item
     }
 }

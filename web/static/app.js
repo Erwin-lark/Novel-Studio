@@ -433,6 +433,7 @@ function setPane(name, opener) {
     showPanel(name);
     if (small.matches) openDrawer("right", opener);
     else if (opener) actionEl("closePanel").focus();
+    if (name === "agent") $("message").focus();
   } else opener?.focus();
 }
 async function changePane(name) {
@@ -520,10 +521,12 @@ function clearSelection() {
   scopeText();
 }
 function scopeText() {
-  $("scopeText").textContent =
-    $("scope").value === "book"
-      ? "全书 · " + chapters().length + " 章"
-      : node()?.title || "";
+  const target = $("scope").value === "book"
+    ? "全书 · " + chapters().length + " 章"
+    : node()?.title || "尚未选择章节";
+  const scope = $("scopeText");
+  scope.textContent = $("title").textContent + " · " + target;
+  scope.title = scope.textContent;
 }
 function locationBar() {
   const n = node(),
@@ -987,7 +990,8 @@ function rename() {
 }
 async function loadSettings() {
   settings = await api("/settings");
-  $("model").textContent = settings.model || "尚未连接模型";
+  $("model").textContent = settings.model || "尚未配置模型";
+  actionEl("settings", $("assistant")).innerHTML = icon("settings") + (settings.model ? "设置" : "配置模型…");
 }
 async function configure() {
   await loadSettings();
@@ -999,6 +1003,7 @@ async function configure() {
       field("模型名", "modelName", settings.model) +
       `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送请求时，模型会收到指令、范围内的目录及候选标题和站点提示。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>`,
   );
+  if (mode === "agent") origin = $("message");
   $("endpoint").placeholder = "https://api.example.org/v1";
   $("modelName").placeholder = "手动输入模型名";
   $("secret").autocomplete = "new-password";
@@ -1581,7 +1586,7 @@ const actions = {
   configure: () => configureSave(),
   test: () => configureSave(true),
   clearKey: () => configureSave(false, true),
-  reset: () => modal("清空制作助手设置？",
+  reset: () => modal("清空 Agent 设置？",
     "<p>将移除当前实例保存的接口、模型和密钥。已有书稿会保留。</p>" +
     '<div class="actions">' + button("settings", "返回设置") + button("confirmReset", "确认清空", "dangerButton") + '</div>'),
   confirmReset: async () => {

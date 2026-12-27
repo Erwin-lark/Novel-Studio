@@ -141,7 +141,7 @@ def make_icon(directory, resources):
         for scale in (1, 2):
             size = str(points * scale)
             suffix = '@2x' if scale == 2 else ''
-            command('sips', '-s', 'format', 'png', '-z', size, size, ROOT / 'web/static/favicon.svg',
+            command('sips', '-s', 'format', 'png', '-z', size, size, ROOT / 'macos/Studio.png',
                     '--out', iconset / f'icon_{points}x{points}{suffix}.png')
     command('iconutil', '-c', 'icns', iconset, '-o', resources / 'Studio.icns')
 

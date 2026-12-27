@@ -19,7 +19,11 @@ On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v
 
 Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, then Control-click for actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
 
-按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息或制作助手，按 ⌘, 打开 Agent 设置。
+按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息，按 ⌘, 打开 Agent 设置。
+
+Select one book and click **Agent 对话** on the shelf, or open it from the editor toolbar at any window width. With several books selected, choose one target. Use **配置模型…** to set the API address, optional key and model name. Saving returns to the input. Check the book and scope above it, send a request and compare each change before applying it. Use **撤销** to reverse it. Closing the panel returns to the manuscript. Opening another book clears the previous proposal.
+
+在书架选中一本书，点工具栏 **Agent 对话**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
 
 Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
 

@@ -114,6 +114,10 @@ private final class BookRow: NSTableCellView {
     var search = ""
     var selection: [String] { table.selectedRowIndexes.filter { rows.indices.contains($0) }.map { rows[$0].id } }
     var count: Int { rows.count }
+    var agentTargets: [Book] {
+        let selected = table.selectedRowIndexes
+        return selected.isEmpty ? rows : rows.indices.filter(selected.contains).map { rows[$0] }
+    }
 
     override init() {
         super.init()

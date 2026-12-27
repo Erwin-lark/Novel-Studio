@@ -4,6 +4,10 @@ The Mac edition for Apple silicon now bundles the editor and Python in a standal
 
 Apple 芯片 Mac 版内置编辑器与 Python，使用独立窗口。选择 **Novel Studio → 检查更新…** 查看并安装签名版本。关闭更新窗口可稍后处理。重启前会保存待处理的书稿修改，更新后返回书架。
 
+Look for the folded-page N in Finder and the Dock. Choose **Agent 对话** from the shelf or editor, including narrow windows. Pick a target, configure the model and review the proposed changes before applying them.
+
+在访达和程序坞认准折页 N 图标。书架和编辑器均可直接打开 **Agent 对话**，窄窗保留入口。选定目标书、配置模型，核对差异后再应用。
+
 The native Mac shelf supports Finder import, search, multiple selection and recovery. Double-click to open a book, resize the chapter sidebar, then use the toolbar to preview, adjust typography and export. Press ⌘O to import, ⌘F to search, ⌘S to save and ⇧⌘E to review and export.
 
 Mac 原生书架支持访达导入、搜索、多选和恢复。双击打开作品，拖动调整卷章侧栏宽度，通过工具栏预览、排版和导出。按 ⌘O 导入，⌘F 查找，⌘S 保存，⇧⌘E 核对与导出。

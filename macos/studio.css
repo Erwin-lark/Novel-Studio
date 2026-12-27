@@ -65,6 +65,12 @@
 #chat .inline select { min-width: 92px; flex: 1; }
 #chat .inline .spacer { display: none; }
 #thread, #proposalActions, #details { overflow-wrap: anywhere; }
+#scopeText { white-space: normal; overflow-wrap: anywhere; max-height: 3em; overflow-y: auto; }
+.gateway button { flex: none; }
+@media (prefers-color-scheme: dark) {
+  .diff .minus { background: #492b29; color: #ffc5bd; }
+  .diff .plus { background: #1d3c32; color: #a8efd4; }
+}
 #dialogbody h3 + small { display: block; margin-bottom: 10px; }
 #dialogbody > .inline { gap: 6px; }
 #dialogbody .actions { flex-wrap: wrap; }
