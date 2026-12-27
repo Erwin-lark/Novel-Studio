@@ -373,6 +373,10 @@ header {
   gap: 36px clamp(20px, 3.6vw, 48px);
 }
 .book {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  position: relative;
   border: 0;
   border-radius: 3px;
   display: flex;
@@ -382,6 +386,71 @@ header {
   padding: 0;
   text-align: left;
   justify-content: flex-start;
+}
+.book[aria-pressed="true"] .cover {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.shelfMark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--dim);
+  background: white;
+  color: white;
+}
+.book[aria-pressed="true"] .shelfMark {
+  background: var(--accent);
+  border-color: white;
+}
+.list .shelfMark {
+  position: static;
+  flex: none;
+}
+.shelfActions,
+.deletedRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.deletedRow > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dangerButton {
+  color: #9c2828;
+  border-color: #b94b4b;
+  background: #fff8f7;
+}
+.libraryTitle .shelfEdit {
+  color: var(--accent);
+  flex: none;
+  min-width: 48px;
+}
+@media (max-width: 580px) {
+  .libraryTitle h1#libraryTitle {
+    width: calc(100% - 64px);
+    margin: 0;
+  }
+  .shelfActions {
+    gap: 4px;
+    font-size: 14px;
+  }
+  .shelfActions button {
+    padding: 4px;
+    font-size: 14px;
+    min-height: 44px;
+  }
 }
 .bookMeta {
   display: flex;
@@ -2045,5 +2114,69 @@ progress {
   }
   #modal.transfer #dialogbody > .muted {
     margin-block: 8px;
+  }
+}
+
+.transferMode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  min-width: 0;
+}
+.transferMode label.transferCheck {
+  margin: 0;
+  font-size: 16px;
+}
+.transferMode input {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+}
+.masterIdentity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0;
+}
+.masterIdentity strong {
+  font: 700 21px/1.4 var(--serif);
+}
+.masterIdentity img {
+  width: 72px;
+  max-height: 104px;
+  object-fit: contain;
+}
+.pageRoles {
+  max-height: 26dvh;
+  overflow: auto;
+  padding: 4px;
+}
+.pageRoles label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.pageRoles select {
+  min-height: 44px;
+}
+.transferMaster > div,
+.transferTitle > span,
+#transferPreview,
+.masterIdentity > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#masterReview small {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 470px) {
+  .transferMode {
+    column-gap: 12px;
+  }
+  .transferMode label.transferCheck {
+    gap: 6px;
+    font-size: 15px;
   }
 }

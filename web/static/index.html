@@ -31,6 +31,7 @@
       <main class="newbook">
         <div class="libraryTitle">
           <h1 tabindex="-1" id="libraryTitle">我的书架</h1>
+          <button data-do="shelfEdit" class="shelfEdit">编辑</button>
           <span class="spacer"></span>
           <button data-do="transfer" data-icon="type" class="border">
             排版迁移
@@ -43,6 +44,13 @@
           </button>
         </div>
         <div id="lead"></div>
+        <div id="shelfActions" class="shelfActions" hidden>
+          <span id="selectedCount" role="status"></span>
+          <button data-do="shelfTrash">最近删除</button>
+          <span class="spacer"></span>
+          <button data-do="shelfClear">取消选择</button>
+          <button data-do="shelfDelete" class="dangerButton">删除所选</button>
+        </div>
         <div class="recent">
           <h2 id="results">全部书籍</h2>
           <span class="spacer"></span>

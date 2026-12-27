@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/api/migration/'):
             op = path.split('/')[-1]
             params = {k: v[0] for k, v in query.items()}
-            if (op in {'preview', 'download', 'archive'}) != (method == 'GET'):
+            if (op in {'preview', 'download', 'archive', 'cover'}) != (method == 'GET'):
                 raise BookError('无效的迁移请求。')
             payload = None
             if method == 'POST':
@@ -233,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             result = self.server.migrations.action(op, params, payload)
             if op == 'preview':
                 self.reply(result, media='application/xhtml+xml; charset=utf-8')
+            elif op == 'cover':
+                self.reply(result[0], media=result[1])
             elif op == 'download':
                 file, name = result
                 with file.open('rb') as stream:
@@ -247,7 +249,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(self.server.projects.create_from_file(self.body(True), query.get('name', [''])[0]))
             return
         if path == '/api/collections' and method == 'GET':
-            self.reply(self.server.jobs.list())
+            active = {book['id'] for book in self.server.projects.list()}
+            self.reply([j for j in self.server.jobs.list() if not j.get('project_id') or j['project_id'] in active])
+            return
+        if path == '/api/trash' and method == 'GET':
+            self.reply(self.server.projects.list(deleted=True))
             return
         if path == "/api/projects":
             if method == "GET":
@@ -268,6 +274,13 @@ class Handler(BaseHTTPRequestHandler):
         project_id = parts[2]
         action = "/".join(parts[3:])
         projects = self.server.projects
+        if action in {"remove", "restore"} and method == "POST":
+            body = self.body()
+            if action == "remove":
+                self.reply(projects.remove_to_trash(project_id, body.get('revision')))
+            else:
+                self.reply(projects.restore_from_trash(project_id))
+            return
         if method == "GET":
             if not action:
                 self.reply(projects.get(project_id))

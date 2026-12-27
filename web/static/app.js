@@ -84,6 +84,8 @@ let state,
   toastTimer,
   writing,
   books = [],
+  shelfEditing = false,
+  shelfSelection = new Set(),
   flattened = [],
   dirty = false,
   draft = false,
@@ -98,6 +100,9 @@ let state,
   composing = false,
   planDraft,
   suspended;
+let pendingShelfDelete = [],
+  pendingShelfRestore = [],
+  deletedBooks = [];
 const folded = new Set(),
   panelNames = { agent: "制作助手", style: "排版", info: "书籍信息" };
 const project = (path) => "/projects/" + state.id + (path ? "/" + path : "");
@@ -245,21 +250,95 @@ function shelf() {
   $("results").textContent =
     (q ? "搜索结果" : "全部书籍") + " · " + items.length;
   document.querySelector(".recent").hidden = !books.length;
-  $("lead").hidden = !!q;
+  $("lead").hidden = !!q || shelfEditing;
   const b = books[0];
   $("lead").innerHTML = b
     ? `<button class="resume" data-do="open" data-id="${esc(b.id)}"><span class="ribbon">${icon("bookmark")}最近编辑</span><strong>${esc(b.title)}</strong><span class="muted">${b.chapters} 章</span><span class="spacer"></span><span class="resumeAction">继续编辑 ${icon("arrow")}</span></button>`
     : `<div class="blank">${icon("library")}<h2>开始制作第一本书</h2><p>选择或拖入 TXT、EPUB 或项目备份，<br>也可以采集已获授权的网页。</p><button data-do="import" class="border">${icon("upload")}选择文件</button></div>`;
   $("shelf").innerHTML =
     items
-      .map(
-        (b) =>
-          `<button class="book" data-do="open" data-id="${esc(b.id)}" title="${esc(b.title)}"><div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong><small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`,
-      )
+      .map((b) => {
+        const selected = shelfSelection.has(b.id);
+        const mark = shelfEditing
+          ? '<span class="shelfMark" aria-hidden="true">' +
+            (selected ? icon("check") : "") +
+            "</span>"
+          : "";
+        return `<button class="book" data-do="${shelfEditing ? "shelfSelect" : "open"}" data-id="${esc(b.id)}" ${shelfEditing ? 'aria-pressed="' + selected + '"' : ""} title="${esc(b.title)}">
+      ${mark}<div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong>
+      <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章${shelfEditing ? " · " + esc(b.id.slice(0, 8)) : ""}</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`;
+      })
       .join("") ||
     (books.length
       ? '<p class="empty">找不到这本书，试试其他书名或作者。</p>'
       : "");
+  actionEl("shelfEdit").textContent = shelfEditing ? "完成" : "编辑";
+  $("shelfActions").hidden = !shelfEditing;
+  updateCount();
+}
+function updateCount() {
+  $("selectedCount").textContent = "已选 " + shelfSelection.size + " 本";
+  actionEl("shelfClear").disabled = actionEl("shelfDelete").disabled =
+    !shelfSelection.size;
+}
+function toggleShelf() {
+  shelfEditing = !shelfEditing;
+  shelfSelection.clear();
+  shelf();
+  actionEl("shelfEdit").focus();
+}
+function shelfLabel(b) {
+  return `${esc(b.title)} <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章 · ${esc(b.id.slice(0, 8))}</small>`;
+}
+async function changeShelf(items, restore) {
+  const operation = restore ? "restore" : "remove";
+  const version = dialogVersion;
+  let reason = "";
+  for (const b of items) {
+    try {
+      await api("/projects/" + b.id + "/" + operation, {
+        revision: b.revision,
+      });
+    } catch (e) {
+      reason = e.message;
+    }
+  }
+  // Reconcile lost responses with server state before offering to retry.
+  const [latest, jobs] = await Promise.all([
+    api("/projects"),
+    api("/collections"),
+  ]);
+  books = latest;
+  $("jobCount").textContent =
+    jobs.filter((j) => j.status === "running").length || "";
+  const live = new Map(books.map((b) => [b.id, b]));
+  const failed = items.filter((b) => live.has(b.id) !== restore);
+  shelfSelection = new Set([...shelfSelection].filter((id) => live.has(id)));
+  shelf();
+  if (version !== dialogVersion) return;
+  if (failed.length) {
+    const changed =
+      !restore && failed.some((b) => live.get(b.id).revision !== b.revision);
+    if (restore) pendingShelfRestore = failed;
+    else pendingShelfDelete = failed;
+    modal(
+      restore ? "恢复未完成" : "删除未完成",
+      `<p>${failed.length} 本未完成。${esc(reason)}</p><ul>${failed.map((b) => "<li>" + shelfLabel(b) + "</li>").join("")}</ul>
+      <div class="actions">${button("dismiss", "返回书架")}${changed ? "" : button(restore ? "shelfRestore" : "shelfConfirmDelete", "重试", "primary")}</div>`,
+    );
+    return;
+  }
+  origin = actionEl("shelfEdit");
+  if (restore) {
+    dismiss();
+    notify("已恢复 " + items.length + " 本书");
+  } else {
+    pendingShelfRestore = items;
+    modal(
+      "已移入最近删除",
+      `<p>已移出 ${items.length} 本书。稍后可从「编辑 → 最近删除」恢复。</p><div class="actions">${button("dismiss", "完成")}${button("shelfRestore", "撤销删除", "primary")}</div>`,
+    );
+  }
 }
 $("search").oninput = shelf;
 $("sort").onchange = shelf;
@@ -281,6 +360,8 @@ async function home() {
   $("home").hidden = false;
   $("work").hidden = true;
   document.title = "合页 · Novel Studio";
+  shelfEditing = false;
+  shelfSelection.clear();
   books = list;
   $("jobCount").textContent =
     jobs.filter((j) => j.status === "running").length || "";
@@ -1338,10 +1419,14 @@ async function download(kind) {
     backup ? undefined : { revision: state.revision },
     "blob",
   );
-  const name =
+  const title =
     state.metadata.title +
-    (state.edition || "") +
-    (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
+    (state.target_title ? " · " + state.target_title : "") +
+    (state.edition || "");
+  const name =
+    (new TextEncoder().encode(title).length > 220
+      ? Array.from(title).slice(0, 50).join("") + "-" + state.id.slice(0, 8)
+      : title) + (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
   saveBlob(blob, name);
   dismiss();
   notify("已生成 " + name);
@@ -1397,6 +1482,49 @@ async function perform(action, b) {
   }
 }
 const actions = {
+  shelfEdit: toggleShelf,
+  shelfSelect: (b) => {
+    const id = b.dataset.id;
+    if (shelfSelection.has(id)) shelfSelection.delete(id);
+    else shelfSelection.add(id);
+    b.setAttribute("aria-pressed", String(shelfSelection.has(id)));
+    b.querySelector(".shelfMark").innerHTML = shelfSelection.has(id)
+      ? icon("check")
+      : "";
+    updateCount();
+  },
+  shelfClear: () => {
+    shelfSelection.clear();
+    shelf();
+    actionEl("shelfEdit").focus();
+  },
+  shelfDelete: () => {
+    pendingShelfDelete = books.filter((b) => shelfSelection.has(b.id));
+    modal(
+      "删除书架项目",
+      `<p>将所选 ${pendingShelfDelete.length} 本书及草稿移入「最近删除」？</p>
+      <ul>${pendingShelfDelete.map((b) => "<li>" + shelfLabel(b) + "</li>").join("")}</ul>
+      <p class="muted">可以恢复。导入源文件和已导出的文件会保留。</p><div class="actions"><button data-do="dismiss" autofocus>取消</button>${button("shelfConfirmDelete", "移入最近删除", "dangerButton")}</div>`,
+    );
+  },
+  shelfConfirmDelete: () => changeShelf(pendingShelfDelete, false),
+  shelfRestore: () => changeShelf(pendingShelfRestore, true),
+  shelfTrash: async () => {
+    deletedBooks = await api("/trash");
+    modal(
+      "最近删除",
+      deletedBooks
+        .map(
+          (b) =>
+            `<div class="deletedRow"><div>${shelfLabel(b)}</div><button class="border" data-do="restoreOne" data-id="${esc(b.id)}">恢复</button></div>`,
+        )
+        .join("") || "<p>暂时没有删除的书。</p>",
+    );
+  },
+  restoreOne: (b) => {
+    pendingShelfRestore = deletedBooks.filter((book) => book.id === b.dataset.id);
+    return changeShelf(pendingShelfRestore, true);
+  },
   transfer: beginTransfer,
   ...transferActions,
   skipPage: () => $(preview ? "preview" : "page").focus(),
@@ -1618,6 +1746,8 @@ document.addEventListener("click", (e) => {
 });
 document.onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229 || $("modal").open) return;
+  if (!state && shelfEditing && e.key === "Escape" && !actionBusy)
+    toggleShelf();
   if (state && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     perform(save);

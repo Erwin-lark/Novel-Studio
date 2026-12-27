@@ -44,7 +44,7 @@ function beginTransfer() {
   transfer = { items: [], stop: false, serial: 0 };
   transferScreen(
     0,
-    `<h3>选择一本排版母版</h3><p class="muted">借用卷章标题、正文和分隔符的排版。每本目标书保留自己的内容与封面。</p>
+    `<h3>选择一本排版母版</h3><p class="muted">选定母版后，可完整套用或仅迁移样式。</p>
     <button class="masterDrop" data-do="masterFile">${icon("upload")}导入母版 EPUB</button>
     ${books.length ? `<h4>或从书架选择</h4><div class="transferShelf">${books.map((b, i) => `<button data-do="masterShelf" data-i="${i}"><span>${esc(b.title)}<small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small></span>${icon("right")}</button>`).join("")}</div>` : ""}
     <div class="actions">${button("dismiss", "取消")}</div>`,
@@ -68,16 +68,82 @@ async function readMaster(t, source) {
     transferScreen(
       0,
       `<div class="transferMaster"><span>母版</span><strong>${esc(info.title)}</strong>${button("restartTransfer", "重选", "")}</div>
-      <label>样式来源<select id="transferSample">${info.choices.map((o) => option(o.id, o.label, "0")).join("")}</select></label>
-      <label class="transferCheck"><input type="checkbox" id="ornaments">带入标题和分隔符的小型 PNG 装饰</label>
-      <p class="muted">选定的样式会用于每本目标书的所有章节。装饰图片可能带有图案或文字，请核对后使用。</p>
+      <fieldset class="transferMode"><legend>迁移方式</legend>
+        <label class="transferCheck"><input type="radio" name="mode" value="style" checked>仅迁移样式</label>
+        <label class="transferCheck"><input type="radio" name="mode" value="full">完整套用母版</label>
+      </fieldset>
+      <div id="styleOptions">
+        <p class="muted">保留目标书的封面和书籍资料，所有章节共用所选样式。</p>
+        <label>样式来源<select id="transferSample">${info.choices.map((o) => option(o.id, o.label, "0")).join("")}</select></label>
+        <label class="transferCheck"><input type="checkbox" id="ornaments">带入标题和分隔符的小型 PNG 装饰</label>
+      </div>
+      <div id="fullOptions" hidden>
+        <label ${info.fullSources.length === 1 ? "hidden" : ""}>母版来源<select id="fullSource">${info.fullSources.map((label, i) => option(String(i), label, "0")).join("")}</select></label>
+        <div id="masterReview" aria-live="polite"></div>
+      </div>
       <div class="actions">${button("dismiss", "取消")}${button("useMaster", "选择目标书籍 " + icon("arrow"), "primary")}</div>`,
     );
+    document.querySelector(".transferMode").onchange = () => reviewMaster(t);
+    $("fullSource").onchange = () => reviewMaster(t);
   } catch (e) {
     if (t === transfer) {
       beginTransfer();
       error(e);
     }
+  }
+}
+const roleNames = {
+  chapter: "章页版型",
+  volume: "卷页版型",
+  cover: "保留封面",
+  front: "保留前页",
+  back: "保留后页",
+  omit: "跳过",
+};
+async function reviewMaster(t) {
+  const full =
+    document.querySelector(".transferMode :checked").value === "full";
+  const panel = $("masterReview"),
+    next = actionEl("useMaster");
+  const version = (t.reviewVersion = (t.reviewVersion || 0) + 1);
+  $("styleOptions").hidden = full;
+  $("fullOptions").hidden = !full;
+  $("warning").textContent = "";
+  next.disabled = full;
+  t.full = full;
+  if (!full) return;
+  panel.textContent = "正在核对母版页面…";
+  const index = Number($("fullSource").value);
+  try {
+    const plan = await api(transferPath("inspect", t.batch), { index });
+    if (t !== transfer || version !== t.reviewVersion) return;
+    t.plan = plan;
+    t.index = index;
+    panel.innerHTML = `<div class="masterIdentity">
+        ${plan.thumbnail ? `<img alt="母版封面" src="${base}/api${transferPath("cover", t.batch, { index })}">` : ""}
+        <div><strong>${esc(plan.title)}</strong><small>${esc(plan.author || "未填写作者")} · ${plan.cover ? "沿用母版封面" : "母版未标注封面图"}</small></div>
+      </div><p>书名、作者、书籍资料和保留页来自母版。卷章、正文、插图和脚注来自目标书。</p>
+      <details><summary>核对页面用途 · ${plan.pages.length} 页</summary>
+        <p class="muted">保留页会复制整页内容。卷页和章页只取版式，按顺序循环套用。请检查自动识别结果。</p>
+        <div class="pageRoles">${plan.pages
+          .map(
+            (p) =>
+              `<label><span>${esc(p.label)}<small>${esc(p.path)}</small></span><select>${Object.entries(
+                roleNames,
+              )
+                .map(([key, label]) => option(key, label, p.role))
+                .join("")}</select></label>`,
+          )
+          .join("")}</div>
+      </details><small>${plan.warnings.map(esc).join(" ")}</small>`;
+    next.disabled = false;
+  } catch (e) {
+    if (t !== transfer || version !== t.reviewVersion) return;
+    panel.innerHTML =
+      '<p class="danger">' +
+      esc(e.message) +
+      "</p>" +
+      button("retryMaster", "重新读取");
   }
 }
 function masterLine(t) {
@@ -89,7 +155,7 @@ function targetPicker(t) {
   );
   transferScreen(
     1,
-    `${masterLine(t)}<h3>选择要套用版式的书</h3>
+    `${masterLine(t)}${t.warnings?.length ? `<p class="muted">${t.warnings.map(esc).join(" ")}</p>` : ""}<h3>选择要套用版式的书</h3>
     <button class="masterDrop" data-do="localTargets">${icon("plus")}选择本地文件，可多选</button>
     <p class="muted">TXT、EPUB、MOBI · 每本最多 100 MiB，每批最多 ${t.limit} 本。${t.mobi ? "" : "MOBI 需在运行合页的电脑上安装 Calibre，或设置 NOVEL_EBOOK_CONVERT 后重启。"}</p>
     ${available.length ? `<h4>从书架多选</h4><div class="transferShelf" id="transferShelf">${available.map((b) => `<label class="transferCheck"><input type="checkbox" value="${esc(b.id)}"><span>${esc(b.title)}<small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small></span></label>`).join("")}</div>` : ""}
@@ -108,7 +174,11 @@ function transferDone(t) {
 }
 function transferRow(it, i, t) {
   const name =
-    it.result?.title || it.info?.title || it.source.name || it.source.title;
+    it.result?.title ||
+    it.info?.target ||
+    it.info?.title ||
+    it.source.name ||
+    it.source.title;
   const status = it.result
     ? "已生成"
     : it.error
@@ -129,6 +199,7 @@ function transferRow(it, i, t) {
     ${it.info && !t.running ? `<button data-do="viewTarget" data-i="${i}" class="transferTitle" aria-pressed="${t.selected === it}">${content}</button>` : `<div class="transferTitle">${content}</div>`}
     <div class="transferOps"><span class="${it.error ? "danger" : it.result ? "success" : "muted"}">${status}</span>
     ${t.running ? "" : it.result ? op("editTransfer", "编辑") + op("getTransfer", "下载") : (it.error || !it.info ? op("retryTransfer", "重试") : "") + ((!t.confirmed || !it.info) && it.source instanceof File ? op("replaceTransfer", "重选") : "") + op("removeTarget", "移除")}</div>
+    ${it.info?.excluded?.length ? `<small>已替换目标附页 · ${it.info.excluded.map(esc).join("、")}</small>` : ""}
     ${it.error ? `<small class="danger">${esc(it.error)}</small>` : ""}</li>`;
 }
 function transferList(t, focusIndex) {
@@ -166,7 +237,7 @@ function showTransferPreview(t) {
     info.chapters.find((ch) => ch.text) || info.chapters.find((ch) => ch.body)
   ).id;
   const target = $("transferPreview");
-  target.innerHTML = `<strong>${esc(info.title)}</strong><select id="transferChapter" aria-label="预览章节">${info.chapters.map((ch) => option(ch.id, ch.title, it.chapter)).join("")}</select><iframe sandbox title="套用母版后的章节预览" id="transferPage"></iframe>`;
+  target.innerHTML = `<strong>${esc(info.title)}</strong>${t.full ? `<small>沿用母版资料 · 正文来自《${esc(info.target)}》${info.excluded.length ? " · 已排除目标附页「" + info.excluded.map(esc).join("、") + "」" : ""}</small>` : ""}<select id="transferChapter" aria-label="预览章节">${[...(info.pages || []), ...info.chapters].map((ch) => option(ch.id, ch.title, it.chapter)).join("")}</select><iframe sandbox title="套用母版后的章节预览" id="transferPage"></iframe>`;
   const render = () => {
     it.chapter = $("transferChapter").value;
     $("transferPage").src =
@@ -277,16 +348,31 @@ const transferActions = {
   useMaster: async () => {
     const t = transfer,
       sample = $("transferSample");
-    t.sampleName = sample.selectedOptions[0].text;
-    const info = await api(transferPath("choose", t.batch), {
-      sample: sample.value,
-      decorations: $("ornaments").checked,
-    });
+    const options = t.full
+      ? {
+          mode: "full",
+          index: t.index,
+          roles: all(".pageRoles select").map((s) => s.value),
+        }
+      : {
+          mode: "style",
+          sample: sample.value,
+          decorations: $("ornaments").checked,
+        };
+    const info = await api(transferPath("choose", t.batch), options);
+    t.sampleName = t.full
+      ? "完整套用母版 · " +
+        t.plan.title +
+        " · " +
+        (t.plan.author || "未填写作者")
+      : "仅迁移样式 · " + sample.selectedOptions[0].text;
+    t.warnings = info.warnings;
     if (t === transfer) {
       t.ornaments = info.ornaments;
       targetPicker(t);
     }
   },
+  retryMaster: () => reviewMaster(transfer),
   localTargets: () => chooseFiles(transfer),
   shelfTargets: () =>
     addTargets(

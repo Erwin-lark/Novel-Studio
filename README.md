@@ -31,9 +31,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -53,21 +53,33 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Transfer a layout · 排版迁移
 
-1. Choose **我的书架 → 排版迁移**. Pick a shelf project or a styled EPUB, then choose the project layout, a chapter override or an original style sample. The entire batch shares this sample. No Agent setup is needed.
+1. Choose **我的书架 → 排版迁移**. Pick a shelf project or a local EPUB. Choose **仅迁移样式** to apply a style sample and keep each target’s cover and metadata. Choose **完整套用母版** to use the master’s cover, publication pages and book details for the whole batch. Review the source, title, author and page roles before continuing. Both modes run locally without an Agent.
 
-   在 **我的书架 → 排版迁移** 选择书架项目或带排版的 EPUB，再选项目当前版式、单章设置或原书样式样本。整批共用一个样本，无需配置 Agent。
+   在 **我的书架 → 排版迁移** 选书架项目或本地 EPUB。选 **仅迁移样式**，可使用项目版式、单章设置或样式样本，保留目标书封面与资料。选 **完整套用母版**，整批沿用母版封面、附页和书籍资料。请先核对来源、书名、作者和每页用途。两种模式均在本机处理，无需配置 Agent。
 
 2. Select shelf books or local TXT, reflowable EPUB and unprotected MOBI files. Use **添加书籍** to mix sources. Select a title to preview its chapters. Remove entries or replace files. Check detected TXT headings. Text without headings stays in one section. Use **章节** in the new project to split or merge sections.
 
    勾选书架项目或多选本地 TXT、可重排 EPUB 和无 DRM 的 MOBI，可用 **添加书籍** 混合来源。点书名逐章预览，移除或重选文件。TXT 按标题识别卷章，未识别出标题时保留为一个正文节点。可在新书的 **章节** 工具中校对、分章和合并。
 
-3. Confirm once to create separate **迁移版** projects. Each keeps its own title, author, included chapters and resources. Repeated titles receive numbered shelf labels. Select **编辑**, **下载** or **下载全部 ZIP**. The ZIP contains a numbered EPUB per successful item. Download before closing the batch. For later changes, reopen the new project and export from **核对与导出**.
+3. Confirm once to create separate **迁移版** projects. Each has a unique project and publication ID. Full editions include the target title on the shelf. Repeated titles receive numbered labels. Select **编辑**, **下载** or **下载全部 ZIP**. The ZIP contains a numbered EPUB per successful item. Download before closing the batch. For later changes, reopen the new project and export from **核对与导出**.
 
-   一次确认逐本生成独立 **迁移版**，保留原书。每本新书沿用目标书名、作者、已纳入的章节和资源。同名版本在书架上自动编号。可逐本 **编辑** 或 **下载**，也可在关闭清单前 **下载全部 ZIP**。压缩包中每本成功的新书各有一个带编号的 EPUB。后续修改请在书架重开新书，从 **核对与导出** 重新导出。
+   一次确认逐本生成独立 **迁移版**，保留原书。项目和出版物均有独立标识。完整套用的新书在书架上附带目标书名，同名版本自动编号。可逐本 **编辑** 或 **下载**，也可在关闭清单前 **下载全部 ZIP**。压缩包中每本成功的新书各有一个带编号的 EPUB。后续修改请在书架重开新书，从 **核对与导出** 重新导出。
 
 Stop after the current book, resume later items in the same window or select the failure count to retry a specific item. If a source project changed during preview, start a fresh batch. Closing the dialog discards pending previews and keeps completed projects. Sessions expire after an hour of inactivity. Each batch allows 30 books, 100 MiB per upload and 1 GiB of staged project data. Books run sequentially. Allow extra disk space for conversion and ZIP downloads.
 
 可在当前书处理完后停止，在同一窗口继续后续项目。点击失败数量定位原因，逐本重试。预览期间原项目发生变化时，请重新选择最新版本。关闭清单会放弃待处理的预览，已完成的项目保留在书架。闲置一小时后会话过期。每批最多 30 本，每个上传文件上限 100 MiB，暂存项目总量上限 1 GiB。程序逐本处理，转换和打包还需预留磁盘空间。
+
+### Full master · 完整套用母版
+
+For reflowable EPUBs, use the original file when available or the project’s current saved rendering. A restored backup may offer only the saved rendering. **保留封面、保留前页、保留后页** copy the selected pages, including their text. Mark story pages as **卷页版型** or **章页版型**, or skip them. Volume and chapter layouts repeat independently in reading order. Preview the retained pages, new contents and chapters before confirming. Recognized standalone target publication pages are listed as excluded. They can be re-enabled in the new project.
+
+可重排 EPUB 可选原始文件或项目当前保存的成书。恢复的项目备份可能只有当前成书可用。**保留封面、保留前页、保留后页** 会复制对应页面及其文字。母版正文页请选择 **卷页版型**、**章页版型** 或 **跳过**。卷、章分别按阅读顺序循环套用。确认前可预览保留页、新目录和章节。已识别的目标书独立出版附页会列为排除项，可在新项目中重新勾选。
+
+The renderer reuses XHTML containers, classes, local CSS, fonts, ornaments and common paragraph and divider structures. It rebuilds links and navigation from the target. Best results use one heading and a flow of p paragraphs per chapter. Multi-column flows, several headings per page, unusual drop caps, complex navigation, page lists, private metadata and reader overrides can change the result. Verify the preview. MOBI chapter boundaries depend on Calibre’s conversion. If a mapping fails, adjust page roles, simplify the source or select **仅迁移样式**. Active content is removed. Missing or remote dependencies, unsafe CSS and mixed prose and navigation can block full transfer.
+
+沿用母版 XHTML 容器、类、本地 CSS、字体、装饰和常见段落与分隔符结构，按目标书重建链接和目录。每章一个标题、正文使用 p 段落的效果最好。多栏、同页多标题、特殊首字、复杂目录、页码表、专有资料和阅读器自定义设置可能产生差异，请核对预览。MOBI 分章取决于 Calibre 转换结果。无法套用时可修改页面用途、简化母版或改选 **仅迁移样式**。程序会移除活动内容，遇到缺失或外部依赖、不安全样式或目录与正文混排时可能阻止完整套用。
+
+### Style sample · 仅迁移样式
 
 The profile maps common CSS tags, classes and inline styles to volume headings, chapter headings, paragraphs and existing dividers. It replaces chapter overrides and transfers supported spacing, indentation, alignment, size, weight, generic font families, colors and borders. Small local PNG ornaments are optional. Inspect them before enabling. Master text, metadata, cover, remote assets, scripts and embedded fonts stay out of the profile. Complex selectors, fixed layouts and proprietary metadata may not transfer.
 
