@@ -10,6 +10,7 @@ import re
 import os
 import secrets
 import signal
+import shutil
 import sys
 import threading
 import webbrowser
@@ -23,6 +24,7 @@ from agent import Agent
 from gateway import Gateway
 from novel_jobs import NovelJobs
 from projects import Projects
+from migration import LIMIT as TRANSFER_LIMIT, Migrations
 
 HERE = Path(__file__).resolve().parent
 
@@ -62,6 +64,7 @@ class Studio(ThreadingHTTPServer):
         super().__init__(address, handler_class or Handler)
         self.root = Path(root).resolve()
         self.projects = Projects(self.root / "projects")
+        self.migrations = Migrations(self.projects)
         self.web_token = secrets.token_urlsafe(32)
         self.base_url = "http://127.0.0.1:" + str(self.server_port) + base_path
         self.gateway = Gateway(self.root)
@@ -69,6 +72,7 @@ class Studio(ThreadingHTTPServer):
         self.jobs = NovelJobs(self.root / 'collections')
 
     def server_close(self):
+        self.migrations.close()
         self.jobs.close()
         super().server_close()
 
@@ -87,7 +91,8 @@ class Handler(BaseHTTPRequestHandler):
             data = data.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", media)
-        self.send_header("Content-Length", str(len(data)))
+        streaming = hasattr(data, 'read')
+        self.send_header("Content-Length", str(os.fstat(data.fileno()).st_size if streaming else len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -97,7 +102,10 @@ class Handler(BaseHTTPRequestHandler):
         if filename:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(filename, safe=""))
         self.end_headers()
-        self.wfile.write(data)
+        if streaming:
+            shutil.copyfileobj(data, self.wfile)
+        else:
+            self.wfile.write(data)
 
     def local_request(self):
         return (self.client_address[0] in {"127.0.0.1", "::1"}
@@ -126,12 +134,13 @@ class Handler(BaseHTTPRequestHandler):
         token = cookies.get("epub_studio")
         return bool(token and hmac.compare_digest(token.value, self.server.web_token))
 
-    def body(self, raw=False):
+    def body(self, raw=False, limit=None):
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise BookError("无效请求长度。")
-        limit = MAX_ARCHIVE if raw else 3 * 1024 * 1024
+        if limit is None:
+            limit = MAX_ARCHIVE if raw else 3 * 1024 * 1024
         if not 0 <= length <= limit:
             raise BookError("上传内容过大。")
         data = self.rfile.read(length)
@@ -197,9 +206,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and self.headers.get("X-Studio-Request") != "1":
             self.reply({"error": "无效的请求来源。"}, 403)
             return
-        if method == "GET" and path in {"/", "/app.js", "/style.css", "/favicon.svg"}:
+        if method == "GET" and path in {"/", "/app.js", "/transfer.js", "/style.css", "/favicon.svg"}:
             name = "index.html" if path == "/" else path[1:]
-            media = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8", "favicon.svg": "image/svg+xml"}[name]
+            media = "text/javascript; charset=utf-8" if name.endswith('.js') else {
+                "index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
+                "favicon.svg": "image/svg+xml"}[name]
             content = (HERE / "static" / name).read_bytes()
             if name == "index.html":
                 content = content.replace(b"__STUDIO_BASE__", html.escape(prefix, quote=True).encode())
@@ -210,6 +221,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == '/api/settings/test' and method == 'POST':
             self.reply(self.server.gateway.test())
+            return
+        if path.startswith('/api/migration/'):
+            op = path.split('/')[-1]
+            params = {k: v[0] for k, v in query.items()}
+            if (op in {'preview', 'download', 'archive'}) != (method == 'GET'):
+                raise BookError('无效的迁移请求。')
+            payload = None
+            if method == 'POST':
+                payload = self.body(True, TRANSFER_LIMIT) if 'name' in params else self.body()
+            result = self.server.migrations.action(op, params, payload)
+            if op == 'preview':
+                self.reply(result, media='application/xhtml+xml; charset=utf-8')
+            elif op == 'download':
+                file, name = result
+                with file.open('rb') as stream:
+                    self.reply(stream, media='application/epub+zip', filename=name)
+            elif op == 'archive':
+                with result:
+                    self.reply(result, media='application/zip', filename='合页-排版迁移.zip')
+            else:
+                self.reply(result)
             return
         if path == '/api/import' and method == 'POST':
             self.reply(self.server.projects.create_from_file(self.body(True), query.get('name', [''])[0]))

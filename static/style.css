@@ -1704,3 +1704,346 @@ progress {
     animation: shine 0.82s ease-in-out both;
   }
 }
+/* Layout transfer uses the shelf's reading scale and the editor's paper. */
+#modal.transfer {
+  width: min(940px, 94vw);
+}
+.transferSteps,
+.transferRows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.transferSteps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  color: var(--dim);
+  margin-bottom: 24px;
+}
+.transferSteps li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  padding: 0 0 12px;
+  border-bottom: 2px solid var(--border);
+}
+.transferSteps span {
+  font: 600 12px/24px system-ui;
+  width: 24px;
+  border-radius: 50%;
+  text-align: center;
+  background: var(--canvas);
+}
+.transferSteps [aria-current] {
+  font-weight: 650;
+  color: var(--accent);
+  border-color: currentColor;
+}
+.transferSteps [aria-current] span {
+  background: var(--accent);
+  color: #fff;
+}
+.transfer h4 {
+  margin: 18px 0 8px;
+}
+.transfer .masterDrop {
+  width: 100%;
+  min-height: 76px;
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+  background: #f5f7ff;
+  font-weight: 600;
+  font-size: 16px;
+}
+.transfer button {
+  min-height: 44px;
+}
+.transferShelf {
+  max-height: 32dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 8px;
+  padding: 4px;
+}
+.transferShelf button,
+.transferShelf label.transferCheck {
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+  text-align: left;
+  border-radius: 8px;
+  justify-content: space-between;
+  margin: 0 !important;
+}
+.transferShelf label.transferCheck {
+  justify-content: start;
+}
+.transferCheck {
+  display: flex;
+  flex-direction: row;
+  gap: 12px;
+  align-items: center;
+  cursor: pointer;
+  min-height: 44px;
+}
+.transferCheck:has(:checked) {
+  color: var(--accent);
+}
+.transferShelf .transferCheck:has(:checked) {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.transferMaster,
+.transferCounts,
+.transferOps {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.transferMaster {
+  background: var(--canvas);
+  border-radius: 10px;
+  padding: 10px 16px;
+  margin: 0 0 18px;
+}
+.transferMaster > span {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.transferMaster > div,
+.transferMaster > strong {
+  flex: 1;
+}
+.transferMaster button {
+  color: var(--accent);
+}
+.transferMaster strong,
+#transferPreview strong {
+  font: 700 19px/1.4 var(--serif);
+}
+.transferCounts {
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: var(--dim);
+}
+.transferCounts strong {
+  font-size: 17px;
+  color: var(--ink);
+}
+.transfer progress {
+  width: 100%;
+  height: 6px;
+  display: block;
+  margin-bottom: 12px;
+}
+.transferGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  gap: 18px;
+}
+.transferGrid.compact {
+  grid-template-columns: 1fr;
+}
+.transferRows {
+  max-height: min(380px, 41dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.transferRow {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 0;
+}
+.transferTitle {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 10px;
+}
+.transferTitle[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.transferTitle strong {
+  font-size: 16px;
+}
+.transferTitle small {
+  font-weight: 400;
+  margin-top: 3px;
+}
+.transferIndex {
+  color: var(--dim);
+  font-size: 12px;
+}
+.transferOps {
+  gap: 4px;
+  font-size: 13px;
+  padding: 0 6px 0 10px;
+}
+.transferOps span {
+  margin-right: auto;
+}
+.transferOps button {
+  padding: 5px 9px;
+  color: var(--accent);
+}
+.transferRow > small {
+  padding: 2px 10px 8px;
+}
+#transferPreview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px 4px;
+  display: flex;
+  gap: 10px;
+  flex-direction: column;
+}
+#transferPage {
+  width: 100%;
+  height: clamp(175px, 30dvh, 310px);
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+#transferChapter {
+  width: 100%;
+}
+#modal.transfer #dialogbody > .actions {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+@media (max-width: 760px) {
+  .libraryTitle button {
+    padding-inline: 9px;
+    gap: 5px;
+  }
+  .transferGrid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .transferSteps {
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+  .transferSteps li {
+    font-size: 13px;
+    gap: 4px;
+    padding-bottom: 8px;
+  }
+  .transferSteps span {
+    width: 20px;
+    line-height: 20px;
+  }
+  .transferMaster {
+    padding: 7px 10px;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .transferMaster button {
+    padding-inline: 3px;
+  }
+  .transferMaster strong,
+  #transferPreview strong {
+    font-size: 17px;
+  }
+  .transferGrid:not(.compact) .transferRows {
+    max-height: max(116px, 18dvh);
+  }
+  #transferPreview {
+    padding: 10px 12px 4px;
+    gap: 7px;
+  }
+  #transferPage {
+    height: 22dvh;
+  }
+  .transferCounts {
+    gap: 4px;
+  }
+  .transferCounts strong {
+    font-size: 15px;
+  }
+  .transferTitle {
+    padding: 6px 8px;
+  }
+  .transfer .transferOps button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 470px) {
+  .libraryTitle button {
+    padding-inline: 5px;
+  }
+  .libraryTitle button svg {
+    display: none;
+  }
+  .transferSteps span {
+    display: none;
+  }
+  .transferSteps li {
+    font-size: 14px;
+  }
+  #modal.transfer {
+    width: 100%;
+    max-width: 100%;
+  }
+  #modal.transfer #dialogbody > .actions {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  #modal.transfer #dialogbody > .actions button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
+  #modal.transfer .transferShelf label.transferCheck {
+    padding: 8px;
+  }
+}
+
+.transferCounts button.danger {
+  padding: 0 6px;
+  margin-left: 6px;
+  margin-block: -10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.transferRows {
+  scroll-padding: 4px;
+}
+@media (max-height: 820px), (max-width: 380px) {
+  #modal.transfer #dialogbody {
+    scroll-padding-bottom: 84px;
+    padding-bottom: 0;
+  }
+  #modal.transfer #dialogbody > .actions {
+    position: sticky;
+    bottom: 0;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    background: white;
+  }
+}
+@media (max-width: 470px) {
+  .transferCounts button.danger {
+    padding: 0 2px;
+    font-size: 13px;
+  }
+  .transferGrid:not(.compact) .transferRows {
+    max-height: max(119px, 16dvh);
+  }
+  #modal.transfer #dialogbody > .actions {
+    padding-top: 10px;
+    margin-top: 8px;
+  }
+  #modal.transfer #dialogbody > .muted {
+    margin-block: 8px;
+  }
+}

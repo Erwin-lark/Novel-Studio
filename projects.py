@@ -30,6 +30,14 @@ def new_state(title="未命名作品"):
             "style": {"indent": None, "line_height": None, "paragraph_gap": None, "heading_align": "template", "use_fonts": True}}
 
 
+def display_title(state):
+    return state['metadata']['title'] + state.get('edition', '')
+
+
+def source_cover(source):
+    return {'kind': 'source', 'source_id': source['id']}
+
+
 def summary(source):
     return {key: source[key] for key in ("id", "filename", "title", "author", "format", "file_hash", "warnings")}
 
@@ -82,7 +90,7 @@ class Projects:
             raise BookError('请选择 TXT 文件。')
         return self.create_from_file(data, filename)
 
-    def create_from_file(self, data, filename):
+    def create_from_file(self, data, filename, *, preserve_text=False):
         """Create a project using the built-in template and imported outline."""
         name = Path(str(filename).replace("\\", "/")).name
         if Path(name).suffix.lower() not in {".txt", ".epub"}:
@@ -92,9 +100,14 @@ class Projects:
             pid = state["id"]
             try:
                 state = self.upload(pid, builtin_template_epub(), BUILTIN_TEMPLATE_NAME, "template", state["revision"])
-                state = self.upload(pid, data, name, "source", state["revision"])
+                state = self.upload(pid, data, name, "source", state["revision"], preserve_text=preserve_text)
                 source = self.catalog(pid, state["sources"][0]["id"])
                 values = {"title": source["title"]}
+                info = source.get('metadata', {})
+                if re.fullmatch(r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*', info.get('language', '')):
+                    values['language'] = info['language']
+                if info.get('description'):
+                    values['description'] = info['description'].replace('\r', '')
                 if source["author"]:
                     values["author"] = source["author"]
                 operations = [{"op": "metadata", "values": values}]
@@ -104,6 +117,13 @@ class Projects:
                     operations.insert(0, {"op": "ungroup", "id": root["id"]})
                 self.edit(pid, state["revision"], operations, description="从文件创建作品")
                 doc = self.load(pid)
+                if preserve_text and source.get('reading_order'):
+                    owners = {cid: n['id'] for n, _ in walk(doc['state']['tree']) for cid in n['segments']}
+                    doc['state']['reading_order'] = list(dict.fromkeys(owners[c] for c in source['reading_order']))
+                if source.get('extra_dc'):
+                    doc['state']['extra_dc'] = source['extra_dc']
+                if source.get('cover') in source['resources']:
+                    doc['state']['cover'] = source_cover(source)
                 # Setup steps are not meant to be undone one by one.
                 doc["undo"], doc["redo"] = [], []
                 self.save(doc)
@@ -118,7 +138,7 @@ class Projects:
             for path in self.root.glob("*/project.json"):
                 try:
                     s = json.loads(path.read_text("utf-8"))["state"]
-                    result.append({"id": s["id"], "title": s["metadata"]["title"], "updated": s["updated"], "revision": s["revision"],
+                    result.append({"id": s["id"], "title": display_title(s), "updated": s["updated"], "revision": s["revision"],
                                    "author": s["metadata"]["author"], "cover": s["cover"]["kind"] != "none",
                                    "chapters": sum(bool(n["segments"]) for n, ok in walk(s["tree"]) if ok)})
                 except (ValueError, KeyError, OSError):
@@ -167,6 +187,11 @@ class Projects:
 
     def commit(self, doc, state, description, actor="user"):
         previous = doc["state"]
+        if 'reading_order' in state:
+            def outline(book):
+                return [(n['id'], enabled) for n, enabled in walk(book['tree'])]
+            if outline(previous) != outline(state):
+                state.pop('reading_order')
         self.validate(state)
         doc["undo"] = (doc["undo"] + [previous])[-40:]
         doc["redo"] = []
@@ -225,7 +250,7 @@ class Projects:
         if len(all_ids) > 15000:
             raise BookError("单项目目录节点不能超过 15000 个。")
 
-    def upload(self, project_id, data, filename, mode, revision, include=False):
+    def upload(self, project_id, data, filename, mode, revision, include=False, *, preserve_text=False):
         with self.lock:
             doc = self.load(project_id)
             self.require_revision(doc["state"], revision)
@@ -259,7 +284,8 @@ class Projects:
             existing = next((s for s in state["sources"] if s["file_hash"] == digest), None)
             if existing and mode == "source":
                 raise BookError("该文件的正文已经在项目中，无需重复导入。")
-            source = self.catalog(project_id, existing["id"]) if existing else import_source(data, filename, self.directory(project_id))
+            source = self.catalog(project_id, existing["id"]) if existing else import_source(
+                data, filename, self.directory(project_id), preserve_text=preserve_text)
             if mode == "template":
                 state["template"] = {"source_id": source["id"], "sample_id": source["default_sample"], "include_content": include or bool(existing)}
                 if state["cover"].get("kind") == "template" and not source.get("cover"):
@@ -493,14 +519,19 @@ class Projects:
             self.save(doc)
             return self.view(doc)
 
-    def export(self, project_id, revision):
+    def render_export(self, project_id, revision):
         with self.lock:
             state = self.load(project_id)["state"]
             self.require_revision(state, revision)
             if state["confirmed_revision"] != revision:
                 raise BookError("请先核对并确认当前版本，再生成 EPUB。")
             data, _ = Renderer(self.directory(project_id), state).build()
-            name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", state["metadata"]["title"]) + ".epub"
+            name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", display_title(state))
+            return data, name.encode('utf-8')[:220].decode('utf-8', 'ignore') + '.epub'
+
+    def export(self, project_id, revision):
+        with self.lock:
+            data, name = self.render_export(project_id, revision)
             target = self.directory(project_id) / "exports" / ("r" + str(revision) + "-" + name)
             target.parent.mkdir(exist_ok=True)
             tmp = target.with_suffix(".tmp")
@@ -549,6 +580,8 @@ class Projects:
                 state = json.loads(z.read("state.json"))
                 if state.get("schema") != 1:
                     raise BookError("不支持的项目文件版本。")
+                if 'edition' in state and not re.fullmatch(r' · 迁移版(?: [1-9][0-9]*)?', state['edition']):
+                    raise BookError('无效的版本名称。')
                 state["id"] = str(uuid.uuid4())
                 state["revision"], state["confirmed_revision"], state["updated"] = 0, None, now()
                 directory = self.directory(state["id"])
@@ -568,6 +601,8 @@ class Projects:
                     source_ids.add(state["template"]["source_id"])
                 for sid in source_ids:
                     cat = self.catalog(state["id"], sid)
+                    if cat['id'] != sid:
+                        raise BookError('来源编号不一致。')
                     for path in cat["resources"]:
                         safe_path(path)
                     for cid in cat["segments"]:
@@ -581,7 +616,9 @@ class Projects:
                             raise BookError("无效的模板标题标签。")
                         if any(w["tag"] not in {"div", "section", "article", "main"} for w in sample.get("wrappers", [])):
                             raise BookError("无效的模板容器。")
-                if state['cover'].get('kind') not in ('custom', 'template', 'none') or (
+                if state['cover'].get('kind') == 'source' and state['cover'].get('source_id') not in {s['id'] for s in state['sources']}:
+                    raise BookError('封面来源不在项目中。')
+                if state['cover'].get('kind') not in ('custom', 'template', 'none', 'source') or (
                         'uploaded_cover' in state and state['uploaded_cover'].get('kind') != 'custom'):
                     raise BookError('无效的封面设置。')
                 for cover in [state['cover'], state.get('uploaded_cover', {})]:
@@ -636,8 +673,8 @@ class Projects:
         cover = state['cover']
         if cover['kind'] == 'custom':
             return (root / safe_path(cover['path'])).read_bytes(), cover['media']
-        if cover['kind'] == 'template':
-            sid = state['template']['source_id']
+        if cover['kind'] in {'template', 'source'}:
+            sid = state['template']['source_id'] if cover['kind'] == 'template' else cover['source_id']
             src = self.catalog(project_id, sid)
             path = safe_path(src['cover'])
             media = src['resources'][path]

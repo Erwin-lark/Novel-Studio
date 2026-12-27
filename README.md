@@ -46,6 +46,34 @@ The launcher opens a private session in the default browser on a random loopback
 
    **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
 
+## Transfer a layout · 排版迁移
+
+1. Choose **我的书架 → 排版迁移**. Pick a shelf project or a styled EPUB, then choose the project layout, a chapter override or an original style sample. The entire batch shares this sample. No Agent setup is needed.
+
+   在 **我的书架 → 排版迁移** 选择书架项目或带排版的 EPUB，再选项目当前版式、单章设置或原书样式样本。整批共用一个样本，无需配置 Agent。
+
+2. Select shelf books or local TXT, reflowable EPUB and unprotected MOBI files. Use **添加书籍** to mix sources. Select a title to preview its chapters. Remove entries or replace files. Check detected TXT headings. Text without headings stays in one section. Use **章节** in the new project to split or merge sections.
+
+   勾选书架项目或多选本地 TXT、可重排 EPUB 和无 DRM 的 MOBI，可用 **添加书籍** 混合来源。点书名逐章预览，移除或重选文件。TXT 按标题识别卷章，未识别出标题时保留为一个正文节点。可在新书的 **章节** 工具中校对、分章和合并。
+
+3. Confirm once to create separate **迁移版** projects. Each keeps its own title, author, included chapters and resources. Repeated titles receive numbered shelf labels. Select **编辑**, **下载** or **下载全部 ZIP**. The ZIP contains a numbered EPUB per successful item. Download before closing the batch. For later changes, reopen the new project and export from **核对与导出**.
+
+   一次确认逐本生成独立 **迁移版**，保留原书。每本新书沿用目标书名、作者、已纳入的章节和资源。同名版本在书架上自动编号。可逐本 **编辑** 或 **下载**，也可在关闭清单前 **下载全部 ZIP**。压缩包中每本成功的新书各有一个带编号的 EPUB。后续修改请在书架重开新书，从 **核对与导出** 重新导出。
+
+Stop after the current book, resume later items in the same window or select the failure count to retry a specific item. If a source project changed during preview, start a fresh batch. Closing the dialog discards pending previews and keeps completed projects. Sessions expire after an hour of inactivity. Each batch allows 30 books, 100 MiB per upload and 1 GiB of staged project data. Books run sequentially. Allow extra disk space for conversion and ZIP downloads.
+
+可在当前书处理完后停止，在同一窗口继续后续项目。点击失败数量定位原因，逐本重试。预览期间原项目发生变化时，请重新选择最新版本。关闭清单会放弃待处理的预览，已完成的项目保留在书架。闲置一小时后会话过期。每批最多 30 本，每个上传文件上限 100 MiB，暂存项目总量上限 1 GiB。程序逐本处理，转换和打包还需预留磁盘空间。
+
+The profile maps common CSS tags, classes and inline styles to volume headings, chapter headings, paragraphs and existing dividers. It replaces chapter overrides and transfers supported spacing, indentation, alignment, size, weight, generic font families, colors and borders. Small local PNG ornaments are optional. Inspect them before enabling. Master text, metadata, cover, remote assets, scripts and embedded fonts stay out of the profile. Complex selectors, fixed layouts and proprietary metadata may not transfer.
+
+根据常见标签、类选择器和行内样式，分别提取卷标题、章标题、段落和已有分隔符的排版，替代目标书原有的单章设置。支持常用行段距、缩进、对齐、字号、字重、通用字体族、颜色及边框。可选用本地非交错 RGB 或 RGBA 小型 PNG 装饰，限 512 × 96 像素和 256 KiB 以内，请检查图案。版式不含母版正文、书籍信息、封面、远程素材、脚本或嵌入字体。复杂选择器、固定版式及专有元数据不在映射范围内。
+
+### Optional MOBI converter · 可选 MOBI 转换器
+
+Install [Calibre](https://calibre-ebook.com/download) on the server. Its separately installed [GPL converter](https://github.com/kovidgoyal/calibre/blob/master/LICENSE) runs locally with a temporary profile. The server checks the system command path and standard macOS and Windows locations. For a custom location set `NOVEL_EBOOK_CONVERT` to the absolute executable path in the server environment and restart. Run `ebook-convert --version` as the service account to check access. Tested with Calibre 9.21.0 and synthetic MOBI 6 and KF8 files. Each conversion has a 120 second timeout. If unavailable, convert to EPUB locally first. TXT and EPUB work without Calibre.
+
+请在运行服务的电脑上单独安装 [Calibre](https://calibre-ebook.com/download)。程序以临时配置在本机调用其 [GPL 许可转换器](https://github.com/kovidgoyal/calibre/blob/master/LICENSE)，发布包不包含 Calibre 代码。服务会检查系统命令搜索路径和 macOS、Windows 常见安装位置。自定义位置请在服务环境中把 `NOVEL_EBOOK_CONVERT` 设为转换器可执行文件的绝对路径后重启。可用服务账号运行 `ebook-convert --version` 检查。实测为 Calibre 9.21.0 和合成 MOBI 6、KF8 文件。单本转换限时 120 秒。未安装时可先在本机转换为 EPUB。TXT 和 EPUB 无需 Calibre。
+
 ## Optional Agent · 可选助手
 
 Open **Agent → 设置**. Enter a compatible HTTPS API base address such as `https://api.example.org/v1` or its full `/chat/completions` endpoint, the model name and, if required, a key. HTTP is accepted only for a loopback gateway on the server. 保存并测试 saves the settings and sends a small connection check. Enter a new key to replace it, or use 移除密钥 or 清空设置. Changing the endpoint drops the old key.
@@ -111,7 +139,7 @@ location /studio/ {
     auth_basic "Novel Studio";
     auth_basic_user_file /etc/novel-studio/users;
     client_max_body_size 350m;
-    proxy_read_timeout 90s;
+    proxy_read_timeout 180s;
     proxy_set_header Host $http_host;
     proxy_set_header Authorization "";
     include /etc/novel-studio/studio-header.conf;
@@ -148,6 +176,7 @@ From a source checkout, run the offline tests below. Node.js is optional for che
 ```sh
 python3 -m unittest discover -v
 node --check static/app.js
+node --check static/transfer.js
 ```
 
 Submit changes through a pull request. For each verified change, update `RELEASE.md` in the PR, then build a release from the merged main commit with Git and an authenticated GitHub CLI. Choose `patch`, `minor` or `major` based on the size of the change. From v1.2.3 these produce v1.2.4, v1.3.0 and v2.0.0 respectively. The initial major release is v1.0.0.

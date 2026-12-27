@@ -10,6 +10,7 @@
     <title>合页 · Novel Studio</title>
     <link rel="icon" href="./favicon.svg" />
     <link rel="stylesheet" href="./style.css" />
+    <script defer src="./transfer.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
@@ -31,6 +32,9 @@
         <div class="libraryTitle">
           <h1 tabindex="-1" id="libraryTitle">我的书架</h1>
           <span class="spacer"></span>
+          <button data-do="transfer" data-icon="type" class="border">
+            排版迁移
+          </button>
           <button data-do="web" data-icon="globe" class="border">
             网页采集
           </button>
@@ -233,5 +237,12 @@
     </dialog>
     <div role="status" id="toast" hidden></div>
     <input id="picker" type="file" hidden />
+    <input
+      id="transferFiles"
+      type="file"
+      accept=".txt,.epub,.mobi"
+      multiple
+      hidden
+    />
   </body>
 </html>

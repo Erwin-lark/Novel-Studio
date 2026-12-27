@@ -172,6 +172,7 @@ function modal(title, html, big = false) {
 }
 function dismiss() {
   if (!$("modal").open) return;
+  if (transfer) endTransfer();
   ++dialogVersion;
   clearTimeout(clock);
   $("modal").close();
@@ -196,7 +197,7 @@ function pick(accept, action) {
 }
 $("picker").onchange = () => {
   const file = $("picker").files[0];
-  if (file) perform(() => picker(file));
+  if (file && picker) perform(() => picker(file));
 };
 // Only opaque project / chapter identifiers are remembered in this browser.
 function bookmark(id, value) {
@@ -393,9 +394,9 @@ function status(label = dirty || draft ? "待保存" : "已保存") {
 }
 function refresh(next) {
   state = next;
-  $("title").textContent = state.metadata.title;
-  $("title").title = state.metadata.title;
-  document.title = state.metadata.title + " · 合页";
+  $("title").textContent = state.metadata.title + (state.edition || "");
+  $("title").title = $("title").textContent;
+  document.title = $("title").textContent + " · 合页";
   for (const op of ["undo", "redo"])
     actionEl(op).disabled = !state["can_" + op];
   tree();
@@ -1339,6 +1340,7 @@ async function download(kind) {
   );
   const name =
     state.metadata.title +
+    (state.edition || "") +
     (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
   saveBlob(blob, name);
   dismiss();
@@ -1395,6 +1397,8 @@ async function perform(action, b) {
   }
 }
 const actions = {
+  transfer: beginTransfer,
+  ...transferActions,
   skipPage: () => $(preview ? "preview" : "page").focus(),
   skipTools: () => actionEl("style").focus(),
   recover: downloadDraft,
@@ -1416,7 +1420,7 @@ const actions = {
   help: () =>
     modal(
       "使用合页",
-      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
+      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
   configure: () => configureSave(),
@@ -1602,6 +1606,12 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.do === "dismiss") {
     dismiss();
+    return;
+  }
+  if (b.dataset.do === "stopTransfer" && transfer) {
+    transfer.stop = true;
+    b.disabled = true;
+    b.textContent = "正在停止…";
     return;
   }
   perform(() => actions[b.dataset.do](b), b);

@@ -4,6 +4,10 @@ Collect a public serial or drop in TXT and reflowable EPUB files. Review chapter
 
 采集公开连载，或拖入 TXT 和可重排 EPUB。在同一项目内核对章节顺序、手动编辑段落、合并来源、套用模板，再导出 EPUB 或 TXT。
 
+Choose **排版迁移** on the shelf to apply one layout to multiple books. Preview chapters, confirm once, and download individual EPUBs or a ZIP of all successful editions. TXT and EPUB work out of the box. For unprotected MOBI files install Calibre separately on the server.
+
+在书架选择 **排版迁移**，可将一份母版的版式套用到多本书。逐章预览后一次确认，可单独下载 EPUB 或打包下载成功生成的全部新书。TXT 和 EPUB 可直接使用，无 DRM 的 MOBI 需要在服务器单独安装 Calibre。
+
 The optional Agent connects to your own Chat Completions endpoint. Review proposed chapter boundaries, outline changes, typography and site notice removal before applying. You can undo changes and reopen saved projects.
 
 可选 Agent 支持自定义 Chat Completions 接口。分章、调整目录、排版及删除站点提示前可逐项核对提案。支持撤销操作和重开已保存的项目。

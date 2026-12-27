@@ -16,6 +16,7 @@ import posixpath
 import re
 import uuid
 import zipfile
+import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
 MAX_ARCHIVE = 350 * 1024 * 1024
 MAX_ENTRY = 40 * 1024 * 1024
 TEXT_TYPES = {"application/xhtml+xml", "text/html"}
+EXTRA_DC = {'subject', 'publisher', 'rights', 'contributor', 'source', 'relation', 'coverage', 'identifier', 'date'}
 BLOCKED = {"script", "iframe", "object", "embed", "form", "input", "button", "link", "meta", "base", "style"}
 BASE_CSS = """body { margin: 1.5em; line-height: 1.8; overflow-wrap: anywhere; }
 p { text-indent: 2em; margin: .45em 0; } h1,h2,h3 { text-indent: 0; line-height: 1.5; }
@@ -260,8 +262,11 @@ def read_toc(root, base, source_id, ncx=False):
 
 
 def import_epub(data, filename, directory, source_id):
-    z = checked_zip(data)
-    entries = {safe_path(i.filename): z.read(i) for i in z.infolist() if not i.is_dir()}
+    try:
+        with checked_zip(data) as z:
+            entries = {safe_path(i.filename): z.read(i) for i in z.infolist() if not i.is_dir()}
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+        raise BookError('EPUB 包损坏或压缩方式不受支持，请重新导出文件。') from exc
     if "META-INF/container.xml" not in entries:
         raise BookError("EPUB 缺少 META-INF/container.xml。")
     container = parse_xml(entries["META-INF/container.xml"])
@@ -365,6 +370,7 @@ def import_epub(data, filename, directory, source_id):
         paras = elements(body, "p")
         paragraph = max(paras, key=lambda el: len(text_of(el)), default=None)
         heading = headings[0] if headings else next((el for el in paras if el.get("class") and len(text_of(el).strip()) < 100), None)
+        divider = next((el for el in body.iter() if local(el.tag) == 'hr' or scene_break(el)), None)
         document_titles = elements(document, "title")
         fallback_title = text_of(document_titles[0]).strip() if document_titles else path
         sample = {"id": uid("s"), "label": text_of(heading).strip() if heading is not None else fallback_title,
@@ -372,7 +378,11 @@ def import_epub(data, filename, directory, source_id):
                   "p_class": paragraph.get("class", "") if paragraph is not None else "",
                   "heading_class": heading.get("class", "") if heading is not None else "",
                   "heading_tag": local(heading.tag) if heading is not None else "h1",
-                  "wrappers": [], "score": sum(len(text_of(p)) for p in paras)}
+                  "wrappers": [], "score": sum(len(text_of(p)) for p in paras),
+                  "divider_class": divider.get('class', '') if divider is not None else '',
+                  "divider_tag": local(divider.tag) if divider is not None else 'hr',
+                  "inline": {k: el.get('style', '') for k, el in [('body', body), ('heading', heading),
+                             ('paragraph', paragraph), ('divider', divider)] if el is not None}}
         if paragraph is not None:
             parents = {id(c): p for p in body.iter() for c in p}
             ancestor = parents.get(id(paragraph))
@@ -432,9 +442,16 @@ def import_epub(data, filename, directory, source_id):
         n.pop("target", None)
     flattened = [s for n, _ in walk(toc) for s in n["segments"]]
     if flattened != original_order:
-        warnings.append("原书目录层级与阅读顺序存在差异；当前按目录树排列，请核对顺序。")
+        warnings.append("原书目录层级与阅读顺序存在差异，请核对顺序。")
     best = max(samples, key=lambda s: s["score"])
+    metadata = {key: next((text_of(el).strip() for el in elements(opf, key) if text_of(el).strip()), '')
+                for key in ('language', 'description')}
+    extra = [(local(el.tag), text_of(el).strip()) for el in opf.iter()
+             if el.tag.startswith('{http://purl.org/dc/elements/1.1/}') and text_of(el).strip()
+             and local(el.tag) in EXTRA_DC]
     return {"id": source_id, "filename": filename, "title": title, "author": author, "format": "epub",
+            "metadata": metadata, "extra_dc": extra,
+            "reading_order": original_order if flattened != original_order else [],
             "tree": [node(title, source_id, children=toc)], "segments": segments, "resources": resources,
             "samples": samples, "default_sample": best["id"], "cover": cover, "warnings": warnings}
 
@@ -587,7 +604,7 @@ def txt_metadata(lines, fallback):
     return (title or fallback).strip()[:200] or fallback, author[:200], used
 
 
-def import_txt(data, filename, directory, source_id):
+def import_txt(data, filename, directory, source_id, *, preserve_text=False):
     content, encoding = decode_txt(data)
     lines = content.splitlines()
     marked = [(i, h[0], h[1]) for i, line in enumerate(lines) for h in [txt_markdown_heading(line.strip())] if h]
@@ -600,7 +617,11 @@ def import_txt(data, filename, directory, source_id):
             headings = txt_numbered_headings(lines)
     skipped = txt_toc_lines(lines, headings)
     headings = [h for h in headings if h[0] not in skipped]
-    heading_at = {i: (rank, name) for i, rank, name in headings}
+    if preserve_text:
+        # Treat an existing printed contents list as front matter. Never infer
+        # extra heading text or discard lines during a layout-only transfer.
+        skipped = set()
+        headings = [(i, rank, lines[i].strip().replace('\t', ' ')) for i, rank, _ in headings]
 
     # Only the opening, before the first heading, can carry the book's own title and author.
     title, author, meta_lines = txt_metadata(lines[:headings[0][0]] if headings else lines, Path(filename).stem)
@@ -614,7 +635,7 @@ def import_txt(data, filename, directory, source_id):
             body.append(x("h1", text=name))
         for text in body_lines:
             if text.strip():
-                body.append(x("p", text=text.strip()))
+                body.append(x("p", text=text if preserve_text else text.strip()))
         if not has_content(body) or (show_title and len(body) == 1):
             return False
         sid = uid("c")
@@ -641,9 +662,9 @@ def import_txt(data, filename, directory, source_id):
         if front_text:
             blurb = any(re.match(r"^(?:内容)?(?:简介|文案)", l) for l in front_text)
             holder = node("简介" if blurb else "前置内容", source_id)
-            attach(holder, holder["title"], front)
+            attach(holder, holder["title"], front, show_title=not preserve_text)
             if holder["segments"]:
-                if all(TXT_META_LINE.match(l) for l in front_text):
+                if not preserve_text and all(TXT_META_LINE.match(l) for l in front_text):
                     holder["included"] = False
                     warnings.append("开头只有书名、作者等信息，已用于书籍信息并默认不纳入正文，可在目录中勾选恢复。")
                 root["children"].append(holder)
@@ -698,7 +719,7 @@ def builtin_template_epub():
     return buffer.getvalue()
 
 
-def import_source(data, filename, project_dir):
+def import_source(data, filename, project_dir, *, preserve_text=False):
     filename = Path(filename.replace("\\", "/")).name
     suffix = Path(filename).suffix.lower()
     if suffix not in {".epub", ".txt"}:
@@ -709,10 +730,15 @@ def import_source(data, filename, project_dir):
     directory = Path(project_dir) / "sources" / source_id
     directory.mkdir(parents=True)
     (directory / ("original" + suffix)).write_bytes(data)
-    source = (import_epub if suffix == ".epub" else import_txt)(data, filename, directory, source_id)
+    source = (import_epub(data, filename, directory, source_id) if suffix == '.epub' else
+              import_txt(data, filename, directory, source_id, preserve_text=preserve_text))
     source["file_hash"] = hashlib.sha256(data).hexdigest()
     atomic_json(directory / "source.json", source)
     return source
+
+
+def scene_break(el):
+    return local(el.tag) == 'p' and re.fullmatch(r'[＊*·•◆◇❖✦✧※—~～⁂\s]{1,40}', text_of(el).strip())
 
 
 def effective_segments(source, state):
@@ -900,7 +926,9 @@ class Renderer:
                     if first_heading:
                         el.tag = "{" + XHTML + "}" + sample["heading_tag"]
                         first_heading = False
-                    el.set("class", (sample["heading_class"] + " studio-title").strip())
+                    el.set("class", (sample["heading_class"] + " studio-title" + (" studio-group" if n["children"] else "")).strip())
+                elif sample.get('semantic') and scene_break(el):
+                    el.set('class', 'studio-divider')
                 elif original_tag == "p" and sample["p_class"]:
                     el.set("class", sample["p_class"])
             if part.text:
@@ -962,16 +990,19 @@ class Renderer:
         manifest = []
         cover = self.state.get("cover")
         cover_path = None
-        if cover and cover.get("kind") == "template":
-            cover_source = self.sources[self.template_id]
+        if cover and cover.get("kind") in {"template", "source"}:
+            cover_id = self.template_id if cover['kind'] == 'template' else cover['source_id']
+            cover_source = self.sources[cover_id]
             if cover_source.get("cover"):
-                cover_path = unquote(self.asset(self.template_id, cover_source["cover"]))
+                cover_path = unquote(self.asset(cover_id, cover_source["cover"]))
         elif cover and cover.get("kind") == "custom":
             path = safe_path(cover["path"])
             raw = (self.directory / path).read_bytes()
             cover_path = "cover" + Path(path).suffix.lower()
             self.resources[cover_path] = (cover["media"], raw)
-        if cover_path:
+        # A source cover keeps the original spine exactly as imported. Its
+        # manifest image can also be used by readers without a separate page.
+        if cover_path and cover['kind'] != 'source':
             body = x("body")
             body.append(x("img", {"src": quote(cover_path, safe="/"), "alt": self.state["metadata"]["title"]}))
             files["cover.xhtml"] = self.document("封面", body, "body{margin:0;text-align:center}img{max-width:100%;max-height:100vh}")
@@ -992,6 +1023,15 @@ class Renderer:
                 properties.append("remote-resources")
             manifest.append((n["id"], path, "application/xhtml+xml", " ".join(properties)))
             spine.append(n["id"])
+        # A source EPUB can intentionally present a TOC in a different order
+        # from the reading sequence. Preserve both until the outline is edited.
+        order = self.state.get('reading_order')
+        if order:
+            original_ids = set(order)
+            if len(original_ids) != len(order) or original_ids != set(self.owner.values()):
+                raise BookError('阅读顺序与书稿内容不一致，请核对目录。')
+            pages = iter(order)
+            spine = [next(pages) if page in original_ids else page for page in spine]
         def target(n):
             return (self.owner.get(n.get("alias"), n["id"]) if not n["segments"] else n["id"]) + ".xhtml"
         nav_body = x("body")
@@ -1054,6 +1094,9 @@ class Renderer:
             opf.append('<dc:creator>' + esc(meta["author"]) + '</dc:creator>')
         if meta.get("description", "").strip():
             opf.append('<dc:description>' + esc(meta["description"]) + '</dc:description>')
+        for key, value in self.state.get('extra_dc', []):
+            if key in EXTRA_DC:
+                opf.append('<dc:%s>%s</dc:%s>' % (key, esc(value), key))
         opf.extend(['<meta property="dcterms:modified">' + modified + '</meta>', '</metadata><manifest>'])
         for item_id, path, media, props in manifest:
             opf.append('<item id="%s" href="%s" media-type="%s"%s />' % (esc(item_id), esc(quote(path, safe="/")), esc(media), ' properties="' + props + '"' if props else ""))
