@@ -30,7 +30,8 @@
   .transferSteps [aria-current] span { background: #275bb0; }
   button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
   .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
-  #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools {
+  #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools,
+  #modal.transfer #dialogbody > .actions {
     background-color: var(--canvas); color: var(--ink);
   }
   #preview, #transferPage { color-scheme: light; background-color: #fff; }
