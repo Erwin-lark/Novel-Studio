@@ -1,0 +1,724 @@
+"""Transactional project editing; revisions, review, export and backup."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import editing
+import io
+import json
+import re
+import shutil
+import threading
+import uuid
+import zipfile
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+from books import (BUILTIN_TEMPLATE_NAME, BookError, Renderer, atomic_json, builtin_template_epub,
+                   checked_zip, effective_segments, import_source, node, parse_xml, safe_path, text_of, uid, walk)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_state(title="未命名作品"):
+    return {"schema": 1, "id": str(uuid.uuid4()), "revision": 0, "confirmed_revision": None,
+            "created": now(), "updated": now(), "metadata": {"title": title, "author": "", "description": "", "language": "zh-CN"},
+            "template": None, "sources": [], "tree": [], "cover": {"kind": "none"},
+            "style": {"indent": None, "line_height": None, "paragraph_gap": None, "heading_align": "template", "use_fonts": True}}
+
+
+def display_title(state):
+    return state['metadata']['title'] + state.get('edition', '')
+
+
+def source_cover(source):
+    return {'kind': 'source', 'source_id': source['id']}
+
+
+def summary(source):
+    return {key: source[key] for key in ("id", "filename", "title", "author", "format", "file_hash", "warnings")}
+
+
+def locate(nodes, node_id):
+    for i, n in enumerate(nodes):
+        if n["id"] == node_id:
+            return nodes, i, n
+        found = locate(n["children"], node_id)
+        if found:
+            return found
+    return None
+
+
+def title_value(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 500 or any(ord(c) < 32 for c in value):
+        raise BookError("标题不能为空，不能含控制字符，且不能超过 500 字。")
+    return value.strip()
+
+
+class Projects:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.lock = threading.RLock()
+        self.report_cache = {}
+
+    def directory(self, project_id):
+        if not re.fullmatch(r"[a-f0-9-]{36}", project_id):
+            raise BookError("无效的项目编号。")
+        return self.root / project_id
+
+    def load(self, project_id):
+        path = self.directory(project_id) / "project.json"
+        if not path.exists():
+            raise BookError("项目不存在。")
+        return json.loads(path.read_text("utf-8"))
+
+    def save(self, doc):
+        atomic_json(self.directory(doc["state"]["id"]) / "project.json", doc)
+
+    def create(self, title="未命名作品"):
+        with self.lock:
+            doc = {"state": new_state(title_value(title)), "undo": [], "redo": [], "events": []}
+            self.save(doc)
+            return self.view(doc)
+
+    def create_from_txt(self, data, filename):
+        if Path(filename).suffix.lower() != '.txt':
+            raise BookError('请选择 TXT 文件。')
+        return self.create_from_file(data, filename)
+
+    def create_from_file(self, data, filename, *, preserve_text=False):
+        """Create a project using the built-in template and imported outline."""
+        name = Path(str(filename).replace("\\", "/")).name
+        if Path(name).suffix.lower() not in {".txt", ".epub"}:
+            raise BookError("请选择 TXT 或 EPUB 文件。")
+        with self.lock:
+            state = self.create(title_value(Path(name).stem[:200] or "未命名"))
+            pid = state["id"]
+            try:
+                state = self.upload(pid, builtin_template_epub(), BUILTIN_TEMPLATE_NAME, "template", state["revision"])
+                state = self.upload(pid, data, name, "source", state["revision"], preserve_text=preserve_text)
+                source = self.catalog(pid, state["sources"][0]["id"])
+                values = {"title": source["title"]}
+                info = source.get('metadata', {})
+                if re.fullmatch(r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*', info.get('language', '')):
+                    values['language'] = info['language']
+                if info.get('description'):
+                    values['description'] = info['description'].replace('\r', '')
+                if source["author"]:
+                    values["author"] = source["author"]
+                operations = [{"op": "metadata", "values": values}]
+                root = state["tree"][0]
+                if not root["segments"]:
+                    # The file name layer duplicates the book title, so chapters go straight to the top level.
+                    operations.insert(0, {"op": "ungroup", "id": root["id"]})
+                self.edit(pid, state["revision"], operations, description="从文件创建作品")
+                doc = self.load(pid)
+                if preserve_text and source.get('reading_order'):
+                    owners = {cid: n['id'] for n, _ in walk(doc['state']['tree']) for cid in n['segments']}
+                    doc['state']['reading_order'] = list(dict.fromkeys(owners[c] for c in source['reading_order']))
+                if source.get('extra_dc'):
+                    doc['state']['extra_dc'] = source['extra_dc']
+                if source.get('cover') in source['resources']:
+                    doc['state']['cover'] = source_cover(source)
+                # Setup steps are not meant to be undone one by one.
+                doc["undo"], doc["redo"] = [], []
+                self.save(doc)
+            except Exception:
+                shutil.rmtree(self.directory(pid), ignore_errors=True)
+                raise
+            return self.get(pid)
+
+    def list(self):
+        with self.lock:
+            result = []
+            for path in self.root.glob("*/project.json"):
+                try:
+                    s = json.loads(path.read_text("utf-8"))["state"]
+                    result.append({"id": s["id"], "title": display_title(s), "updated": s["updated"], "revision": s["revision"],
+                                   "author": s["metadata"]["author"], "cover": s["cover"]["kind"] != "none",
+                                   "chapters": sum(bool(n["segments"]) for n, ok in walk(s["tree"]) if ok)})
+                except (ValueError, KeyError, OSError):
+                    continue
+            return sorted(result, key=lambda s: s["updated"], reverse=True)
+
+    def catalog(self, project_id, source_id):
+        if not re.fullmatch(r"b[a-f0-9]{16}", source_id):
+            raise BookError("无效来源编号。")
+        return json.loads((self.directory(project_id) / "sources" / source_id / "source.json").read_text("utf-8"))
+
+    def change_token(self, project_id):
+        path = self.directory(project_id) / "project.json"
+        try:
+            info = path.stat()
+        except FileNotFoundError as exc:
+            raise BookError("项目不存在。") from exc
+        return f"{info.st_mtime_ns:x}-{info.st_size:x}"
+
+    def view(self, doc):
+        state = copy.deepcopy(doc["state"])
+        state["change_token"] = self.change_token(state["id"])
+        state["can_undo"], state["can_redo"] = bool(doc["undo"]), bool(doc["redo"])
+        state["events"] = doc["events"][-30:]
+        state.pop("collection_hashes", None)
+        state["template_details"] = None
+        counts = {}
+        for source in state["sources"]:
+            cat = self.catalog(state["id"], source["id"])
+            counts.update({cid: {"chars": s["chars"], "images": s["images"]} for cid, s in effective_segments(cat, state).items()})
+        if state["template"]:
+            cat = self.catalog(state["id"], state["template"]["source_id"])
+            state["template_details"] = {"filename": cat["filename"], "samples": [{"id": s["id"], "label": s["label"]} for s in cat["samples"]],
+                                         "cover_available": bool(cat["cover"]), "warnings": cat["warnings"]}
+        state.pop("pieces", None)
+        state["segment_counts"] = counts
+        return state
+
+    def get(self, project_id):
+        with self.lock:
+            return self.view(self.load(project_id))
+
+    def require_revision(self, state, revision):
+        if type(revision) is not int or revision != state["revision"]:
+            raise BookError("项目已发生变化。请刷新后基于最新目录重新操作。")
+
+    def commit(self, doc, state, description, actor="user"):
+        previous = doc["state"]
+        if 'reading_order' in state:
+            def outline(book):
+                return [(n['id'], enabled) for n, enabled in walk(book['tree'])]
+            if outline(previous) != outline(state):
+                state.pop('reading_order')
+        self.validate(state)
+        doc["undo"] = (doc["undo"] + [previous])[-40:]
+        doc["redo"] = []
+        state["revision"] = previous["revision"] + 1
+        state["confirmed_revision"] = None
+        state["updated"] = now()
+        doc["state"] = state
+        event = {"revision": state["revision"], "description": description, "actor": actor, "time": now()}
+        doc["events"].append(event)
+        doc["events"] = doc["events"][-100:]
+        self.save(doc)
+        self.report_cache.pop(state["id"], None)
+        return self.view(doc)
+
+    def validate(self, state):
+        title_value(state["metadata"]["title"])
+        all_ids, all_segments = set(), set()
+        valid_segments = {}
+        for src in state["sources"]:
+            cat = self.catalog(state["id"], src["id"])
+            for original in cat["segments"]:
+                parts = state.get("pieces", {}).get(original, [cat["segments"][original]])
+                if not parts:
+                    raise BookError("章节缺少正文。")
+                for piece in parts:
+                    cid = piece["id"]
+                    if (not re.fullmatch(r"c[a-f0-9]{16}", cid) or cid in valid_segments
+                            or piece.get("origin", cid) != original):
+                        raise BookError("章节来源无效。")
+                    valid_segments[cid] = src["id"]
+        def visit(nodes, depth=0):
+            if depth > 30 or not isinstance(nodes, list):
+                raise BookError("目录层级不能超过 30 层。")
+            for n in nodes:
+                nid = n["id"]
+                if not re.fullmatch(r"n[a-f0-9]{16}", nid) or nid in all_ids:
+                    raise BookError("目录包含无效或重复节点。")
+                all_ids.add(nid)
+                title_value(n["title"])
+                if "style" in n:
+                    self.apply_op({"style": {}}, {"op": "style", "values": n["style"]})
+                if n.get("body_title") is not None:
+                    title_value(n["body_title"])
+                if type(n["included"]) is not bool:
+                    raise BookError("无效的纳入状态。")
+                for cid in n["segments"]:
+                    if cid not in valid_segments or cid in all_segments:
+                        raise BookError("存在重复正文或无法定位的正文。")
+                    all_segments.add(cid)
+                if n.get("alias") and n["alias"] not in valid_segments:
+                    raise BookError("目录别名引用了不存在的正文。")
+                visit(n["children"], depth + 1)
+        visit(state["tree"])
+        if set(valid_segments) != all_segments:
+            raise BookError("有源内容未在目录中登记。应使用“排除”保留记录，不能直接删除正文。")
+        if len(all_ids) > 15000:
+            raise BookError("单项目目录节点不能超过 15000 个。")
+
+    def upload(self, project_id, data, filename, mode, revision, include=False, *, preserve_text=False):
+        with self.lock:
+            doc = self.load(project_id)
+            self.require_revision(doc["state"], revision)
+            state = copy.deepcopy(doc["state"])
+            if mode in {"cover", "cover_asset"}:
+                if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    suffix, media = ".png", "image/png"
+                elif data.startswith(b"\xff\xd8\xff"):
+                    suffix, media = ".jpg", "image/jpeg"
+                else:
+                    raise BookError("封面请选择 PNG 或 JPEG 图片。")
+                if len(data) > 15 * 1024 * 1024:
+                    raise BookError("封面大小不能超过 15 MB。")
+                path = "covers/" + uid() + suffix
+                target = self.directory(project_id) / path
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(data)
+                state["uploaded_cover"] = {"kind": "custom", "path": path, "media": media, "filename": filename}
+                if mode == 'cover_asset':
+                    return self.commit(doc, state, '上传备用封面')
+                state['cover'] = state['uploaded_cover'].copy()
+                return self.commit(doc, state, "设置自定义封面")
+            if mode not in {"template", "source"}:
+                raise BookError("未知导入方式。")
+            if mode == "template" and Path(filename).suffix.lower() != ".epub":
+                raise BookError("模板必须是 EPUB 文件。")
+            if mode == "source" and not state["template"]:
+                template = import_source(builtin_template_epub(), BUILTIN_TEMPLATE_NAME, self.directory(project_id))
+                state['template'] = dict(source_id=template['id'], sample_id=template['default_sample'], include_content=False)
+            digest = hashlib.sha256(data).hexdigest()
+            existing = next((s for s in state["sources"] if s["file_hash"] == digest), None)
+            if existing and mode == "source":
+                raise BookError("该文件的正文已经在项目中，无需重复导入。")
+            source = self.catalog(project_id, existing["id"]) if existing else import_source(
+                data, filename, self.directory(project_id), preserve_text=preserve_text)
+            if mode == "template":
+                state["template"] = {"source_id": source["id"], "sample_id": source["default_sample"], "include_content": include or bool(existing)}
+                if state["cover"].get("kind") == "template" and not source.get("cover"):
+                    state["cover"] = {"kind": "none"}
+            if (mode == "source" or include) and not existing:
+                state["sources"].append(summary(source))
+                state["tree"].extend(copy.deepcopy(source["tree"]))
+            return self.commit(doc, state, ("选择模板：" if mode == "template" else "导入：") + filename)
+
+    def apply_op(self, state, op):
+        kind = op.get("op")
+        if kind in {"rename", "move", "include", "ungroup", "paragraphs", "split", "merge", "volume", "chapter_style"}:
+            found = locate(state["tree"], op.get("id"))
+            if not found:
+                raise BookError("目标目录节点不存在。")
+            siblings, index, n = found
+        if kind == "paragraphs":
+            editing.edit_blocks(Renderer(self.directory(state['id']), state), state, n, op['changes'])
+        elif kind == "split":
+            return editing.split(Renderer(self.directory(state['id']), state), state, siblings, index,
+                                 op['line'], op.get('offset', 0))
+        elif kind == "merge":
+            editing.merge(siblings, index, op['next'])
+        elif kind == "volume":
+            return editing.volume(siblings, index, op['last'], title_value(op['title']))
+        elif kind == "chapter_style":
+            local_style = n.setdefault('style', {})
+            self.apply_op({'style': local_style}, {'op': 'style', 'values': op['values']})
+        elif kind == "rename":
+            n["title"] = title_value(op.get("title"))
+            if op.get("sync_body", False):
+                n["body_title"] = n["title"]
+        elif kind == "move":
+            parent_id = op.get("parent_id")
+            descendants = {item["id"] for item, _ in walk([n])}
+            if parent_id in descendants:
+                raise BookError("不能把节点移动到自身或子节点下面。")
+            siblings.pop(index)
+            if parent_id:
+                parent = locate(state["tree"], parent_id)
+                if not parent:
+                    raise BookError("目标分组不存在。")
+                destination = parent[2]["children"]
+            else:
+                destination = state["tree"]
+            position = op.get("index", len(destination))
+            if type(position) is not int or position < 0 or position > len(destination):
+                raise BookError("目标位置超出范围；index 是移除节点后的零起始位置。")
+            destination.insert(position, n)
+        elif kind == "include":
+            if type(op.get("included")) is not bool:
+                raise BookError("纳入状态必须是 true/false。")
+            n["included"] = op["included"]
+        elif kind == "group":
+            new_node = node(title_value(op.get("title")))
+            parent_id = op.get("parent_id")
+            parent = locate(state["tree"], parent_id) if parent_id else None
+            if parent_id and not parent:
+                raise BookError("父节点不存在。")
+            destination = parent[2]["children"] if parent else state["tree"]
+            destination.insert(min(max(int(op.get("index", len(destination))), 0), len(destination)), new_node)
+            return new_node["id"]
+        elif kind == "ungroup":
+            if n["segments"] or n.get("alias"):
+                raise BookError("该节点包含正文，不能移除分组层级。")
+            if not n["included"]:
+                for child in n["children"]:
+                    child["included"] = False
+            siblings[index:index + 1] = n["children"]
+        elif kind == "metadata":
+            values = op.get("values", {})
+            for key, value in values.items():
+                if key not in {"title", "author", "description", "language"} or not isinstance(value, str):
+                    raise BookError("无效的书籍信息字段。")
+                if len(value) > (15000 if key == "description" else 500) or any(ord(c) < 32 and c not in "\n\t" for c in value):
+                    raise BookError("书籍信息过长或包含无效字符。")
+                if key == "title":
+                    value = title_value(value)
+                if key == "language" and not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", value):
+                    raise BookError("语言格式应为 zh-CN、en 等。")
+                state["metadata"][key] = value
+        elif kind == "style":
+            for key, value in op.get("values", {}).items():
+                if key in {"indent", "line_height", "paragraph_gap"}:
+                    lower, upper = {"indent": (0, 8), "line_height": (1, 4), "paragraph_gap": (0, 5)}[key]
+                    if value is not None and (type(value) not in {int, float} or not lower <= value <= upper):
+                        raise BookError("样式数值超出范围：" + key)
+                elif key == "heading_align":
+                    if value not in {"template", "left", "center", "right"}:
+                        raise BookError("标题对齐方式无效。")
+                elif key == "use_fonts":
+                    if type(value) is not bool:
+                        raise BookError("字体开关无效。")
+                else:
+                    raise BookError("不支持的样式字段：" + key)
+                state["style"][key] = value
+        elif kind == "sample":
+            if not state["template"]:
+                raise BookError("尚未选择模板。")
+            cat = self.catalog(state["id"], state["template"]["source_id"])
+            if op.get("sample_id") not in {s["id"] for s in cat["samples"]}:
+                raise BookError("模板样式样本不存在。")
+            state["template"]["sample_id"] = op["sample_id"]
+        elif kind == "cover":
+            if op.get('kind') == 'uploaded' and state.get('uploaded_cover'):
+                state['cover'] = state['uploaded_cover'].copy()
+                return
+            if op.get("kind") not in {"none", "template"}:
+                raise BookError("无效的封面设置。")
+            if op["kind"] == "template":
+                if not state["template"] or not self.catalog(state["id"], state["template"]["source_id"]).get("cover"):
+                    raise BookError("模板没有可识别的封面图片。")
+            state["cover"] = {"kind": op["kind"]}
+        else:
+            raise BookError("不支持的操作：" + str(kind))
+
+    def edit(self, project_id, revision, operations, description="调整项目", guards=None):
+        if not isinstance(operations, list) or not 1 <= len(operations) <= 500:
+            raise BookError("每次需提交 1–500 项操作。")
+        with self.lock:
+            doc = self.load(project_id)
+            self.require_revision(doc["state"], revision)
+            if guards is not None:
+                if not isinstance(guards, dict):
+                    raise BookError("无效的草稿字段检查。")
+                for section, fields in guards.items():
+                    if section not in {"metadata", "style"} or not isinstance(fields, dict):
+                        raise BookError("无效的草稿字段检查。")
+                    for field, original in fields.items():
+                        if field not in doc["state"][section] or doc["state"][section][field] != original:
+                            raise BookError("草稿中的字段已被其他操作修改，请核对当前值后再保存。")
+            state = copy.deepcopy(doc["state"])
+            created = []
+            for op in operations:
+                new_id = self.apply_op(state, op)
+                if new_id:
+                    created.append(new_id)
+            result = self.commit(doc, state, description[:500])
+            result["created_ids"] = created
+            return result
+
+    def undo(self, project_id, revision, redo=False):
+        with self.lock:
+            doc = self.load(project_id)
+            self.require_revision(doc["state"], revision)
+            source, dest = ("redo", "undo") if redo else ("undo", "redo")
+            if not doc[source]:
+                raise BookError("没有可" + ("重做" if redo else "撤销") + "的操作。")
+            current = doc["state"]
+            replacement = doc[source].pop()
+            doc[dest].append(current)
+            replacement["revision"] = current["revision"] + 1
+            replacement["confirmed_revision"] = None
+            replacement["updated"] = now()
+            doc["state"] = replacement
+            doc["events"].append({"revision": replacement["revision"], "description": "重做" if redo else "撤销", "actor": "user", "time": now()})
+            self.save(doc)
+            self.report_cache.pop(project_id, None)
+            return self.view(doc)
+
+    def report(self, project_id):
+        with self.lock:
+            state = self.load(project_id)["state"]
+            cached = self.report_cache.get(project_id)
+            if cached and cached["revision"] == state["revision"]:
+                return copy.deepcopy(cached)
+            renderer = Renderer(self.directory(project_id), state)
+            nodes = list(walk(state["tree"]))
+            active = {cid for n, enabled in nodes if enabled for cid in n["segments"]}
+            per_source = []
+            warnings, errors, duplicate_groups = [], [], []
+            hashes = {}
+            source_order = list(dict.fromkeys(n["source_id"] for n, _ in nodes if n["source_id"]))
+            ordered_sources = sorted(state["sources"], key=lambda src: source_order.index(src["id"]) if src["id"] in source_order else len(source_order))
+            for source in ordered_sources:
+                cat = renderer.sources[source["id"]]
+                segments = list(cat["segments"].values())
+                kept = [s for s in segments if s["id"] in active]
+                per_source.append({"id": source["id"], "filename": source["filename"], "total": len(segments), "included": len(kept),
+                                   "excluded": len(segments) - len(kept), "chars": sum(s["chars"] for s in kept), "images": sum(s["images"] for s in kept)})
+                warnings.extend(cat["warnings"])
+                for seg in kept:
+                    if seg["chars"] > 30:
+                        hashes.setdefault(seg["hash"], []).append({"title": seg["title"], "source": source["filename"], "preview": seg["preview"], "node_id": renderer.owner[seg["id"]]})
+            duplicate_groups = [group for group in hashes.values() if len(group) > 1]
+            # Numbering checks are scoped to siblings, never across books/volumes.
+            def check_numbering(siblings):
+                seen = {}
+                previous = None
+                for n in siblings:
+                    if not n["included"]:
+                        continue
+                    match = re.search(r"第\s*(\d+)\s*[章回话]", n["title"])
+                    if match:
+                        number = int(match[1])
+                        if number in seen:
+                            warnings.append("同组章节重号：" + seen[number] + " / " + n["title"])
+                        if previous is not None and number > previous + 1:
+                            warnings.append("可能缺章：" + str(previous) + " → " + str(number) + "（" + n["title"] + "）")
+                        if previous is not None and number < previous:
+                            warnings.append("同组章节可能倒序：" + n["title"])
+                        previous, seen[number] = number, n["title"]
+                    check_numbering(n["children"])
+            check_numbering(state["tree"])
+            if not state["template"]:
+                errors.append("尚未选择模板。")
+            if not active:
+                errors.append("尚未纳入正文。")
+            if not errors:
+                try:
+                    _, issues = renderer.build()
+                    warnings.extend(issues)
+                    # Broken local links are blocking, because output would be incomplete.
+                    errors.extend(i for i in issues if i.startswith(("资源缺失：", "目标文件不存在：", "目标锚点不存在：", "内部链接目标未收录：", "内部链接锚点未收录：")))
+                except (BookError, OSError) as exc:
+                    errors.append(str(exc))
+            result = {"revision": state["revision"], "sources": per_source, "warnings": sorted(set(warnings)), "errors": sorted(set(errors)),
+                      "duplicates": duplicate_groups, "excluded": [{"id": n["id"], "title": n["title"]} for n, _ in nodes if not n["included"]],
+                      "chapters": sum(bool(n["segments"]) for n, ok in nodes if ok), "chars": sum(s["chars"] for s in per_source), "images": sum(s["images"] for s in per_source)}
+            self.report_cache[project_id] = copy.deepcopy(result)
+            return result
+
+    def confirm(self, project_id, revision):
+        with self.lock:
+            doc = self.load(project_id)
+            self.require_revision(doc["state"], revision)
+            report = self.report(project_id)
+            if report["errors"]:
+                raise BookError("请先处理核对报告中的错误：" + "；".join(report["errors"][:5]))
+            doc["state"]["confirmed_revision"] = revision
+            self.save(doc)
+            return self.view(doc)
+
+    def render_export(self, project_id, revision):
+        with self.lock:
+            state = self.load(project_id)["state"]
+            self.require_revision(state, revision)
+            if state["confirmed_revision"] != revision:
+                raise BookError("请先核对并确认当前版本，再生成 EPUB。")
+            data, _ = Renderer(self.directory(project_id), state).build()
+            name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", display_title(state))
+            return data, name.encode('utf-8')[:220].decode('utf-8', 'ignore') + '.epub'
+
+    def export(self, project_id, revision):
+        with self.lock:
+            data, name = self.render_export(project_id, revision)
+            target = self.directory(project_id) / "exports" / ("r" + str(revision) + "-" + name)
+            target.parent.mkdir(exist_ok=True)
+            tmp = target.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(target)
+            return data, name
+
+    def preview(self, project_id, node_id):
+        with self.lock:
+            state = self.load(project_id)["state"]
+            return Renderer(self.directory(project_id), state).preview(node_id)
+
+    def bundle(self, project_id):
+        with self.lock:
+            doc = self.load(project_id)
+            output = io.BytesIO()
+            # A portable project contains current source data, never API settings or chat requests.
+            source_ids = {s["id"] for s in doc["state"]["sources"]}
+            if doc["state"]["template"]:
+                source_ids.add(doc["state"]["template"]["source_id"])
+            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("state.json", json.dumps(doc["state"], ensure_ascii=False))
+                for sid in source_ids:
+                    root = self.directory(project_id) / "sources" / sid
+                    catalog = self.catalog(project_id, sid)
+                    current = effective_segments(catalog, doc['state'])
+                    # Old edits live alongside the source for local undo. Never include
+                    # superseded pieces or arbitrary files in a portable backup.
+                    segments = set(catalog['segments']) | set(current)
+                    for path in root.rglob("*"):
+                        relative = path.relative_to(root)
+                        if path.is_file() and (relative.as_posix() == 'source.json'
+                                or relative.parts[0] == 'assets'
+                                or (relative.parent.as_posix() == 'segments' and path.stem in segments
+                                    and path.suffix == '.xhtml')):
+                            z.write(path, path.relative_to(self.directory(project_id)).as_posix())
+                for name in {c["path"] for c in (doc['state']['cover'], doc['state'].get('uploaded_cover', {}))
+                             if c.get('kind') == 'custom'}:
+                    z.write(self.directory(project_id) / safe_path(name), name)
+            return output.getvalue()
+
+    def restore(self, data):
+        with self.lock:
+            z = checked_zip(data)
+            try:
+                state = json.loads(z.read("state.json"))
+                if state.get("schema") != 1:
+                    raise BookError("不支持的项目文件版本。")
+                if 'edition' in state and not re.fullmatch(r' · 迁移版(?: [1-9][0-9]*)?', state['edition']):
+                    raise BookError('无效的版本名称。')
+                state["id"] = str(uuid.uuid4())
+                state["revision"], state["confirmed_revision"], state["updated"] = 0, None, now()
+                directory = self.directory(state["id"])
+                directory.mkdir()
+                for info in z.infolist():
+                    if info.is_dir() or info.filename == "state.json":
+                        continue
+                    path = safe_path(info.filename)
+                    if not re.match(r"^(sources/b[a-f0-9]{16}/|covers/[a-f0-9]{16}\.(png|jpg)$)", path):
+                        raise BookError("项目文件包含不支持的路径。")
+                    target = directory / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(z.read(info))
+                # Validate all resource and content paths before any preview or rendering.
+                source_ids = {s["id"] for s in state["sources"]}
+                if state["template"]:
+                    source_ids.add(state["template"]["source_id"])
+                for sid in source_ids:
+                    cat = self.catalog(state["id"], sid)
+                    if cat['id'] != sid:
+                        raise BookError('来源编号不一致。')
+                    for path in cat["resources"]:
+                        safe_path(path)
+                    for cid in cat["segments"]:
+                        if not re.fullmatch(r"c[a-f0-9]{16}", cid):
+                            raise BookError("无效正文编号。")
+                    for sample in cat.get("samples", []):
+                        safe_path(sample["path"])
+                        for path in sample["css"]:
+                            safe_path(path)
+                        if sample["heading_tag"] not in {"p", "h1", "h2", "h3", "h4", "h5", "h6"}:
+                            raise BookError("无效的模板标题标签。")
+                        if any(w["tag"] not in {"div", "section", "article", "main"} for w in sample.get("wrappers", [])):
+                            raise BookError("无效的模板容器。")
+                if state['cover'].get('kind') == 'source' and state['cover'].get('source_id') not in {s['id'] for s in state['sources']}:
+                    raise BookError('封面来源不在项目中。')
+                if state['cover'].get('kind') not in ('custom', 'template', 'none', 'source') or (
+                        'uploaded_cover' in state and state['uploaded_cover'].get('kind') != 'custom'):
+                    raise BookError('无效的封面设置。')
+                for cover in [state['cover'], state.get('uploaded_cover', {})]:
+                    if cover.get('kind') == 'custom' and (cover.get('media') not in ('image/png', 'image/jpeg')
+                            or not re.fullmatch(r"covers/[a-f0-9]{16}\.(png|jpg)", cover.get('path', ''))):
+                        raise BookError("无效封面路径。")
+                self.validate(state)
+                self.apply_op(state, {"op": "metadata", "values": state["metadata"].copy()})
+                self.apply_op(state, {"op": "style", "values": state["style"].copy()})
+                doc = {"state": state, "undo": [], "redo": [], "events": []}
+                self.save(doc)
+                return self.view(doc)
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                if isinstance(exc, BookError):
+                    raise
+                raise BookError("项目文件不完整或格式错误：" + str(exc)) from exc
+
+    def read_chapter(self, project_id, node_id):
+        with self.lock:
+            state = self.load(project_id)['state']
+            found = locate(state['tree'], node_id)
+            if not found:
+                raise BookError('章节不存在。')
+            view = Renderer(self.directory(project_id), state)
+            rows = editing.rows(view, found[2])
+            return {'id': node_id, 'revision': state['revision'], 'title': found[2]['title'],
+                    'rows': rows, 'text': '\n'.join(row['text'] for row in rows)}
+
+    def export_text(self, project_id, revision):
+        with self.lock:
+            state = self.load(project_id)['state']
+            self.require_revision(state, revision)
+            if state['confirmed_revision'] != revision:
+                raise BookError('请先核对当前版本。')
+            view = Renderer(self.directory(project_id), state)
+            meta = state['metadata']
+            output = ['书名：' + meta['title']]
+            if meta['author']:
+                output.append('作者：' + meta['author'])
+            for entry in view.active_nodes:
+                if entry.get('alias') and not entry['segments']:
+                    continue
+                text = editing.plain_text(view.chapter(entry))
+                if not text.startswith(entry['title']):
+                    text = entry['title'] + '\n' + text
+                output.append(text)
+            return ('\n\n'.join(output) + '\n').encode(), re.sub(r'[\\/:*?"<>|]', '_', meta['title']) + '.txt'
+
+    def cover_image(self, project_id):
+        state = self.load(project_id)['state']
+        root = self.directory(project_id)
+        cover = state['cover']
+        if cover['kind'] == 'custom':
+            return (root / safe_path(cover['path'])).read_bytes(), cover['media']
+        if cover['kind'] in {'template', 'source'}:
+            sid = state['template']['source_id'] if cover['kind'] == 'template' else cover['source_id']
+            src = self.catalog(project_id, sid)
+            path = safe_path(src['cover'])
+            media = src['resources'][path]
+            if media in {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}:
+                return (root / 'sources' / sid / 'assets' / path).read_bytes(), media
+        raise BookError('未设置可显示的封面。')
+
+    def collect(self, project_id, revision, jobs, job_id, job_revision):
+        """Adopt a reviewed plan atomically and remember previously imported bodies."""
+        with self.lock, jobs.lock:
+            doc = self.load(project_id)
+            self.require_revision(doc['state'], revision)
+            state = copy.deepcopy(doc['state'])
+            job = jobs.get(job_id)
+            if (job.get('project_id') != project_id or job['revision'] != job_revision
+                    or job['status'] != 'ready' or job['blockers']):
+                raise BookError('请先完成当前采集版本的校对，并处理阻止导入的问题。')
+            path = jobs.directory(job_id) / job['result_run'] / 'result.json'
+            result = json.loads(path.read_text('utf-8'))
+            known = set(state.get('collection_hashes', []))
+            chapters = []
+            for title, body in result['chapters']:
+                digest = hashlib.sha256(body.strip().encode()).hexdigest()
+                if digest not in known:
+                    chapters.append((title, body))
+                    known.add(digest)
+            if not chapters:
+                return dict(self.view(doc), appended=0)
+            state['collection_hashes'] = sorted(known)
+            if not state['template']:
+                template = import_source(builtin_template_epub(), BUILTIN_TEMPLATE_NAME, self.directory(project_id))
+                state['template'] = dict(source_id=template['id'], sample_id=template['default_sample'], include_content=False)
+            data = io.BytesIO()
+            metadata = jobs.core.BookMetadata(**result['metadata'])
+            metadata.source_url = ''
+            jobs.core.write_epub(data, metadata, chapters, include_info=False)
+            source = import_source(data.getvalue(), metadata.title + '.epub', self.directory(project_id))
+            if not state['sources']:
+                self.apply_op(state, dict(op='metadata', values={k: v for k, v in vars(metadata).items()
+                              if k in ('title', 'author', 'description') and v and not state['metadata'].get(k)}))
+                if state['metadata']['title'] == '未命名作品':
+                    state['metadata']['title'] = title_value(metadata.title)
+                state['tree'] = source['tree'][0]['children']
+            else:
+                state['tree'].extend(source['tree'])
+            state['sources'].append(summary(source))
+            return dict(self.commit(doc, state, '采集网页 · ' + metadata.title), appended=len(chapters))

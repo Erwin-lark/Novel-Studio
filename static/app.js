@@ -1,0 +1,1630 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const all = (s) => [...document.querySelectorAll(s)];
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const base = document.querySelector('[name="studio-base"]').content;
+
+// Lucide SVG shapes. See THIRD_PARTY_NOTICES.md for licenses.
+const paths = {
+  library:
+    '<rect width="8" height="18" x="3" y="3" rx="1" /> <path d="M7 3v18" /> <path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z" />',
+  settings:
+    '<path d="M14 17H5" /> <path d="M19 7h-9" /> <circle cx="17" cy="17" r="3" /> <circle cx="7" cy="7" r="3" />',
+  help: '<circle cx="12" cy="12" r="10" /> <path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /> <path d="M12 17h.01" />',
+  clock: '<circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" />',
+  bookmark:
+    '<path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z" />',
+  arrow: '<path d="M5 12h14" /> <path d="m12 5 7 7-7 7" />',
+  back: '<path d="m15 18-6-6 6-6" />',
+  right: '<path d="m9 18 6-6-6-6" />',
+  down: '<path d="m6 9 6 6 6-6" />',
+  up: '<path d="m18 15-6-6-6 6" />',
+  check: '<path d="M20 6 9 17l-5-5" />',
+  close: '<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',
+  plus: '<path d="M5 12h14" /> <path d="M12 5v14" />',
+  panel:
+    '<rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" />',
+  undo: '<path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
+  redo: '<path d="m15 14 5-5-5-5" /> <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13" />',
+  upload:
+    '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M12 12v6" /> <path d="m15 15-3-3-3 3" />',
+  cloud:
+    '<path d="m17 15-5.5 5.5L9 18" /> <path d="M5.516 16.07A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 3.501 7.327" />',
+  tree: '<path d="M8 5h13" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="M3 10a2 2 0 0 0 2 2h3" /> <path d="M3 5v12a2 2 0 0 0 2 2h3" />',
+  list: '<path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" />',
+  grid: '<rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" />',
+  link: '<path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /> <path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /> <path d="m9 15 6-6" />',
+  globe:
+    '<circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" />',
+  edit: '<path d="M13 21h8" /> <path d="m15 5 4 4" /> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />',
+  book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />',
+  spark:
+    '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" />',
+  type: '<path d="M12 4v16" /> <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /> <path d="M9 20h6" />',
+  send: '<path d="M22 12H6" /> <path d="M3.1 5.43a1 1 0 0 1 1.28-1.35l17 7a1 1 0 0 1 0 1.84l-17 7a1 1 0 0 1-1.28-1.35l2.5-5.28a3 3 0 0 0 0-2.58z" />',
+  scissors:
+    '<circle cx="6" cy="6" r="3" /> <path d="M8.12 8.12 12 12" /> <path d="M20 4 8.12 15.88" /> <circle cx="6" cy="18" r="3" /> <path d="M14.8 14.8 20 20" />',
+  download:
+    '<path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" />',
+  save: '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /> <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" /> <path d="M7 3v4a1 1 0 0 0 1 1h7" />',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" />',
+  search: '<path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" />',
+};
+const icon = (name) =>
+  `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
+all("[data-icon]").forEach((b) => {
+  b.insertAdjacentHTML("afterbegin", icon(b.dataset.icon));
+  if (b.title) b.setAttribute("aria-label", b.title);
+});
+const button = (doit, label, cls = "border") =>
+  `<button type="button" data-do="${doit}" class="${cls}">${label}</button>`;
+const option = (value, label, current) =>
+  `<option value="${esc(value)}" ${current === value ? "selected" : ""}>${esc(label)}</option>`;
+const field = (label, id, value = "", type = "text") =>
+  `<label>${label}<input type="${type}" id="${id}" value="${esc(value)}" autocomplete="off"></label>`;
+
+const small = matchMedia("(max-width: 1050px)");
+let state,
+  current,
+  chapter,
+  proposal,
+  settings,
+  selection,
+  selectedLine,
+  job,
+  picker,
+  clock,
+  toastTimer,
+  writing,
+  books = [],
+  flattened = [],
+  dirty = false,
+  draft = false,
+  mode = null,
+  preview = false,
+  generation = 0,
+  turn,
+  dialogVersion = 0,
+  origin,
+  drawerOrigin,
+  actionBusy = false,
+  composing = false,
+  planDraft,
+  suspended;
+const folded = new Set(),
+  panelNames = { agent: "制作助手", style: "排版", info: "书籍信息" };
+const project = (path) => "/projects/" + state.id + (path ? "/" + path : "");
+const nodeById = (id) => flattened.find((n) => n.id === id),
+  node = () => nodeById(current);
+const chapters = () => flattened.filter((n) => n.enabled && n.segments.length);
+const actionEl = (name, container = document) =>
+  container.querySelector('[data-do="' + name + '"]');
+const pressed = (name, value) =>
+  actionEl(name).setAttribute("aria-pressed", String(value));
+function notify(message) {
+  if ($("modal").open) {
+    $("warning").textContent = message;
+    return;
+  }
+  clearNotice();
+  const toast = $("toast");
+  if ($("drawer").open)
+    $("drawer").firstElementChild.querySelector(".bar").after(toast);
+  else if (mode === "agent" && state) $("chat").before(toast);
+  else if (state) $("paper").before(toast);
+  else $("lead").before(toast);
+  toast.hidden = false;
+  toast.textContent = message;
+  toastTimer = setTimeout(clearNotice, 3800);
+}
+function clearNotice() {
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
+  $("toast").textContent = "";
+}
+function error(e) {
+  if ($("saveError").hidden || $("modal").open || $("drawer").open)
+    notify(e.message || String(e));
+}
+async function api(path, body, format = "json", signal) {
+  const options =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "X-Studio-Request": "1" },
+          body: body instanceof File ? body : JSON.stringify(body),
+        };
+  const response = await fetch(base + "/api" + path, { ...options, signal });
+  if (!response.ok)
+    throw Error((await response.json()).error || "操作失败，请重试");
+  return format === "blob" ? response.blob() : response.json();
+}
+function modal(title, html, big = false) {
+  clearTimeout(clock);
+  clearNotice();
+  const dialog = $("modal");
+  if (!dialog.open) {
+    origin = document.activeElement;
+    if ($("drawer").open) {
+      suspended = {
+        id: $("drawer").firstElementChild.id,
+        opener: drawerOrigin,
+      };
+      closeDrawer();
+    }
+  }
+  dialog.classList.toggle("big", big);
+  $("caption").textContent = title;
+  $("warning").textContent = "";
+  $("dialogbody").innerHTML = html;
+  if (!dialog.open) dialog.showModal();
+  $("dialogbody").scrollTop = 0;
+  ($("dialogbody").querySelector("[autofocus]") || $("caption")).focus();
+  return ++dialogVersion;
+}
+function dismiss() {
+  if (!$("modal").open) return;
+  if (transfer) endTransfer();
+  ++dialogVersion;
+  clearTimeout(clock);
+  $("modal").close();
+  $("dialogbody").replaceChildren();
+  if (suspended && small.matches && state)
+    openDrawer(suspended.id, suspended.opener);
+  suspended = null;
+  if (origin?.isConnected && origin.getClientRects().length)
+    origin.focus({ preventScroll: true });
+  else (state ? $("page") : $("libraryTitle")).focus({ preventScroll: true });
+  origin = null;
+}
+$("modal").oncancel = (e) => {
+  e.preventDefault();
+  dismiss();
+};
+function pick(accept, action) {
+  picker = action;
+  $("picker").value = "";
+  $("picker").accept = accept;
+  $("picker").click();
+}
+$("picker").onchange = () => {
+  const file = $("picker").files[0];
+  if (file && picker) perform(() => picker(file));
+};
+// Only opaque project / chapter identifiers are remembered in this browser.
+function bookmark(id, value) {
+  try {
+    const key = base + "/bookmark/" + id;
+    if (value) sessionStorage.setItem(key, value);
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+// The ornamental jacket is a shelf placeholder. It is never written to the book.
+function cover(b) {
+  if (b.cover)
+    return `<img class="cover" alt="" loading="lazy" src="${base}/api/projects/${esc(b.id)}/cover?r=${b.revision}">`;
+  const seed = [...b.title].reduce(
+    (total, ch) => ((total * 31) % 997) + ch.codePointAt(0),
+    0,
+  );
+  const pattern = seed % 5,
+    arcs = Array.from({ length: 19 }, (_, i) => {
+      const y = 162 + 5 * i;
+      switch (pattern) {
+        case 0:
+          return `<path d="M-10 ${y + 32}L62 ${y - 12} 96 ${y + 10} 126 ${y - 15} 200 ${y + 27}"/>`;
+        case 1:
+          return `<ellipse cx="${70 + i * 2}" cy="250" rx="${28 + i * 6}" ry="${25 + i * 4.5}"/>`;
+        case 2:
+          return `<path d="M${-90 + i * 13} 250L${102 + i * 6} 150"/>`;
+        case 3:
+          return `<path d="M-10 ${y + 18} Q56 ${y - 37 + i * 2} 100 ${y + 5} T206 ${y - 24}"/>`;
+        default:
+          return `<path d="M${86 + i * 5} ${y - 17}H-8 M${106 + i * 5} ${y - 17}H188"/>`;
+      }
+    }).join("");
+  return `<div class="cover tone${(seed + b.title.length) % 7}" aria-hidden="true"><strong>${esc(b.title)}</strong><svg viewBox="0 0 180 248" preserveAspectRatio="none"><circle cx="${pattern === 0 ? 85 : 126}" cy="${pattern === 0 ? 137 : 151}" r="${pattern === 4 ? 33 : 17}" fill="currentColor" opacity=".78"/><g fill="none" stroke="currentColor" stroke-width="1" opacity=".66">${arcs}</g></svg></div>`;
+}
+function shelf() {
+  const q = $("search").value.trim().toLowerCase(),
+    items = books.filter((b) =>
+      (b.title + " " + b.author).toLowerCase().includes(q),
+    );
+  if ($("sort").value === "title")
+    items.sort((a, b) => a.title.localeCompare(b.title, "zh"));
+  $("results").textContent =
+    (q ? "搜索结果" : "全部书籍") + " · " + items.length;
+  document.querySelector(".recent").hidden = !books.length;
+  $("lead").hidden = !!q;
+  const b = books[0];
+  $("lead").innerHTML = b
+    ? `<button class="resume" data-do="open" data-id="${esc(b.id)}"><span class="ribbon">${icon("bookmark")}最近编辑</span><strong>${esc(b.title)}</strong><span class="muted">${b.chapters} 章</span><span class="spacer"></span><span class="resumeAction">继续编辑 ${icon("arrow")}</span></button>`
+    : `<div class="blank">${icon("library")}<h2>开始制作第一本书</h2><p>选择或拖入 TXT、EPUB 或项目备份，<br>也可以采集已获授权的网页。</p><button data-do="import" class="border">${icon("upload")}选择文件</button></div>`;
+  $("shelf").innerHTML =
+    items
+      .map(
+        (b) =>
+          `<button class="book" data-do="open" data-id="${esc(b.id)}" title="${esc(b.title)}"><div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong><small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`,
+      )
+      .join("") ||
+    (books.length
+      ? '<p class="empty">找不到这本书，试试其他书名或作者。</p>'
+      : "");
+}
+$("search").oninput = shelf;
+$("sort").onchange = shelf;
+async function home() {
+  await save();
+  const [list, jobs] = await Promise.all([
+    api("/projects"),
+    api("/collections"),
+  ]);
+  if (dirty || draft) return home();
+  stopTurn();
+  clearNotice();
+  closeDrawer();
+  dismiss();
+  state = null;
+  proposal = null;
+  generation++;
+  mode = null;
+  $("home").hidden = false;
+  $("work").hidden = true;
+  document.title = "合页 · Novel Studio";
+  books = list;
+  $("jobCount").textContent =
+    jobs.filter((j) => j.status === "running").length || "";
+  shelf();
+  $("libraryTitle").focus({ preventScroll: true });
+}
+function closeDrawer() {
+  const drawer = $("drawer");
+  if (!drawer.open) return;
+  clearNotice();
+  const pane = drawer.firstElementChild;
+  drawer.close();
+  if (pane === $("left")) $("desk").prepend(pane);
+  else document.querySelector(".rail").before(pane);
+  pane.hidden = true;
+  drawerOrigin?.focus({ preventScroll: true });
+  drawerOrigin = null;
+}
+function openDrawer(id, opener) {
+  closeDrawer();
+  const drawer = $("drawer"),
+    pane = $(id);
+  drawerOrigin = opener || document.activeElement;
+  drawer.setAttribute("aria-labelledby", pane.getAttribute("aria-labelledby"));
+  drawer.classList.toggle("catalog", id === "left");
+  drawer.append(pane);
+  pane.hidden = false;
+  drawer.showModal();
+  pane.querySelector(".bar button").focus();
+}
+function panels() {
+  closeDrawer();
+  $("left").hidden = small.matches;
+  $("right").hidden = !mode;
+  if (small.matches && mode) {
+    if ($("modal").open) {
+      suspended = { id: "right", opener: actionEl(mode) };
+      $("right").hidden = true;
+    } else openDrawer("right", actionEl(mode));
+  }
+}
+small.onchange = panels;
+function catalog(b) {
+  if (small.matches) {
+    if ($("drawer").open) return closeDrawer();
+    openDrawer("left", b);
+    $("tree").querySelector(".active")?.scrollIntoView({ block: "center" });
+  } else {
+    $("left").hidden = !$("left").hidden;
+    actionEl(
+      "left",
+      $("left").hidden ? document.querySelector(".tools") : $("left"),
+    ).focus();
+  }
+}
+function setPane(name, opener) {
+  closeDrawer();
+  clearNotice();
+  if (name !== mode) $("details").replaceChildren();
+  mode = name;
+  $("right").hidden = !mode;
+  for (const tab of Object.keys(panelNames))
+    actionEl(tab).setAttribute("aria-expanded", String(tab === name));
+  if (name) {
+    showPanel(name);
+    if (small.matches) openDrawer("right", opener);
+    else if (opener) actionEl("closePanel").focus();
+  } else opener?.focus();
+}
+async function changePane(name) {
+  await save();
+  const next = mode === name ? null : name;
+  setPane(next, actionEl(name || mode));
+}
+$("drawer").oncancel = (e) => {
+  e.preventDefault();
+  if (mode) perform(() => changePane(null));
+  else closeDrawer();
+};
+
+function tree() {
+  const q = $("find").value.trim().toLowerCase();
+  flattened = [];
+  function visit(items, parent = null, enabled = true) {
+    let html = "";
+    items.forEach((n, index) => {
+      const expanded = !folded.has(n.id) || !!q,
+        group = !!n.children.length,
+        included = enabled && n.included;
+      flattened.push({ ...n, parent, index, enabled: included });
+      const children = visit(n.children, n.id, included);
+      if (q && !n.title.toLowerCase().includes(q) && !children) return;
+      html += `<div class="row ${current === n.id ? "active" : ""} ${group ? "group" : ""} ${included ? "" : "disabled"}">${group ? `<button data-do="fold" data-id="${n.id}" aria-label="展开或折叠 ${esc(n.title)}" aria-expanded="${expanded}">${icon(expanded ? "down" : "right")}</button>` : ""}<button class="stretch" data-do="chapter" data-id="${n.id}" ${current === n.id ? 'aria-current="location"' : ""} title="${esc(n.title)}"><span>${included ? "" : "已排除 · "}${esc(n.title)}</span></button>${current === n.id ? icon("bookmark") : ""}</div>`;
+      if (expanded && children) html += `<div class="branch">${children}</div>`;
+    });
+    return html;
+  }
+  $("tree").innerHTML =
+    visit(state.tree) ||
+    `<p class="muted">${q ? "没有匹配章节" : "添加内容后，章节会显示在这里。"}</p>`;
+  $("total").textContent = chapters().length + " 章";
+}
+$("find").oninput = tree;
+function status(label = dirty || draft ? "待保存" : "已保存") {
+  if (!dirty && !draft) $("saveError").hidden = true;
+  $("saved").innerHTML =
+    icon(label === "已保存" ? "cloud" : "save") + `<span>${label}</span>`;
+  $("saved").setAttribute("aria-label", label + "，保存更改");
+  $("saved").classList.toggle("pending", label !== "已保存");
+  $("saved").title = label + " · 修订版 " + state.revision + " · Ctrl / ⌘ + S";
+}
+function refresh(next) {
+  state = next;
+  $("title").textContent = state.metadata.title + (state.edition || "");
+  $("title").title = $("title").textContent;
+  document.title = $("title").textContent + " · 合页";
+  for (const op of ["undo", "redo"])
+    actionEl(op).disabled = !state["can_" + op];
+  tree();
+  status();
+}
+async function open(next) {
+  stopTurn();
+  dismiss();
+  closeDrawer();
+  clearNotice();
+  $("home").hidden = true;
+  $("work").hidden = false;
+  mode = null;
+  panels();
+  setPane(null);
+  folded.clear();
+  $("find").value = "";
+  dirty = draft = preview = false;
+  proposal = current = job = null;
+  refresh(next);
+  $("message").value = "";
+  $("scope").value = "chapter";
+  $("reference").value = "";
+  reference(false);
+  const last = nodeById(bookmark(state.id));
+  await select(last?.enabled ? last.id : chapters()[0]?.id || flattened[0]?.id);
+  welcome();
+  await loadSettings();
+}
+function clearSelection() {
+  selection = selectedLine = null;
+  $("selection").hidden = true;
+  $("scope").options[2].disabled = true;
+  if ($("scope").value === "selection") $("scope").value = "chapter";
+  all(".marked").forEach((p) => p.classList.remove("marked"));
+  scopeText();
+}
+function scopeText() {
+  $("scopeText").textContent =
+    $("scope").value === "book"
+      ? "全书 · " + chapters().length + " 章"
+      : node()?.title || "";
+}
+function locationBar() {
+  const n = node(),
+    included = chapters(),
+    idx = included.indexOf(n);
+  $("position").textContent =
+    idx >= 0
+      ? idx + 1 + " / " + included.length
+      : n?.segments.length
+        ? "已排除"
+        : n
+          ? "分卷"
+          : "";
+  $("location").textContent =
+    [nodeById(n?.parent)?.title, n?.title].filter(Boolean).join("  /  ") ||
+    "尚未添加章节";
+  $("location").title = $("location").textContent;
+  pressed("preview", preview);
+  pressed("editMode", !preview);
+  const where = flattened.indexOf(n);
+  for (const [action, dir] of [
+    ["prev", -1],
+    ["next", 1],
+  ]) {
+    const neighbors =
+      dir === 1
+        ? flattened.slice(where + 1)
+        : flattened.slice(0, where).reverse();
+    const dest = neighbors.find((c) => c.enabled && c.segments.length);
+    const b = actionEl(action);
+    b.disabled = !dest;
+    b.dataset.id = dest?.id || "";
+  }
+  for (const a of ["structure", "rename", "preview"])
+    all('[data-do="' + a + '"]').forEach((b) => (b.disabled = !n));
+  $("scope").options[0].disabled = idx < 0;
+  if (idx < 0) $("scope").value = "book";
+  scopeText();
+}
+async function select(id, keep = false) {
+  const version = ++generation,
+    scroll = $("paper").scrollTop;
+  if (turn || proposal) {
+    stopTurn();
+    proposal = null;
+    welcome("章节或版本已切换，请重新核对范围。");
+  }
+  current = id;
+  tree();
+  clearSelection();
+  chapter = null;
+  dirty = false;
+  locationBar();
+  const n = node();
+  $("paper").hidden = preview && !!n;
+  $("preview").hidden = !preview || !n;
+  $("words").textContent = "";
+  $("page").textContent = "";
+  if (!n) {
+    $("page").innerHTML =
+      "<h1>添加书籍内容</h1><p>导入文件，或在采集记录中继续上次任务。</p>" +
+      button("add", "添加内容", "primary") +
+      button("history", "采集记录");
+    if (mode) showPanel(mode);
+    return;
+  }
+  $("tree").querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  const data = await api(project("chapter?node=" + id));
+  if (version !== generation) return;
+  if (data.revision !== state.revision)
+    throw Error("版本已更新，请从书架重新打开。");
+  chapter = data;
+  if (n.enabled && n.segments.length) bookmark(state.id, n.id);
+  if (preview)
+    $("preview").src =
+      base + "/api" + project("preview?node=" + id + "&r=" + state.revision);
+  const title = n.title.match(/^(第\s*[^\s章卷节回]+\s*[章卷节回])\s*(.+)$/);
+  $("page").innerHTML =
+    (title
+      ? `<h1><span>${esc(title[1])}</span>${esc(title[2])}</h1>`
+      : `<h1>${esc(n.title)}</h1>`) +
+    data.rows
+      .map((r, i) => {
+        if (!i && r.heading && (r.text.trim() === n.title || n.body_title))
+          return "";
+        return `<p data-line="${i}" ${r.editable ? `role="textbox" aria-multiline="true" aria-label="正文第 ${i + 1} 段" contenteditable="plaintext-only" spellcheck="false"` : 'title="原书富文本、链接或脚注"'} class="${r.heading ? "heading" : ""}">${esc(r.text)}</p>`;
+      })
+      .join("");
+  if (!data.rows.length)
+    $("page").insertAdjacentHTML(
+      "beforeend",
+      n.children.length
+        ? "<p>从目录选择章节。</p>"
+        : "<p>在预览中查看图片或原书版式。</p>",
+    );
+  $("words").textContent =
+    data.text.replace(/\s/g, "").length.toLocaleString() +
+    " 字 · " +
+    (preview ? "成书预览" : "正文编辑");
+  if (mode) showPanel(mode);
+  $("paper").scrollTop = keep ? scroll : 0;
+  if (!keep && !$("drawer").open && !$("modal").open)
+    (preview ? $("preview") : $("page")).focus({ preventScroll: true });
+}
+
+function markDraft(body) {
+  if (body) {
+    dirty = true;
+    clearSelection();
+  } else draft = true;
+  $("saveError").hidden = true;
+  if (turn || proposal) {
+    stopTurn();
+    proposal = null;
+    welcome("书稿已修改，请保存后重新发送。");
+  }
+  status();
+}
+$("page").oninput = () => markDraft(true);
+$("details").oninput = (e) => {
+  if (e.target.id !== "styleScope") markDraft(false);
+};
+window.onbeforeunload = (e) => {
+  if (dirty || draft || writing || planDraft) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+};
+const styleFields = ["line_height", "indent", "paragraph_gap", "heading_align"];
+function styleBase(scope) {
+  return { ...state.style, ...(scope === "chapter" ? node()?.style : {}) };
+}
+function pending() {
+  const ops = [];
+  if (dirty && chapter) {
+    const changes = all("#page [contenteditable]")
+      .map((el) => ({
+        line: +el.dataset.line,
+        text: el.innerText.replace(/\r/g, "").replace(/\n$/, ""),
+      }))
+      .filter((x) => chapter.rows[x.line].text !== x.text);
+    if (changes.length) ops.push({ op: "paragraphs", id: current, changes });
+  }
+  if (draft && mode === "info") {
+    const values = {};
+    for (const key of ["title", "author", "language", "description"]) {
+      const v = $(key === "title" ? "bookTitle" : key).value;
+      if (v !== state.metadata[key]) values[key] = v;
+    }
+    if (Object.keys(values).length) ops.push({ op: "metadata", values });
+  }
+  if (draft && mode === "style") {
+    const scope = $("values").dataset.scope,
+      original = styleBase(scope),
+      values = {};
+    for (const key of styleFields) {
+      const el = $(key);
+      if (!el.checkValidity()) {
+        el.reportValidity();
+        throw Error("请检查排版数值。");
+      }
+      const v =
+        el.type === "number"
+          ? el.value === ""
+            ? null
+            : el.valueAsNumber
+          : el.value;
+      if (original[key] !== v) values[key] = v;
+    }
+    if (Object.keys(values).length)
+      ops.push(
+        scope === "book"
+          ? { op: "style", values }
+          : { op: "chapter_style", id: current, values },
+      );
+    if ($("sample") && $("sample").value !== state.template.sample_id)
+      ops.push({ op: "sample", sample_id: $("sample").value });
+  }
+  return ops;
+}
+async function save() {
+  if (writing) return writing;
+  if (!dirty && !draft) return;
+  const ops = pending();
+  if (!ops.length) {
+    dirty = draft = false;
+    status();
+    return;
+  }
+  $("saveError").hidden = true;
+  status("保存中");
+  $("page").inert = $("details").inert = true;
+  writing = (async () => {
+    try {
+      const result = await api(project("edit"), {
+        revision: state.revision,
+        operations: ops,
+        description: "保存书稿与设置",
+      });
+      dirty = draft = false;
+      refresh(result);
+      if (ops.some((op) => op.op === "paragraphs") || preview)
+        await select(current, true);
+      else if (mode) showPanel(mode);
+    } catch (e) {
+      status(dirty || draft ? "未保存" : "已保存");
+      if ((dirty || draft) && !$("drawer").open && !$("modal").open) {
+        $("saveError").querySelector("span").textContent =
+          "未保存 · " + e.message;
+        $("saveError").hidden = false;
+      }
+      throw e;
+    } finally {
+      $("page").inert = $("details").inert = false;
+      writing = null;
+    }
+  })();
+  return writing;
+}
+function downloadDraft() {
+  const lines = [
+    state.metadata.title,
+    node()?.title,
+    ...all("#page [data-line]").map((p) => p.innerText),
+  ];
+  if (draft)
+    for (const field of all("#details input,#details textarea,#details select"))
+      lines.push(
+        (field.labels[0]?.firstChild.textContent || field.id) +
+          " · " +
+          (field.selectedOptions?.[0]?.textContent || field.value),
+      );
+  saveBlob(
+    new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8" }),
+    "书稿草稿.txt",
+  );
+}
+async function mutate(path, body) {
+  $("page").inert = $("details").inert = true;
+  try {
+    return await api(path, body);
+  } finally {
+    $("page").inert = $("details").inert = false;
+  }
+}
+async function update(action, payload = {}, focus) {
+  await save();
+  const result = await mutate(project(action), {
+    revision: state.revision,
+    ...payload,
+  });
+  if (result.revision !== state.revision) {
+    stopTurn();
+    proposal = null;
+    welcome();
+  }
+  refresh(result);
+  dismiss();
+  const id = nodeById(focus)
+    ? focus
+    : node()
+      ? current
+      : chapters()[0]?.id || flattened[0]?.id;
+  await select(id, id === current);
+  return result;
+}
+const edit = (operations, description, focus) =>
+  update("edit", { operations, description }, focus);
+async function importFile(file) {
+  if (state) return;
+  if (!/\.(txt|epub|epubstudio)$/i.test(file.name))
+    throw Error("请选择 TXT、EPUB 或项目备份。");
+  notify("正在导入 " + file.name + "…");
+  const result = await api(
+    /\.epubstudio$/i.test(file.name)
+      ? "/restore"
+      : "/import?name=" + encodeURIComponent(file.name),
+    file,
+  );
+  await open(result);
+  notify("已导入 " + state.metadata.title);
+}
+async function upload(file, type) {
+  await save();
+  const result = await mutate(
+    project(
+      "upload?mode=" +
+        type +
+        "&revision=" +
+        state.revision +
+        "&name=" +
+        encodeURIComponent(file.name),
+    ),
+    file,
+  );
+  refresh(result);
+  dismiss();
+  proposal = null;
+  welcome();
+  await select(current || chapters()[0]?.id || flattened[0]?.id, true);
+  notify("已保存");
+}
+const zone = document.querySelector(".newbook");
+zone.ondragover = (e) => {
+  e.preventDefault();
+  $("dropHint").hidden = false;
+};
+zone.ondragleave = (e) => {
+  if (!zone.contains(e.relatedTarget)) $("dropHint").hidden = true;
+};
+zone.ondrop = (e) => {
+  e.preventDefault();
+  $("dropHint").hidden = true;
+  const files = e.dataTransfer.files;
+  if (files.length !== 1) return notify("请每次选择一个文件。");
+  perform(() => importFile(files[0]));
+};
+
+function showPanel(name) {
+  $("panelTitle").textContent = panelNames[name];
+  $("assistant").hidden = name !== "agent";
+  $("details").hidden = name === "agent";
+  const n = node(),
+    meta = state.metadata,
+    template = state.template_details,
+    ref = $("reference").value;
+  $("reference").innerHTML =
+    option("", "选择排版来源", ref) +
+    option("template", "当前模板", ref) +
+    (template?.samples || [])
+      .map((s) => option(s.id, "样本 · " + s.label, ref))
+      .join("") +
+    chapters()
+      .map((e) => option(e.id, "章节 · " + e.title, ref))
+      .join("");
+  if (name === "info") {
+    $("details").innerHTML =
+      '<div class="coverEdit">' +
+      (state.cover.kind !== "none"
+        ? `<img src="${base}/api${project("cover")}?r=${state.revision}" alt="当前封面">`
+        : '<div class="placeholder">' + icon("book") + "暂无封面</div>") +
+      "<div>" +
+      button("cover", "上传封面") +
+      (template?.cover_available
+        ? button("templateCover", "使用模板封面")
+        : "") +
+      (state.cover.kind !== "none"
+        ? button("noCover", "取消封面")
+        : "<small>PNG 或 JPEG</small>") +
+      "</div></div>" +
+      field("书名", "bookTitle", meta.title) +
+      field("作者", "author", meta.author) +
+      field("语言", "language", meta.language) +
+      `<label>简介<textarea id="description" rows="4">${esc(meta.description)}</textarea></label>` +
+      panelSave("保存书籍信息");
+  } else if (name === "style") {
+    const before = $("styleScope")?.value,
+      local = n?.enabled && n.segments.length;
+    $("details").innerHTML =
+      `<label>应用范围<select id="styleScope"><option value="book">全书默认</option>${local ? option("chapter", n.title, before) : ""}</select></label><div id="values"></div><h3>版式模板</h3>` +
+      (template
+        ? `<small>${esc(template.filename)}</small><label>模板样本<select id="sample">${template.samples.map((s) => option(s.id, s.label, state.template.sample_id)).join("")}</select></label>`
+        : "") +
+      button("template", "选择模板 EPUB") +
+      panelSave("应用排版");
+    $("styleScope").onchange = async (e) => {
+      const previous = $("values").dataset.scope;
+      try {
+        await save();
+        styleValues();
+      } catch (err) {
+        e.target.value = previous;
+        error(err);
+      }
+    };
+    styleValues();
+  }
+}
+function panelSave(text) {
+  return `<p class="muted">切换工具或离开时保存更改，可撤销。</p><div class="actions">${button("resetDraft", "还原", "plain")}${button("savePanel", text, "primary")}</div>`;
+}
+function styleValues() {
+  const scope = $("styleScope").value,
+    v = styleBase(scope);
+  $("values").dataset.scope = scope;
+  $("values").innerHTML =
+    `<small>${scope === "chapter" ? "仅改动填写的项目，其他项目沿用原值。" : "单章设置优先于全书默认值。"}</small>` +
+    field("行距 · 1 至 4", "line_height", v.line_height, "number") +
+    field("首行缩进 · 0 至 8 em", "indent", v.indent, "number") +
+    field("段距 · 0 至 5 em", "paragraph_gap", v.paragraph_gap, "number") +
+    `<label>标题对齐<select id="heading_align">${[
+      ["template", "跟随模板"],
+      ["left", "居左"],
+      ["center", "居中"],
+      ["right", "居右"],
+    ]
+      .map(([k, t]) => option(k, t, v.heading_align))
+      .join("")}</select></label><small>数值留空时跟随模板。</small>`;
+  all("#values input").forEach((el) => {
+    el.step = "any";
+    el.placeholder = "跟随模板";
+  });
+}
+function structure() {
+  const n = node();
+  if (!n) return actions.add();
+  const siblings = flattened.filter((e) => e.parent === n.parent),
+    following = siblings[n.index + 1];
+  const eligible = flattened.filter((e) => {
+    for (let p = e; p; p = nodeById(p.parent))
+      if (p.id === current) return false;
+    return true;
+  });
+  modal(
+    "整理章节",
+    `<h3>${esc(n.title)}</h3><div class="inline">${button("rename", "改标题")}${button("up", icon("up") + "上移")}${button("down", icon("down") + "下移")}${button("include", n.included ? "排除" : "纳入")}</div>
+ ${chapter?.rows.length ? `<fieldset><legend>分章与合并</legend><label>分章位置<select id="line">${chapter.rows.map((r, i) => option(i, i + 1 + " · " + r.text.slice(0, 30), selectedLine?.line ?? Math.min(1, chapter.rows.length - 1))).join("")}</select></label><div class="inline">${button("split", selectedLine?.start ? "从选中位置分章" : "从段前分章")}${following && !n.children.length && following.segments.length && !following.children.length ? button("merge", "合并下一章") : ""}</div></fieldset>` : ""}
+ <details><summary>移动到其他目录</summary><label>上级目录<select id="parent">${option("", "顶层", n.parent)}${eligible.map((e) => option(e.id, e.title, n.parent)).join("")}</select></label>${button("move", "移至该层末尾")}</details>
+ <details><summary>分卷与解除分卷</summary><label>从本章到<select id="end">${siblings
+   .slice(n.index)
+   .map((e) => option(e.id, e.title))
+   .join(
+     "",
+   )}</select></label>${field("卷名", "volumeTitle", "新卷")}<div class="inline">${button("volume", "创建分卷")}${n.children.length && !n.segments.length ? button("ungroup", "解除分卷") : ""}</div></details>`,
+  );
+  actionEl("up").disabled = !n.index;
+  actionEl("down").disabled = !following;
+  if ($("line")) {
+    const updateLabel = () => {
+      const at = +$("line").value,
+        offset = at === selectedLine?.line && selectedLine.start;
+      actionEl("split").textContent = offset ? "从选中位置分章" : "从段前分章";
+      actionEl("split").disabled = (!at && !offset) || !!n.children.length;
+    };
+    $("line").onchange = updateLabel;
+    updateLabel();
+  }
+}
+
+function rename() {
+  if (node())
+    modal(
+      "修改章节标题",
+      field("目录标题", "renameTo", node().title) +
+        '<label class="inline"><input type="checkbox" id="syncTitle" checked>同步正文标题</label><div class="actions">' +
+        button("renameSave", "保存标题", "primary") +
+        "</div>",
+    );
+}
+async function loadSettings() {
+  settings = await api("/settings");
+  $("model").textContent = settings.model || "尚未连接模型";
+}
+async function configure() {
+  await loadSettings();
+  modal(
+    "Agent 设置",
+    field("API 地址", "endpoint", settings.url, "url") +
+      field("API Key", "secret", "", "password") +
+      `<small id="keyHint"></small>` +
+      field("模型名", "modelName", settings.model) +
+      `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送请求时，模型会收到指令、范围内的目录及候选标题和站点提示。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>`,
+  );
+  $("endpoint").placeholder = "https://api.example.org/v1";
+  $("modelName").placeholder = "手动输入模型名";
+  $("secret").autocomplete = "new-password";
+  $("secret").placeholder = settings.has_key
+    ? "已保存 · 留空沿用，填写可更换"
+    : "可留空用于本机网关";
+  $("endpoint").oninput = () => {
+    $("secret").value = "";
+    $("secret").placeholder = "请为新地址单独填写密钥";
+  };
+}
+async function configureSave(test = false, clearKey = false) {
+  const body = {
+    url: $("endpoint").value,
+    model: $("modelName").value,
+    key: clearKey ? "" : $("secret").value,
+    clear_key: clearKey,
+  };
+  $("secret").value = "";
+  await api("/settings", body);
+  await loadSettings();
+  if (test) {
+    $("warning").textContent = "正在测试…";
+    await api("/settings/test", {});
+  }
+  dismiss();
+  notify(test ? "连接成功，设置已保存" : "设置已保存");
+}
+
+function capture() {
+  const s = window.getSelection();
+  if (!s.rangeCount || s.isCollapsed) {
+    if (selection) {
+      clearSelection();
+      resetContext();
+    }
+    return;
+  }
+  const range = s.getRangeAt(0),
+    startNode = range.startContainer,
+    p = (
+      startNode.nodeType === Node.ELEMENT_NODE
+        ? startNode
+        : startNode.parentElement
+    )?.closest("[data-line]");
+  if (!p || !p.contains(range.endContainer) || dirty || !node()?.enabled) {
+    if (selection) {
+      clearSelection();
+      resetContext();
+    }
+    if (p && !p.contains(range.endContainer)) notify("请在同一段内选择文字。");
+    return;
+  }
+  const prefix = range.cloneRange();
+  prefix.selectNodeContents(p);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = [...prefix.toString()].length;
+  clearSelection();
+  selection = {
+    line: +p.dataset.line,
+    start,
+    end: start + [...s.toString()].length,
+  };
+  selectedLine = selection;
+  $("scope").options[2].disabled = false;
+  $("scope").value = "selection";
+  $("selection").textContent =
+    "选中文字 · 第 " +
+    (selection.line + 1) +
+    " 段 · " +
+    s.toString().slice(0, 42);
+  $("selection").hidden = false;
+  p.classList.add("marked");
+  resetContext();
+}
+$("page").onmouseup = capture;
+$("page").onkeyup = capture;
+$("page").ontouchend = () => setTimeout(capture, 100);
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function beam() {
+  const chat = $("chat");
+  chat.classList.remove("beam");
+  if (reducedMotion.matches) return;
+  void chat.offsetWidth;
+  chat.classList.add("beam");
+}
+$("message").addEventListener("focus", beam);
+$("chat").addEventListener("animationend", () =>
+  $("chat").classList.remove("beam"),
+);
+
+function thinking() {
+  const canvas = $("orb"),
+    ctx = canvas.getContext("2d");
+  const points = Array.from({ length: 82 }, (_, i) => {
+    const y = 1 - (i + 0.5) / 41;
+    return [Math.sqrt(1 - y * y), y, i * 2.39996];
+  });
+  let frame;
+  function draw(t) {
+    if (!canvas.isConnected) return;
+    ctx.clearRect(0, 0, 100, 100);
+    for (const [r, y, a] of points) {
+      const x = r * Math.cos(a + t * 0.0017),
+        z = r * Math.sin(a + t * 0.0017);
+      ctx.fillStyle = "rgba(69,73,232," + (0.55 + 0.44 * z) + ")";
+      ctx.beginPath();
+      ctx.arc(
+        50 + 40 * x,
+        50 + 40 * (0.92 * y + 0.39 * z),
+        2.45 + z,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    if (!reducedMotion.matches) frame = requestAnimationFrame(draw);
+  }
+  draw(0);
+  $("chat").setAttribute("aria-busy", "true");
+  beam();
+  return () => {
+    cancelAnimationFrame(frame);
+    $("chat").removeAttribute("aria-busy");
+    $("chat").classList.remove("beam");
+    if (canvas.isConnected) canvas.parentElement.remove();
+  };
+}
+
+function welcome(notice = "") {
+  $("proposalActions").replaceChildren();
+  $("thread").innerHTML =
+    (notice ? `<p class="note">${esc(notice)}</p>` : "") +
+    `<h3>${icon("spark")}需要整理哪里？</h3><p>先查看差异，再选择要应用的改动。正文由你手动编辑。</p>${button("detect", "按卷章标题分章", "example")}${button("noise", "查找本章的站点广告", "example")}${button("copy", "把第三章的排版套用到全书", "example")}`;
+  canSend();
+}
+function reference(on) {
+  $("reference").hidden = $("asset").hidden = !on;
+  actionEl("reference").setAttribute("aria-expanded", String(on));
+  if (!on) $("reference").value = "";
+}
+function stopTurn() {
+  if (!turn) return;
+  const previous = turn;
+  turn = null;
+  previous.controller.abort();
+  previous.done?.();
+  canSend();
+}
+function resetContext() {
+  if (turn || proposal) {
+    stopTurn();
+    proposal = null;
+    welcome("作用范围或排版来源已更改，请重新发送。");
+  }
+  scopeText();
+}
+function canSend() {
+  $("chat").querySelector("[type=submit]").disabled =
+    !!turn || !$("message").value.trim() || !chapters().length;
+}
+$("message").oninput = canSend;
+$("message").addEventListener("compositionstart", () => (composing = true));
+$("message").addEventListener("compositionend", () => (composing = false));
+$("message").onkeydown = (e) => {
+  if (
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.isComposing &&
+    !composing &&
+    e.keyCode !== 229
+  ) {
+    e.preventDefault();
+    if (!e.repeat) $("chat").requestSubmit();
+  }
+};
+$("reference").onchange = resetContext;
+$("scope").onchange = () => {
+  if ($("scope").value !== "selection") clearSelection();
+  resetContext();
+};
+function example(text, scope) {
+  if (scope === "chapter" && $("scope").options[0].disabled)
+    throw Error("请先选择纳入成书的章节。");
+  clearSelection();
+  $("scope").value = scope;
+  $("message").value = text;
+  resetContext();
+  canSend();
+  $("message").focus();
+}
+async function sendMessage() {
+  const message = $("message").value.trim();
+  if (!message || turn || actionBusy || composing || !chapters().length) return;
+  if (!settings?.model) {
+    await perform(configure);
+    return;
+  }
+  clearNotice();
+  if (dirty || draft) {
+    await perform(save);
+    if (dirty || draft || turn || !state) return;
+  }
+  const ticket = { controller: new AbortController(), generation };
+  turn = ticket;
+  canSend();
+  try {
+    const pid = state.id,
+      revision = state.revision,
+      id = current,
+      scope = $("scope").value,
+      source = $("reference").value;
+    const caption =
+      scope === "book"
+        ? "全书 · " + chapters().length + " 章"
+        : scope === "selection"
+          ? node().title + " · 第 " + (selection.line + 1) + " 段选中文字"
+          : node()?.title;
+    const intro = `<div class="bubble">${esc(message)}</div><div class="target">范围 · ${esc(caption)}${source ? "<br>来源 · " + esc($("reference").selectedOptions[0].textContent) : ""}</div>`;
+    $("proposalActions").replaceChildren();
+    $("thread").innerHTML =
+      intro +
+      `<div class="thinking" role="status"><canvas id="orb" aria-hidden="true" width="100" height="100"></canvas>正在核对…${button("stop", "取消", "plain")}</div>`;
+    $("thread").scrollTop = 0;
+    ticket.done = thinking();
+    proposal = null;
+    const result = await api(
+      project("agent/message"),
+      { message, revision, id, scope, selection, source },
+      "json",
+      ticket.controller.signal,
+    );
+    if (
+      turn !== ticket ||
+      state?.id !== pid ||
+      state.revision !== revision ||
+      generation !== ticket.generation ||
+      id !== current
+    )
+      return;
+    if ($("message").value.trim() === message) $("message").value = "";
+    proposal = result.items.length ? result : null;
+    $("thread").innerHTML =
+      intro +
+      (proposal
+        ? `<section class="diff"><h3>修改建议 · ${result.items.length} 处</h3>${result.items.map((r, i) => `<div class="change"><label><input type="checkbox" value="${i}" checked>${esc(r.label)}</label><div class="minus"><b>原来</b>${esc(r.before)}</div><div class="plus"><b>改为</b>${esc(r.after)}</div></div>`).join("")}<div class="actions">${button("discard", "放弃")}${button("apply", icon("check") + "应用修改", "primary")}</div></section>`
+        : `<p class="note">${esc(result.notice)}</p>`);
+    if (proposal)
+      $("proposalActions").append(document.querySelector(".diff .actions"));
+    $("thread").scrollTop = 0;
+  } catch (e) {
+    if (turn === ticket)
+      $("thread").innerHTML =
+        `<p role="alert" class="danger">${esc(e.message)}</p>${button("resend", "重新发送")}`;
+  } finally {
+    if (turn === ticket) {
+      ticket.done?.();
+      turn = null;
+      canSend();
+    }
+  }
+}
+$("chat").onsubmit = (e) => {
+  e.preventDefault();
+  sendMessage().catch(error);
+};
+$("thread").onchange = () => {
+  if (actionEl("apply"))
+    actionEl("apply").disabled = !all(".diff input:checked").length;
+};
+async function decide(apply) {
+  if (!proposal || turn) return;
+  const selected = apply
+    ? all(".diff input:checked").map((el) => +el.value)
+    : [];
+  if (apply && !selected.length)
+    throw Error("请勾选要应用的项目，或放弃提案。");
+  if (proposal.revision !== state.revision || dirty || draft)
+    throw Error("书稿已变化，请保存并重新发送。");
+  const result = await update("agent/decide", { id: proposal.id, selected });
+  proposal = null;
+  if (!apply) {
+    welcome();
+    notify("已放弃提案");
+    return;
+  }
+  $("proposalActions").replaceChildren();
+  $("thread").innerHTML =
+    `<h3>${icon("check")}已确认 ${selected.length} 项建议</h3><p>已保存至当前书稿，可在预览中核对。</p>${result.can_undo ? button("undo", "撤销") : ""}`;
+  if (result.review) await review();
+}
+
+function web() {
+  modal(
+    "网页采集",
+    `<form id="collect"><label>目录或章节网址<input autofocus type="url" id="url" required placeholder="https://" value="${esc(webAddress)}"></label><p class="muted">只采集已获授权的公开页面。采集后可先核对分章与清理方案。</p><div class="actions"><button class="primary">开始采集</button></div></form>`,
+  );
+  $("collect").onsubmit = (e) => {
+    e.preventDefault();
+    webAddress = $("url").value;
+    perform(() => collect(webAddress));
+  };
+}
+let webAddress = "";
+async function collect(url) {
+  if (!url.trim()) throw Error("请输入公开目录或章节的网址。");
+  if (!state) await open(await api("/projects", {}));
+  await save();
+  const token = modal("网页采集", "正在检查网页…");
+  try {
+    const created = await api(project("collection"), { task: "create", url });
+    if (token === dialogVersion) await monitor(created.id);
+  } catch (e) {
+    if (token === dialogVersion) {
+      actions.add();
+      $("extraURL").value = url;
+      error(e);
+    }
+  }
+}
+async function historyList() {
+  const jobs = await api(state ? project("collections") : "/collections");
+  const names = {
+    ready: "可核对",
+    failed: "失败",
+    running: "采集中",
+    cancelled: "已停止",
+    interrupted: "已中断",
+  };
+  modal(
+    "采集记录",
+    jobs
+      .map(
+        (j) =>
+          `<button class="example" data-do="job" data-project="${esc(j.project_id)}" data-id="${esc(j.id)}">${esc(j.title)} · ${names[j.status] || "准备中"}</button>`,
+      )
+      .join("") || "<p>还没有采集记录。</p>",
+  );
+}
+async function monitor(id) {
+  const pid = state.id,
+    guard = dialogVersion,
+    result = await api(project("collection?job=" + id));
+  if (state?.id !== pid || guard !== dialogVersion || !$("modal").open) return;
+  job = result;
+  if (job.status === "running") {
+    if (!$("log"))
+      modal(
+        "正在采集与整理",
+        `<p>${esc(job.title)}</p><progress aria-label="采集进度"></progress><p id="log" role="status"></p><small>关闭后仍会采集，可从「采集记录」继续查看。</small><div class="actions">${button("cancelJob", "停止采集")}</div>`,
+      );
+    $("log").textContent = job.logs.at(-1) || "正在读取章节…";
+    clock = setTimeout(() => monitor(id).catch(error), 900);
+    return;
+  }
+  const ready = job.status === "ready";
+  const records = job.chapters
+    .map((c) => `<div>${esc(c.title)} · ${c.chars} 字</div>`)
+    .join("");
+  const edited = planDraft?.id === id && planDraft.text !== job.plan;
+  modal(
+    ready ? "核对采集内容" : "采集未完成",
+    `<h3>${esc(job.title)} · ${job.chapters.length} 章</h3><div class="danger">${esc(job.error)}</div>${job.reports.map((t) => `<p>${esc(t)}</p>`).join("")}
+ ${records ? `<details open><summary>当前章节及顺序</summary>${records}</details>` : ""}
+ ${job.plan ? `<details id="planPanel" ${edited ? "open" : ""}><summary>修改分章方案与去噪选择 · ${job.cleanup.length} 项清理</summary><p>保留段落编号，修改标题或移动整行。可将清理项的「删除」改为「保留」。修改后请重新校对。</p><textarea aria-label="分章与去噪方案" id="plan" spellcheck="false">${esc(edited ? planDraft.text : job.plan)}</textarea></details>` : ""}
+ <p class="muted">加入时会跳过已有的相同正文。之后可在工作台修改标题和顺序。</p><div class="actions">${button("retry", "重新采集")}${job.plan ? button("recheck", "重新校对") : ""}${ready && !job.blockers.length ? button("adopt", "加入当前项目", "primary") : ""}</div>`,
+    true,
+  );
+  if ($("plan")) {
+    const input = () => {
+      const changed = $("plan").value !== job.plan;
+      planDraft = changed ? { id, text: $("plan").value } : null;
+      if (actionEl("adopt")) actionEl("adopt").disabled = changed;
+    };
+    $("plan").oninput = input;
+    input();
+  }
+}
+async function jobAction(task) {
+  const payload = {
+    task,
+    job: job.id,
+    job_revision: job.revision,
+    plan: $("plan")?.value,
+  };
+  if (task === "apply") {
+    const result = await update("collection", payload);
+    notify(
+      result.appended
+        ? "已加入 " + result.appended + " 章"
+        : "这些正文已加入，现有编辑已保留",
+    );
+    return;
+  }
+  clearTimeout(clock);
+  const token = dialogVersion;
+  const next = await api(project("collection"), payload);
+  if (token === dialogVersion) {
+    if (task === "review") planDraft = null;
+    await monitor(next.id);
+  }
+}
+async function review() {
+  await save();
+  const token = modal("核对与导出", "正在核对目录、引用和资源…");
+  const r = await api(project("report"));
+  if (token !== dialogVersion) return;
+  if (r.revision !== state.revision) throw Error("书稿已更新，请重新打开。");
+  const jump = (id, title) =>
+    `<button class="jump" data-do="jump" data-id="${esc(id)}">${esc(title)} ${icon("right")}</button>`;
+  const notes = [
+    ...r.warnings.map((w) => {
+      const n = flattened.find((e) => w.includes(e.title));
+      return n ? jump(n.id, w) : esc(w);
+    }),
+    ...r.excluded.map((n) => jump(n.id, "已排除 · " + n.title)),
+    ...r.duplicates.map(
+      (group) =>
+        "可能重复" + group.map((n) => jump(n.node_id, n.title)).join(""),
+    ),
+  ];
+  modal(
+    "核对与导出",
+    `<h3>${esc(state.metadata.title)}</h3><p class="muted">修订版 ${r.revision}</p><div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<p class="muted">项目备份包含原始文件和当前修改。TXT 只导出文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
+  );
+}
+
+async function download(kind) {
+  const backup = kind === "bundle";
+  if (!backup) await api(project("confirm"), { revision: state.revision });
+  const blob = await api(
+    project(kind),
+    backup ? undefined : { revision: state.revision },
+    "blob",
+  );
+  const name =
+    state.metadata.title +
+    (state.edition || "") +
+    (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
+  saveBlob(blob, name);
+  dismiss();
+  notify("已生成 " + name);
+}
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
+async function shift(by) {
+  const n = node(),
+    index = n.index + by;
+  if (!flattened.some((e) => e.parent === n.parent && e.index === index))
+    throw Error("已在这一层的边界。");
+  await edit(
+    [{ op: "move", id: current, parent_id: n.parent, index }],
+    "调整顺序",
+  );
+}
+
+async function go(id) {
+  if (!id) return;
+  await save();
+  closeDrawer();
+  if (small.matches && mode) setPane(null);
+  if (id !== current) {
+    $("reference").value = "";
+    $("scope").value = "chapter";
+  }
+  await select(id);
+}
+async function setPreview(value) {
+  if (value === preview) return;
+  await save();
+  preview = value;
+  await select(current, true);
+}
+async function perform(action, b) {
+  if (actionBusy) return;
+  actionBusy = true;
+  if (b) b.setAttribute("aria-busy", "true");
+  $("warning").textContent = "";
+  try {
+    await action();
+  } catch (e) {
+    error(e);
+  } finally {
+    if (b) b.removeAttribute("aria-busy");
+    actionBusy = false;
+  }
+}
+const actions = {
+  transfer: beginTransfer,
+  ...transferActions,
+  skipPage: () => $(preview ? "preview" : "page").focus(),
+  skipTools: () => actionEl("style").focus(),
+  recover: downloadDraft,
+  saveAgain: save,
+  home,
+  web,
+  import: () => pick(".txt,.epub,.epubstudio", importFile),
+  open: async (b) => open(await api("/projects/" + b.dataset.id)),
+  grid: () => {
+    $("shelf").classList.remove("list");
+    pressed("grid", true);
+    pressed("list", false);
+  },
+  list: () => {
+    $("shelf").classList.add("list");
+    pressed("grid", false);
+    pressed("list", true);
+  },
+  help: () =>
+    modal(
+      "使用合页",
+      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
+    ),
+  settings: configure,
+  configure: () => configureSave(),
+  test: () => configureSave(true),
+  clearKey: () => configureSave(false, true),
+  reset: async () => {
+    await api("/settings", { clear: true });
+    await loadSettings();
+    dismiss();
+    notify("设置已清空");
+  },
+  dismiss,
+  left: catalog,
+  closePanel: () => changePane(null),
+  style: () => changePane("style"),
+  info: () => changePane("info"),
+  agent: () => changePane("agent"),
+  fold: (b) => {
+    const id = b.dataset.id;
+    if (folded.has(id)) folded.delete(id);
+    else folded.add(id);
+    tree();
+    document.querySelector('[data-do=fold][data-id="' + id + '"]').focus();
+  },
+  chapter: (b) => go(b.dataset.id),
+  jump: (b) => {
+    dismiss();
+    preview = false;
+    return go(b.dataset.id);
+  },
+  prev: (b) => go(b.dataset.id),
+  next: (b) => go(b.dataset.id),
+  editMode: () => setPreview(false),
+  preview: () => setPreview(true),
+  save: () => save(),
+  savePanel: async () => {
+    await save();
+    notify("更改已保存");
+  },
+  resetDraft: () => {
+    draft = false;
+    showPanel(mode);
+    status();
+  },
+  undo: () => update("undo"),
+  redo: () => update("redo"),
+  review,
+  epub: () => download("export"),
+  txt: () => download("txt"),
+  backup: () => download("bundle"),
+  add: async () => {
+    await save();
+    modal(
+      "添加内容",
+      `<p>加入「${esc(state.metadata.title)}」</p>${button("source", icon("upload") + "导入 TXT / EPUB")}${field("公开章节或目录网址", "extraURL", webAddress, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "开始采集", "primary")}</div>`,
+    );
+  },
+  extra: () => collect($("extraURL").value),
+  source: () => pick(".txt,.epub", (f) => upload(f, "source")),
+  history: historyList,
+  jobs: historyList,
+  job: async (b) => {
+    if (!state) {
+      await open(await api("/projects/" + b.dataset.project));
+      modal("采集记录", "正在读取…");
+    }
+    await monitor(b.dataset.id);
+  },
+  retry: () => jobAction("download"),
+  recheck: () => jobAction("review"),
+  adopt: () => jobAction("apply"),
+  cancelJob: () => jobAction("cancel"),
+  structure: async () => {
+    await save();
+    structure();
+  },
+  rename: async () => {
+    await save();
+    rename();
+  },
+
+  up: () => shift(-1),
+  down: () => shift(1),
+  include: () =>
+    edit(
+      [{ op: "include", id: current, included: !node().included }],
+      "调整纳入范围",
+    ),
+  renameSave: () =>
+    edit(
+      [
+        {
+          op: "rename",
+          id: current,
+          title: $("renameTo").value,
+          sync_body: $("syncTitle").checked,
+        },
+      ],
+      "修改章名",
+    ),
+  move: () =>
+    edit(
+      [{ op: "move", id: current, parent_id: $("parent").value || null }],
+      "移动目录",
+    ),
+  volume: () =>
+    edit(
+      [
+        {
+          op: "volume",
+          id: current,
+          last: $("end").value,
+          title: $("volumeTitle").value,
+        },
+      ],
+      "分卷",
+    ),
+  ungroup: () => edit([{ op: "ungroup", id: current }], "解除分卷"),
+  split: async () => {
+    const line = +$("line").value;
+    const result = await edit(
+      [
+        {
+          op: "split",
+          id: current,
+          line,
+          offset: line === selectedLine?.line ? selectedLine.start : 0,
+        },
+      ],
+      "手动分章",
+    );
+    await go(result.created_ids[0]);
+  },
+  merge: () =>
+    edit(
+      [
+        {
+          op: "merge",
+          id: current,
+          next: flattened.find(
+            (n) => n.parent === node().parent && n.index === node().index + 1,
+          )?.id,
+        },
+      ],
+      "合并章节",
+    ),
+
+  cover: () => pick(".png,.jpg,.jpeg", (f) => upload(f, "cover")),
+  templateCover: () =>
+    edit([{ op: "cover", kind: "template" }], "使用模板封面"),
+  noCover: () => edit([{ op: "cover", kind: "none" }], "移除封面"),
+  asset: () => pick(".png,.jpg,.jpeg", (f) => upload(f, "cover_asset")),
+  template: () => pick(".epub", (f) => upload(f, "template")),
+
+  reference: () => {
+    reference($("reference").hidden);
+    resetContext();
+  },
+  detect: () => example("按正文中的卷章标题分章", "book"),
+  noise: () => example("找出并删除本章的站点广告", "chapter"),
+  copy: () => {
+    const src =
+      chapters().find((n) => /^第\s*[三3]\s*章/.test(n.title)) || chapters()[2];
+    if (!src) throw Error("请通过 + 选择已有的章节或模板。");
+    reference(true);
+    $("reference").value = src.id;
+    example("把「" + src.title + "」的排版套用到全书", "book");
+  },
+  stop: () => {
+    stopTurn();
+    welcome("已取消，指令已保留。");
+  },
+  apply: () => decide(true),
+  discard: () => decide(false),
+};
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-do]");
+  if (!b || b.disabled) return;
+  e.preventDefault();
+  if (b.dataset.do === "resend") {
+    sendMessage().catch(error);
+    return;
+  }
+  if (b.dataset.do === "dismiss") {
+    dismiss();
+    return;
+  }
+  if (b.dataset.do === "stopTransfer" && transfer) {
+    transfer.stop = true;
+    b.disabled = true;
+    b.textContent = "正在停止…";
+    return;
+  }
+  perform(() => actions[b.dataset.do](b), b);
+});
+document.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229 || $("modal").open) return;
+  if (state && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    perform(save);
+  }
+  if (state && e.key === "Escape" && mode && !$("drawer").open) {
+    e.preventDefault();
+    perform(() => changePane(null));
+  }
+};
+home().catch(error);
