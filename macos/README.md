@@ -1,8 +1,8 @@
 # Mac distribution · Mac 发行
 
-Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git and GitHub CLI. The script checks pinned SHA-256 values before extracting Sparkle 2.11.1 and CPython 3.13.18 from their upstream releases. The app targets macOS 13+ on arm64. Run commands from the repository root.
+Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git and GitHub CLI. The script verifies the pinned SHA-256 for CPython 3.13.18 and, for builds with in-app updates, Sparkle 2.11.1 before extraction. The app targets macOS 13+ on arm64. Run commands from the repository root.
 
-在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游发行版获取 Sparkle 2.11.1 与 CPython 3.13.18，核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
+在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游获取 CPython 3.13.18，支持应用内更新的构建还会获取 Sparkle 2.11.1，均核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
 
 The packager scales the transparent artwork in `macos/Studio.png` directly to standard 1× and 2× icon sizes, then assembles `Studio.icns` using iconutil. Check Finder and the Dock before and after updating. Verify **Agent 对话** from the library with zero, one and multiple selections and from a narrow editor. With an isolated gateway check settings return, scope, retry, proposal review, undo and switching books.
 
@@ -11,6 +11,27 @@ The packager scales the transparent artwork in `macos/Studio.png` directly to st
 AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. A private service runs on an ephemeral loopback port and exits when the app closes its pipe.
 
 AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。本地服务使用随机回环端口，应用关闭管道时服务退出。
+
+## Manual Mac preview · 手动更新的 Mac 预览版
+
+Use a clean checkout. Select the release version explicitly. This mode packages the pinned Python runtime, uses a stable `.Preview` bundle identifier and signs locally with an ad hoc identity. The preview contains the manual update dialog and a fixed link to this repository’s Releases page. Sparkle, update feeds and signing keys are excluded.
+
+使用干净检出并明确指定版本。此模式打包固定版本的 Python 运行环境，使用以 `.Preview` 结尾的独立稳定标识和本地临时签名。预览版内置手动更新说明及指向本仓库发布页的固定链接，不包含 Sparkle、更新清单或签名密钥。
+
+```sh
+python3 -m macos.package v1.2.0 --preview
+cd dist/MacPreview/v1.2.0
+shasum -a 256 -c Novel-Studio-v1.2.0-Preview-arm64.sha256
+hdiutil verify Novel-Studio-v1.2.0-Preview-arm64.dmg
+```
+
+Verify the mounted app and its embedded Python components. Copy the app to an isolated Applications folder, eject, and launch the copy. Verify the shelf, an anthology export, Agent and **手动更新…**. Test first launch with download quarantine and record Gatekeeper’s decision separately from code integrity. The app is unnotarized and Gatekeeper may block it. [Installation instructions](../README.md#mac-preview--mac-预览版)
+
+核对挂载应用和内置 Python 组件，将应用复制到隔离的 Applications 目录，推出镜像后启动副本。验证书架、合订导出、Agent 和 **手动更新…**。使用带下载隔离标记的副本检查首次启动，分别记录 Gatekeeper 评估和签名完整性。此版未经公证，Gatekeeper 可能阻止打开。[安装说明](../README.md#mac-preview--mac-预览版)
+
+For a public preview, build again from the approved merged source. Record that exact commit and verify the new files. Check the current release, tag and existing assets before attaching just the Preview DMG and its matching checksum with `gh release upload`. Publish the manual installation steps, source revision and signing status alongside the download. Preserve Web assets, existing tags and signed update channels. Download anonymously, check the digest and repeat the installation test.
+
+公开预览版须从已批准合并的源码重新构建，记录准确提交并验证新产物。先核对目标发布、标签和已有资产，再使用 `gh release upload` 仅附加 Preview DMG 和对应校验文件。在下载处标明手动安装步骤、源码提交和签名状态。保留 Web 资产、现有标签和签名更新通道，匿名下载后复核哈希并重复安装测试。
 
 ## Candidate rehearsal · 候选版演练
 

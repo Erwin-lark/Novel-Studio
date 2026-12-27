@@ -1,4 +1,4 @@
-"""Build independent local candidate pairs or a Developer ID signed release."""
+"""Build a manual preview, a local update rehearsal or a Developer ID signed release."""
 import argparse
 import base64
 import hashlib
@@ -61,8 +61,9 @@ def build_number(tag):
     return str(major * 10000 + minor * 100 + patch)
 
 
-def dmg_name(tag):
-    return f'Novel-Studio-{tag}-arm64.dmg'
+def dmg_name(tag, preview=False):
+    suffix = '-Preview' if preview else ''
+    return f'Novel-Studio-{tag}{suffix}-arm64.dmg'
 
 
 def origin(tag):
@@ -90,10 +91,17 @@ def feed(tag, base, identifier, signature, size):
 
 
 class Signing:
-    def __init__(self, directory, candidate=False):
+    def __init__(self, directory, candidate=False, preview=False):
+        if candidate and preview:
+            raise ValueError('A manual preview cannot use the candidate update channel')
+        self.preview = preview
         self.bin = directory / 'bin'
         self.seed = None
         self.identifier = BUNDLE
+        if preview:
+            self.identity = '-'
+            self.identifier += '.Preview'
+            return
         if candidate:
             self.seed = base64.b64encode(secrets.token_bytes(32))
             self.args = ['--ed-key-file', '-']
@@ -115,11 +123,11 @@ class Signing:
             raise SystemExit('Invalid Sparkle public key')
 
     def sign(self, path, *extra):
-        options = [] if self.seed else ['--options', 'runtime', '--timestamp']
+        options = [] if self.identity == '-' else ['--options', 'runtime', '--timestamp']
         command('codesign', '--force', '--sign', self.identity, *options, *extra, path)
 
     def notarize(self, path, directory):
-        if self.seed:
+        if self.identity == '-':
             return
         submit = path
         if path.suffix == '.app':
@@ -146,8 +154,25 @@ def make_icon(directory, resources):
     command('iconutil', '-c', 'icns', iconset, '-o', resources / 'Studio.icns')
 
 
+def install_sparkle(directory, contents, signing):
+    shutil.copyfile(directory / 'LICENSE', contents / 'Resources/licenses/Sparkle.txt')
+    framework = contents / 'Frameworks/Sparkle.framework'
+    shutil.copytree(directory / 'Sparkle.framework', framework, symlinks=True)
+    if not signing.seed:
+        version = framework / 'Versions/B'
+        for service in (version / 'XPCServices').glob('*.xpc'):
+            signing.sign(service, '--preserve-metadata=entitlements')
+        signing.sign(version / 'Autoupdate')
+        signing.sign(version / 'Updater.app')
+        signing.sign(framework)
+    flags = ['-D', 'CANDIDATE'] if signing.seed else []
+    return ['-F', directory, '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker',
+            '@executable_path/../Frameworks', *flags]
+
+
 def prepare(directory, signing):
-    contents = directory / 'image' / 'Novel-Studio.app' / 'Contents'
+    name = 'Novel-Studio Preview.app' if signing.preview else 'Novel-Studio.app'
+    contents = directory / 'image' / name / 'Contents'
     resources = contents / 'Resources'
     (contents / 'MacOS').mkdir(parents=True)
     studio = resources / 'studio'
@@ -168,22 +193,11 @@ def prepare(directory, signing):
                     ignore=shutil.ignore_patterns('site-packages', 'test', 'tests', 'ensurepip', 'idlelib',
                                                   'tkinter', '_tkinter*', 'turtledemo', '__pycache__', 'config-*'))
     shutil.copytree(directory / 'python/licenses', resources / 'licenses')
-    shutil.copyfile(directory / 'LICENSE', resources / 'licenses/Sparkle.txt')
     for binary in [python / 'bin/python3.13', *python.rglob('*.so')]:
         signing.sign(binary)
-    framework = contents / 'Frameworks/Sparkle.framework'
-    shutil.copytree(directory / 'Sparkle.framework', framework, symlinks=True)
-    if not signing.seed:
-        version = framework / 'Versions/B'
-        for service in (version / 'XPCServices').glob('*.xpc'):
-            signing.sign(service, '--preserve-metadata=entitlements')
-        signing.sign(version / 'Autoupdate')
-        signing.sign(version / 'Updater.app')
-        signing.sign(framework)
-    flags = ['-D', 'CANDIDATE'] if signing.seed else []
+    flags = ['-D', 'MANUAL_PREVIEW'] if signing.preview else install_sparkle(directory, contents, signing)
     command('swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-macos' + MINIMUM,
-            '-F', directory, '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker',
-            '@executable_path/../Frameworks', *flags, *sorted((ROOT / 'macos').glob('*.swift')),
+            *flags, *sorted((ROOT / 'macos').glob('*.swift')),
             '-o', contents / 'MacOS/Novel-Studio')
     (directory / 'image/Applications').symlink_to('/Applications')
     return contents.parent
@@ -196,16 +210,20 @@ def metadata(tag, commit, signing, local):
                 CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh-Hans', 'en'],
                 NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
                 NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
-                SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
-                SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
-                SUSignedFeedFailureExpirationInterval=0, StudioCommit=commit)
+                StudioCommit=commit)
+    if signing.preview:
+        info['CFBundleName'] = 'Novel Studio Preview'
+    else:
+        info.update(SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
+                    SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
+                    SUSignedFeedFailureExpirationInterval=0)
     info['CFBundleDocumentTypes'] = [dict(CFBundleTypeName='Novel Studio import', CFBundleTypeRole='Viewer',
                                           LSHandlerRank='Alternate', LSItemContentTypes=[
                                               'public.plain-text', 'org.idpf.epub-container', BUNDLE + '.project'])]
     info['UTImportedTypeDeclarations'] = [dict(UTTypeIdentifier=BUNDLE + '.project',
                                               UTTypeConformsTo=['public.data'],
                                               UTTypeTagSpecification={'public.filename-extension': ['epubstudio']})]
-    if local:
+    if local and not signing.preview:
         info.update(CandidateOrigin=local, CFBundleName='Novel Studio Candidate')
     return info
 
@@ -221,12 +239,20 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     signing.sign(app)
     command('codesign', '--verify', '--deep', '--strict', app)
     signing.notarize(app, directory)
-    dmg = dest / dmg_name(tag)
-    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', 'Novel Studio ' + tag,
+    dmg = dest / dmg_name(tag, signing.preview)
+    volume = 'Novel Studio Preview ' if signing.preview else 'Novel Studio '
+    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', volume + tag,
             '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
     signing.sign(dmg)
     signing.notarize(dmg, directory)
     command('hdiutil', 'verify', dmg)
+    if signing.preview:
+        command('codesign', '--verify', '--strict', dmg)
+        verify_image(directory, dmg, app.name, info, preview=True)
+        checksum = digest(dmg)
+        dmg.with_suffix('.sha256').write_text(f'{checksum}  {dmg.name}\n', encoding='ascii')
+        print(tag, 'manual preview, build', build_number(tag), 'SHA256', checksum, dmg)
+        return
     signature = signing.update('-p', dmg)
     xml = dest / FEED
     tree = feed(tag, local or origin(tag), signing.identifier, signature, dmg.stat().st_size)
@@ -236,6 +262,28 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     signing.update('--verify', dmg, signature)
     (dest / CHECKSUMS).write_text(checksums(dmg, xml), encoding='ascii')
     print(tag, 'build', build_number(tag), 'SHA256', digest(dmg), dmg)
+
+
+def verify_image(directory, dmg, name, expected, preview=False):
+    mount = directory / 'mount'
+    mount.mkdir()
+    command('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg)
+    try:
+        app = mount / name
+        command('codesign', '--verify', '--deep', '--strict', app)
+        if preview:
+            if (app / 'Contents/Frameworks').exists() or os.readlink(mount / 'Applications') != '/Applications':
+                raise SystemExit('Unexpected preview framework or Applications link')
+        else:
+            command('xcrun', 'stapler', 'validate', app)
+            command('spctl', '--assess', '--type', 'execute', app)
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        if info != expected:
+            raise SystemExit('Unexpected app version, signing key, commit or channel')
+        if command('lipo', '-archs', app / 'Contents/MacOS/Novel-Studio') != 'arm64':
+            raise SystemExit('Unexpected macOS architecture')
+    finally:
+        command('hdiutil', 'detach', mount)
 
 
 def verify_release(folder, tag, commit, checksum):
@@ -258,31 +306,21 @@ def verify_release(folder, tag, commit, checksum):
         if ET.tostring(expected) != ET.tostring(actual):
             raise SystemExit('Unexpected Mac release metadata or asset URL')
         command('xcrun', 'stapler', 'validate', dmg)
-        mount = directory / 'mount'
-        mount.mkdir()
-        command('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg)
-        try:
-            app = mount / 'Novel-Studio.app'
-            command('codesign', '--verify', '--deep', '--strict', app)
-            command('xcrun', 'stapler', 'validate', app)
-            command('spctl', '--assess', '--type', 'execute', app)
-            info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
-            if info != metadata(tag, commit, signing, None):
-                raise SystemExit('Unexpected app version, signing key, commit or channel')
-            if command('lipo', '-archs', app / 'Contents/MacOS/Novel-Studio') != 'arm64':
-                raise SystemExit('Unexpected macOS architecture')
-        finally:
-            command('hdiutil', 'detach', mount)
+        verify_image(directory, dmg, 'Novel-Studio.app', metadata(tag, commit, signing, None))
     return [dmg, hashes, xml]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tag')
-    parser.add_argument('--candidate-pair', metavar='SECOND_TAG')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--candidate-pair', metavar='SECOND_TAG')
+    mode.add_argument('--preview', action='store_true', help='Ad hoc arm64 preview with manual updates only')
     parser.add_argument('--port', type=int)
-    parser.add_argument('--output', type=Path, default=ROOT / 'dist/Mac')
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = ROOT / ('dist/MacPreview' if args.preview else 'dist/Mac')
     commit = run('git', 'rev-parse', 'HEAD')
     tags = [args.tag]
     local = None
@@ -291,8 +329,8 @@ def main():
             parser.error('Provide a loopback port and an increasing pair of versions')
         local = f'http://127.0.0.1:{args.port}'
         tags.append(args.candidate_pair)
-    elif args.port or run('git', 'status', '--porcelain'):
-        parser.error('Release builds require a clean checkout and the GitHub channel')
+    elif args.port is not None or run('git', 'status', '--porcelain'):
+        parser.error('Preview and release builds require a clean checkout and no loopback port')
     for tag in tags:
         build_number(tag)
         if (args.output / tag).exists():
@@ -300,12 +338,13 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE.parent) as tmp:
         directory = Path(tmp)
-        sparkle(directory)
-        signing = Signing(directory, candidate=bool(local))
+        if not args.preview:
+            sparkle(directory)
+        signing = Signing(directory, candidate=bool(local), preview=args.preview)
         app = prepare(directory, signing)
         for tag in tags:
             build(directory, app, signing, tag, commit, args.output / tag, local)
-            if not local:
+            if not local and not args.preview:
                 checksum = digest(args.output / tag / CHECKSUMS)
                 verify_release(args.output / tag, tag, commit, checksum)
                 print('Verified Mac asset set SHA256', checksum)

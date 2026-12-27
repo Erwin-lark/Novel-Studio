@@ -1,6 +1,9 @@
 import Foundation
 
 struct Release: Decodable {
+    static let repo = "Erwin-lark/Novel-Studio"
+
+    #if !MANUAL_PREVIEW
     struct Asset: Decodable {
         let name: String
         let state: String
@@ -10,7 +13,6 @@ struct Release: Decodable {
     let draft: Bool
     let assets: [Asset]
 
-    static let repo = "Erwin-lark/Novel-Studio"
     static let feed = "mac-arm64.xml"
 
     static func build(_ version: String) -> Int? {
@@ -50,4 +52,5 @@ struct Release: Decodable {
             page += 1
         }
     }
+    #endif
 }
