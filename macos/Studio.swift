@@ -38,7 +38,7 @@ private struct Snapshot: Decodable {
     required init?(coder: NSCoder) { fatalError() }
 
     func install(in window: NSWindow) {
-        left.minimumThickness = 194
+        left.minimumThickness = 210
         left.maximumThickness = 390
         left.preferredThicknessFraction = 0.215
         left.canCollapse = true
@@ -47,6 +47,7 @@ private struct Snapshot: Decodable {
         let main = NSViewController()
         main.view = NSView()
         browser.view.fill(main.view)
+        library.browser = browser
         library.view.fill(main.view)
         splitView.isVertical = true
         addSplitViewItem(left)
@@ -57,6 +58,7 @@ private struct Snapshot: Decodable {
         window.toolbarStyle = .expanded
         window.toolbar = bar
         left.isCollapsed = !preferredSidebar
+        sidebar.command = { [weak self] in self?.performCommand($0) }
         sidebar.select = { [weak self] id in
             guard let self else { return }
             if self.editor { self.run("chapter", id) }
@@ -146,6 +148,7 @@ private struct Snapshot: Decodable {
             let selection = next.createdBook.map { [$0] } ?? old.flatMap { changedBook ? [$0.id] : nil }
             library.refresh(active: books, select: selection)
         }
+        if next.title != old?.title { sidebar.showTitle(next.title) }
         sidebar.display(tree: next.tree, editing: editor,
                         current: editor ? next.current : (library.trash ? "trash" : "home"), newBook: changedBook)
         if changedBook { configureControls() }
@@ -170,6 +173,7 @@ private struct Snapshot: Decodable {
 
     private func updateAvailability() {
         let enabled = state != nil && state?.modal == false && !working && !terminating
+        sidebar.commandsEnabled = enabled
         sidebar.outline.isEnabled = enabled
         sidebar.search.isEnabled = enabled
         library.acceptsFiles = enabled
@@ -373,7 +377,7 @@ private struct Snapshot: Decodable {
         let name = item.itemIdentifier.rawValue
         if ["style", "info", "agent", "preview"].contains(name), let (_, image) = commands[name] {
             let icon = symbol(image, item.label)
-            item.image = isSelected(name) ? icon?.withSymbolConfiguration(.init(hierarchicalColor: .controlAccentColor)) : icon
+            item.image = isSelected(name) ? symbol(image + ".fill", item.label) ?? icon : icon
         }
         if name == "preview" { item.label = state?.preview == true ? "返回书稿" : "成书预览" }
         if name == "more" { return state?.modal == false && !working && !terminating }
@@ -391,7 +395,7 @@ private struct Snapshot: Decodable {
         "bind": ("合页 · 合并书籍…", "books.vertical"),
         "transfer": ("排版迁移…", "doc.on.doc"), "web": ("网页采集…", "globe"), "jobs": ("采集记录…", "clock"),
         "preview": ("成书预览", "eye"), "review": ("核对与导出…", "square.and.arrow.up"),
-        "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("Agent 对话", "sparkles"),
+        "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("Agent 对话", "bubble.left"),
         "structure": ("整理章节…", "list.bullet.indent"), "rename": ("修改章节标题…", "pencil"),
         "add": ("向当前书添加内容…", "text.badge.plus"), "history": ("本书采集记录…", "clock"),
         "undo": ("撤销", "arrow.uturn.backward"), "redo": ("重做", "arrow.uturn.forward"),
@@ -412,6 +416,7 @@ private struct Snapshot: Decodable {
         library.table.menu = context
         while !bar.items.isEmpty { bar.removeItem(at: bar.items.count - 1) }
         for identifier in toolbarDefaultItemIdentifiers(bar) { bar.insertItem(withItemIdentifier: identifier, at: bar.items.count) }
+        updateAvailability()
         updateTitle()
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -428,7 +433,7 @@ private struct Snapshot: Decodable {
         } else if library.trash {
             controls = ["home", "restore"]
         } else {
-            controls = ["web", "jobs", "agent", "import", "more"]
+            controls = ["jobs", "agent", "import", "more"]
         }
         return names + controls.map { .init($0) }
     }
@@ -440,7 +445,7 @@ private struct Snapshot: Decodable {
             item.toolTip = item.label
             item.image = symbol("ellipsis.circle", item.label)
             let menu = NSMenu()
-            var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "settings"]
+            var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "web", "settings"]
             if editor && condensedBar { extra = ["undo", "redo", "add", "structure", "style", "info"] + extra }
             for action in extra { add(action, to: menu) }
             item.menu = menu

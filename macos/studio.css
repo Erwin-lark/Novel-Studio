@@ -1,11 +1,29 @@
 /* AppKit supplies navigation, search and the window toolbar. */
 #home, .studioHeader, #left, #desk .tools, .rail, #work > .skip { display: none !important; }
 #work #desk { flex-direction: row; }
+:root {
+  --ink: #262623; --dim: #62625d; --canvas: #f8f8f6; --paper: #fff;
+  --border: #e6e5e2; --input: #93938c; --accent: #30302d; --tint: #eeeee9;
+  --on-accent: white; --hover: #474742;
+}
+button.primary, .transferSteps [aria-current] span { background: var(--accent); color: var(--on-accent); }
+button.primary:enabled:hover { background: var(--hover); }
+button:enabled:hover:not(.primary, .book, .resume), #page [contenteditable]:hover { background: var(--tint); }
+button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #chat .inline select, #selection {
+  background: var(--canvas);
+  color: var(--ink);
+}
+#chat, #details details, #dialogbody label, .counter, .counter b, #toast { color: var(--ink); }
+#chat button:disabled { color: var(--dim); background: var(--canvas); }
+#chat, #dialogbody .transferCheck, #modal { border-radius: 10px; }
+#modal { border: 1px solid var(--border); box-shadow: 0 8px 36px #0002; }
+#page [contenteditable]:focus { outline-color: var(--input); }
 #desk article { background: var(--paper); }
 #paper { padding: 0 28px 36px; }
 #page { max-width: 770px; background: transparent; box-shadow: none; padding: 54px 6% 72px; }
-#page p { color: var(--ink); }
-#page h1 { font-size: 28px; }
+#page p { color: var(--ink); text-indent: 0; margin-block: .85em; }
+#page h1 { font: 700 28px/1.45 system-ui; letter-spacing: 0; text-align: left; margin-bottom: 1em; }
+#page h1 span { display: inline; margin-right: .45em; letter-spacing: 0; font: inherit; color: inherit; }
 #desk #right { width: 320px; flex: none; }
 #desk #right > .bar, #desk footer { min-height: 38px; padding: 2px 16px; }
 #desk footer { font: -apple-system-body; color: var(--dim); }
@@ -17,17 +35,16 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --ink: #ececf0; --dim: #bcbec7; --canvas: #1c1c1e; --paper: #242426;
-    --border: #444449; --input: #888892; --accent: #9dbeff; --tint: #31435c;
+    --ink: #efefec; --dim: #bebeb8; --canvas: #1d1d1b; --paper: #242423;
+    --border: #44443f; --input: #94948c; --accent: #efefec; --tint: #393937;
+    --on-accent: #222220; --hover: #d8d8d3;
     --error: #ffa7a5; --positive: #87ddac;
   }
   input::placeholder, textarea::placeholder { color: #aeafb7; }
-  button.primary { color: #fff; background: #275bb0; }
   button.border, .example, #chat .inline select, .transfer .masterDrop {
     background: var(--tint); color: var(--ink); border-color: var(--input);
   }
   #saveError, #warning { background: #4b2626; color: var(--error); }
-  .transferSteps [aria-current] span { background: #275bb0; }
   button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
   .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
   #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools,
@@ -99,7 +116,6 @@
   }
   #dialogbody label, #dialogbody .counter b { color: var(--ink); }
   .bindTools button, #modal summary, #dialogbody button.jump { color: var(--accent); }
-  #chat button:disabled { color: var(--dim); background: var(--canvas); }
   button:focus-visible, select:focus-visible, summary:focus-visible,
   input:focus-visible, textarea:focus-visible { outline-color: var(--accent); }
 }

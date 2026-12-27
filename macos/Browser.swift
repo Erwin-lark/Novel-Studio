@@ -59,6 +59,28 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         var errorDescription: String? { reason }
     }
 
+    private let covers = NSCache<NSString, NSImage>()
+
+    @MainActor func thumbnail(_ book: Book) async -> NSImage? {
+        let key = "\(book.id)-\(book.revision)" as NSString
+        if let image = covers.object(forKey: key) { return image }
+        guard let runtime, UUID(uuidString: book.id) != nil else { return nil }
+        let url = runtime.url.appendingPathComponent("api/projects/\(book.id)/cover")
+        var request = URLRequest(url: url)
+        request.setValue("epub_studio=" + runtime.key, forHTTPHeaderField: "Cookie")
+        guard let (data, response) = try? await session.data(for: request), !Task.isCancelled,
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceThumbnailMaxPixelSize: 96,
+                                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        guard let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = NSImage(cgImage: pixels, size: .zero)
+        covers.countLimit = 128
+        covers.setObject(image, forKey: key)
+        return image
+    }
+
     func importFile(_ file: URL) async throws -> String {
         let ext = file.pathExtension.lowercased()
         guard let runtime, file.isFileURL, ["txt", "epub", "epubstudio"].contains(ext),

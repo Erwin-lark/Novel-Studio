@@ -2,7 +2,8 @@ import AppKit
 
 struct Book: Decodable {
     let id, title, author, updated: String
-    let chapters: Int
+    let chapters, revision: Int
+    let cover: Bool
 }
 
 extension NSView {
@@ -36,7 +37,27 @@ final class BookTable: NSTableView {
     }
 }
 
+final class StudioSurface: NSView {
+    private let sidebar: Bool
+    init(sidebar: Bool) {
+        self.sidebar = sidebar
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let color = sidebar ? (dark ? NSColor(white: 0.115, alpha: 1) :
+            NSColor(srgbRed: 0.971, green: 0.969, blue: 0.961, alpha: 1)) :
+            (dark ? NSColor(white: 0.14, alpha: 1) : .white)
+        color.setFill()
+        dirtyRect.fill()
+    }
+}
+
 private final class BookRow: NSTableCellView {
+    private let icon = NSImageView()
+    private var thumbnail: Task<Void, Never>?
+    private let heading: Bool
     private let name = NSTextField(labelWithString: "")
     private let author = NSTextField(labelWithString: "")
     private let chapters = NSTextField(labelWithString: "")
@@ -47,45 +68,66 @@ private final class BookRow: NSTableCellView {
         return format
     }()
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        let icon = NSImageView(image: symbol("book.closed", "书籍")!)
-        icon.symbolConfiguration = .init(pointSize: 24, weight: .regular)
-        icon.contentTintColor = .controlAccentColor
-        name.font = .systemFont(ofSize: 15, weight: .medium)
-        for field in [author, chapters, date] {
-            field.font = .systemFont(ofSize: 12)
-            field.textColor = .secondaryLabelColor
-        }
-        let labels = NSStackView(views: [name, author])
-        labels.orientation = .vertical
-        labels.alignment = .leading
-        labels.spacing = 3
-        for field in [name, author] {
+    init(heading: Bool = false) {
+        self.heading = heading
+        super.init(frame: .zero)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.contentTintColor = .secondaryLabelColor
+        icon.symbolConfiguration = .init(pointSize: 22, weight: .light)
+        if !heading { addSubview(icon) }
+        for field in [name, author, chapters, date] {
             field.lineBreakMode = .byTruncatingTail
-            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.font = .systemFont(ofSize: heading ? 12 : 13, weight: heading ? .medium : .regular)
+            field.textColor = .secondaryLabelColor
+            addSubview(field)
         }
-        labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let row = NSStackView(views: [icon, labels, chapters, date])
-        row.distribution = .fill
-        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        row.spacing = 16
-        row.edgeInsets = .init(top: 0, left: 10, bottom: 0, right: 12)
-        row.fill(self)
-        date.alignment = .right
-        date.widthAnchor.constraint(equalToConstant: 142).isActive = true
-        chapters.alignment = .right
-        chapters.widthAnchor.constraint(equalToConstant: 68).isActive = true
+        if heading {
+            name.stringValue = "书名"
+            author.stringValue = "作者"
+            chapters.stringValue = "章节"
+            date.stringValue = "上次编辑"
+        } else {
+            name.font = .systemFont(ofSize: 15, weight: .semibold)
+            name.textColor = .labelColor
+            textField = name
+            imageView = icon
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    // Use the same columns for the header and virtualized rows. In a narrow
+    // split view stack the author below the title before dropping the date.
     override func layout() {
-        date.isHidden = bounds.width < 520
-        chapters.isHidden = bounds.width < 320
         super.layout()
+        let width = bounds.width
+        let compact = width < 690
+        let x: CGFloat = heading ? 8 : 58
+        let center = floor(bounds.midY) - 10
+        let dateX = width - 156
+        let chapterX = (width < 500 ? width : dateX) - 82
+        let authorX = floor(chapterX * 0.64)
+        icon.frame = NSRect(x: 6, y: bounds.midY - 24, width: 38, height: 48)
+        name.frame = NSRect(x: x, y: center + (compact && !heading ? 10 : 0),
+                            width: max(0, (compact ? chapterX : authorX) - x - 12), height: 20)
+        author.isHidden = compact && heading
+        author.frame = compact ? NSRect(x: x, y: center - 11, width: name.frame.width, height: 20) :
+            NSRect(x: authorX, y: center, width: max(0, chapterX - authorX - 10), height: 20)
+        date.isHidden = width < 500
+        date.frame = NSRect(x: dateX, y: center, width: 156, height: 20)
+        chapters.frame = NSRect(x: chapterX, y: center, width: 80, height: 20)
     }
 
-    func display(_ book: Book) {
+    func display(_ book: Book, browser: Browser?) {
+        thumbnail?.cancel()
+        icon.image = symbol("book.closed", "未显示封面")
+        icon.setAccessibilityLabel("未显示封面")
+        if book.cover, let browser {
+            thumbnail = Task { [weak self] in
+                guard let cover = await browser.thumbnail(book), !Task.isCancelled else { return }
+                self?.icon.image = cover
+                self?.icon.setAccessibilityLabel(book.title + "封面")
+            }
+        }
         name.stringValue = book.title
         author.stringValue = book.author.isEmpty ? "未填写作者" : book.author
         chapters.stringValue = "\(book.chapters) 章"
@@ -96,7 +138,9 @@ private final class BookRow: NSTableCellView {
 }
 
 @MainActor final class Library: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let view = NSView()
+    let view = StudioSurface(sidebar: false)
+    weak var browser: Browser?
+    private let title = NSTextField(labelWithString: "我的书架")
     let table = BookTable()
     private let empty = NSTextField(wrappingLabelWithString: "正在打开书架…")
     private let progress = NSProgressIndicator()
@@ -123,7 +167,10 @@ private final class BookRow: NSTableCellView {
         super.init()
         table.style = .inset
         table.headerView = nil
-        table.rowHeight = 62
+        table.rowHeight = 68
+        table.backgroundColor = .clear
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.gridColor = .quaternaryLabelColor
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.addTableColumn(NSTableColumn(identifier: .init("book")))
@@ -133,12 +180,14 @@ private final class BookRow: NSTableCellView {
         table.registerForDraggedTypes([.fileURL])
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
         scroll.documentView = table
         actions.distribution = .fillEqually
         actions.spacing = 18
         for (button, icon, hint) in [(bind, "books.vertical", "将多本书按顺序合成一本新 EPUB"),
                                      (transfer, "doc.on.doc", "用一本母版为每本目标书分别排版")] {
             button.bezelStyle = .rounded
+            button.font = .systemFont(ofSize: 14, weight: .medium)
             button.image = symbol(icon, button.title)
             button.imagePosition = .imageLeading
             button.imageHugsTitle = true
@@ -158,7 +207,9 @@ private final class BookRow: NSTableCellView {
         }
         guidance.textColor = .secondaryLabelColor
         guidance.font = .systemFont(ofSize: 12)
-        let header = NSStackView(views: [actions, guidance])
+        title.font = .systemFont(ofSize: 30, weight: .bold)
+        let columns = BookRow(heading: true)
+        let header = NSStackView(views: [title, actions, guidance, columns])
         header.orientation = .vertical
         header.spacing = 14
         header.alignment = .leading
@@ -167,14 +218,16 @@ private final class BookRow: NSTableCellView {
             view.addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            columns.heightAnchor.constraint(equalToConstant: 22),
+            columns.widthAnchor.constraint(equalTo: header.widthAnchor),
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 34),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -34),
             actions.widthAnchor.constraint(equalTo: header.widthAnchor),
             guidance.widthAnchor.constraint(equalTo: header.widthAnchor),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         progress.style = .spinning
@@ -212,6 +265,7 @@ private final class BookRow: NSTableCellView {
         table.selectRowIndexes(IndexSet(rows.indices.filter { selected.contains(rows[$0].id) }), byExtendingSelection: false)
         if select != nil && table.selectedRow >= 0 { table.scrollRowToVisible(table.selectedRow) }
         actions.isHidden = trash
+        title.stringValue = trash ? "最近删除" : (search.isEmpty ? "我的书架" : "搜索结果")
         updateGuidance()
         empty.isHidden = !rows.isEmpty
         empty.stringValue = !search.isEmpty ? "没有匹配的书籍，试试其他书名或作者" : (trash ? "最近删除为空" : "拖入 TXT、EPUB 或项目备份\n也可以按 ⌘O 选择文件")
@@ -220,9 +274,9 @@ private final class BookRow: NSTableCellView {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("BookRow")
-        let cell = table.makeView(withIdentifier: id, owner: self) as? BookRow ?? BookRow(frame: .zero)
+        let cell = table.makeView(withIdentifier: id, owner: self) as? BookRow ?? BookRow()
         cell.identifier = id
-        cell.display(rows[row])
+        cell.display(rows[row], browser: trash ? nil : browser)
         return cell
     }
     func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {

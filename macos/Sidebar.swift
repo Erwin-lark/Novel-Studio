@@ -22,6 +22,19 @@ final class Chapter: NSObject, Decodable {
 @MainActor final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
     let search = NSSearchField()
     let outline = NSOutlineView()
+    private let book = NSTextField(labelWithString: "")
+    private let tools = NSStackView()
+    private let settings = NSButton()
+    private let spacer = NSView()
+    var command: ((String) -> Void)?
+    var commandsEnabled = false {
+        didSet {
+            settings.isEnabled = commandsEnabled
+            for button in tools.arrangedSubviews.compactMap({ $0 as? NSButton }) {
+                button.isEnabled = commandsEnabled && current != "trash"
+            }
+        }
+    }
     private let sections = [Chapter("home", "我的书架"), Chapter("trash", "最近删除")]
     private let heading = NSTextField(labelWithString: "资料库")
     private var tree = [Chapter]()
@@ -39,7 +52,44 @@ final class Chapter: NSObject, Decodable {
     var focusResults: (() -> Void)?
 
     override func loadView() {
-        view = NSView()
+        view = StudioSurface(sidebar: true)
+        let artwork = Bundle.main.url(forResource: "Studio", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
+        let logo = NSImageView(image: artwork ?? NSApp.applicationIconImage)
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        let name = NSTextField(labelWithString: "Novel Studio")
+        name.font = .systemFont(ofSize: 17, weight: .bold)
+        let brand = NSStackView(views: [logo, name])
+        brand.spacing = 8
+        book.font = .systemFont(ofSize: 15, weight: .semibold)
+        book.lineBreakMode = .byTruncatingTail
+        book.isHidden = true
+        let top = NSStackView(views: [brand, book, search])
+        top.orientation = .vertical
+        top.alignment = .leading
+        top.spacing = 14
+        tools.orientation = .vertical
+        tools.alignment = .leading
+        tools.spacing = 6
+        let label = NSTextField(labelWithString: "制书工具")
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        tools.addArrangedSubview(label)
+        for (id, title, image) in [("web", "网页采集", "globe"), ("bind", "合页 · 合并书籍", "books.vertical"),
+                                   ("transfer", "排版迁移", "doc.on.doc"), ("settings", "设置", "gearshape")] {
+            let button = id == "settings" ? settings : NSButton()
+            button.title = title
+            button.image = symbol(image, title)
+            button.imagePosition = .imageLeading
+            button.bezelStyle = .accessoryBarAction
+            button.showsBorderOnlyWhileMouseInside = true
+            button.font = .systemFont(ofSize: 14)
+            button.alignment = .left
+            button.identifier = .init(id)
+            button.target = self
+            button.action = #selector(invoke)
+            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            if id != "settings" { tools.addArrangedSubview(button) }
+        }
         search.delegate = self
         outline.setAccessibilityLabel("书架与卷章导航")
         search.placeholderString = "搜索书名或作者"
@@ -50,7 +100,8 @@ final class Chapter: NSObject, Decodable {
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
         outline.headerView = nil
-        outline.style = .sourceList
+        outline.style = .inset
+        outline.backgroundColor = .clear
         outline.rowHeight = 32
         outline.allowsEmptySelection = false
         outline.indentationPerLevel = 13
@@ -64,22 +115,46 @@ final class Chapter: NSObject, Decodable {
         scroll.drawsBackground = false
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
-        for control in [search, heading, scroll] {
+        let section = NSStackView(views: [scroll, tools, spacer])
+        let preferredHeight = scroll.heightAnchor.constraint(equalToConstant: 84)
+        preferredHeight.priority = .defaultLow
+        preferredHeight.isActive = true
+        section.orientation = .vertical
+        section.spacing = 12
+        section.alignment = .leading
+        for control in [top, heading, section, settings] {
             control.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(control)
         }
         NSLayoutConstraint.activate([
-            search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            search.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            logo.widthAnchor.constraint(equalToConstant: 34),
+            logo.heightAnchor.constraint(equalToConstant: 34),
+            top.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            top.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            top.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            book.widthAnchor.constraint(equalTo: top.widthAnchor),
+            search.widthAnchor.constraint(equalTo: top.widthAnchor),
             heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             heading.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 18),
-            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            section.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
+            section.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            section.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            section.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
+            scroll.widthAnchor.constraint(equalTo: section.widthAnchor),
+            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
         ])
+        tools.edgeInsets = .init(top: 0, left: 10, bottom: 8, right: 0)
         reload()
+    }
+
+    @objc private func invoke(_ sender: NSButton) {
+        if let id = sender.identifier { command?(id.rawValue) }
+    }
+
+    func showTitle(_ title: String) {
+        book.stringValue = title
+        book.toolTip = title
     }
 
     func display(tree chapters: [Chapter]?, editing: Bool, current: String, newBook: Bool) {
@@ -87,6 +162,9 @@ final class Chapter: NSObject, Decodable {
         self.current = current
         if newBook || self.editing != editing {
             self.editing = editing
+            tools.isHidden = editing
+            spacer.isHidden = editing
+            book.isHidden = !editing
             collapsed.removeAll()
             search.placeholderString = editing ? "查找卷或章节" : "搜索书名或作者"
             search.stringValue = editing ? "" : shelfQuery
@@ -203,7 +281,7 @@ final class Chapter: NSObject, Decodable {
         let node = item as! Chapter
         let image = editing ? (node.children.isEmpty ? "doc.text" : "folder") : (node.id == "home" ? "books.vertical" : "trash")
         let icon = NSImageView(image: symbol(image, node.title)!)
-        icon.contentTintColor = editing ? .secondaryLabelColor : .controlAccentColor
+        icon.contentTintColor = .secondaryLabelColor
         let field = NSTextField(labelWithString: node.enabled ? node.title : "已排除 · " + node.title)
         field.lineBreakMode = .byTruncatingTail
         field.textColor = node.enabled ? .labelColor : .secondaryLabelColor
