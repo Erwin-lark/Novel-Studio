@@ -1,3 +1,9 @@
+# Mac distribution · Mac 发行版
+
+The Mac app bundles Sparkle 2.11.1 (MIT), CPython 3.13.18 and libraries from python-build-standalone 20261215. Their license texts are included in `Novel-Studio.app/Contents/Resources/licenses/`. Calibre is installed separately.
+
+Mac 应用包含 Sparkle 2.11.1（MIT）、CPython 3.13.18 及 python-build-standalone 20261215 中的运行库。许可文本位于 `Novel-Studio.app/Contents/Resources/licenses/`。Calibre 需另行安装。
+
 # Lucide icons
 
 Novel Studio embeds selected Lucide SVG symbols in web/static/app.js. Shapes are from [lucide-icons/lucide at d127168](https://github.com/lucide-icons/lucide/tree/d12716834ef2abe45c351e72f023ab69b6738fe2/icons). The surrounding SVG and stroke settings are adapted for the interface. The upstream license and attribution follow.

@@ -1,0 +1,115 @@
+"""Seed a fresh candidate's private service, then verify it after a real Sparkle restart."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from xml.etree import ElementTree
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_migration import illustrated_master
+from macos.package import BUNDLE
+
+
+def run(app, output, phase):
+    info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+    identifier = info['CFBundleIdentifier']
+    if not identifier.startswith(BUNDLE + '.candidate.') or '/' in identifier or 'CandidateOrigin' not in info:
+        raise SystemExit('Only disposable candidate builds are supported')
+    data = Path.home() / 'Library/Application Support' / identifier
+    runtime = json.loads((data / 'runtime.json').read_bytes())
+    url = urllib.parse.urlsplit(runtime['url'])
+    if url.scheme != 'http' or url.hostname != '127.0.0.1' or not url.port:
+        raise SystemExit('Expected loopback candidate service')
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def api(path, payload=None, binary=False, **params):
+        if params:
+            path += '?' + urllib.parse.urlencode(params)
+        if payload is not None and not isinstance(payload, bytes):
+            payload = json.dumps(payload).encode()
+        req = urllib.request.Request(runtime['url'] + '/api/' + path, data=payload,
+                                     headers={'Cookie': 'epub_studio=' + runtime['key'], 'X-Studio-Request': '1'})
+        with opener.open(req, timeout=30) as response:
+            return response.read() if binary else json.load(response)
+
+    output.mkdir(parents=True, exist_ok=True)
+    record = output / 'seed.json'
+    if phase == 'seed':
+        if record.exists() or api('projects') or api('trash') or (data / 'settings.json').exists():
+            raise SystemExit('Use a fresh candidate pair and evidence folder')
+        text = '第一章 远山\n晨光照进窗子。\n古城还未醒来。\n第二章 海风\n潮落。\n第三章 明月\n松林。'.encode()
+        cover = output / 'fixture-cover.png'
+        subprocess.run(['sips', '-s', 'format', 'png', '-z', '320', '320',
+                        ROOT / 'web/static/favicon.svg', '--out', cover], check=True, stdout=subprocess.DEVNULL)
+        master = api('import', illustrated_master(cover=cover.read_bytes()), name='山海母版.epub')
+        txt = api('import', text, name='山海来信.txt')
+        path = 'projects/' + txt['id'] + '/'
+        node = txt['tree'][0]['id']
+        chapter = api(path + 'chapter', node=node)
+        line = next(i for i, row in enumerate(chapter['rows']) if '晨光' in row['text'])
+        saved = api(path + 'edit', {'revision': txt['revision'], 'operations': [{
+            'op': 'paragraphs', 'id': node, 'changes': [{'line': line, 'text': '晨光照过城楼，第一封信抵达了。'}]}]})
+        assert '城楼' in api(path + 'preview', binary=True, node=node).decode()
+        backup = api(path + 'bundle', binary=True)
+        restored = api('restore', backup)
+        assert restored['id'] != txt['id']
+        recovered = 'projects/' + restored['id'] + '/'
+        assert '城楼' in api(recovered + 'chapter', node=node)['text']
+        api(recovered + 'remove', {'revision': restored['revision']})
+        assert api('trash')[0]['id'] == restored['id']
+        api(recovered + 'restore', {})
+        api(recovered + 'edit', {'revision': restored['revision'], 'operations': [
+            {'op': 'metadata', 'values': {'title': '归档副本'}}]})
+        batch = api('migration/master', {'project': master['id']})['batch']
+        api('migration/inspect', {}, batch=batch)
+        api('migration/choose', {'mode': 'full'}, batch=batch)
+        params = dict(batch=batch, key='letter')
+        api('migration/stage', {'project': txt['id']}, **params)
+        assert '明月' in api('migration/preview', binary=True, chapter='nav', **params).decode()
+        result = api('migration/confirm', {}, **params)
+        (output / 'full.epub').write_bytes(api('migration/download', binary=True, **params))
+        api('migration/close', {}, batch=batch)
+        with zipfile.ZipFile(output / 'full.epub') as archive:
+            pages = [archive.read(n) for n in archive.namelist() if n.endswith('.xhtml')]
+            text = ''.join(''.join(ElementTree.fromstring(page).itertext()) for page in pages)
+            assert '松林' in text and '母版原文' not in text and b'chapter-list' in b''.join(pages)
+        assert not api(path + 'report')['errors']
+        api(path + 'confirm', {'revision': saved['revision']})
+        (output / 'edited.epub').write_bytes(api(path + 'export', {'revision': saved['revision']}, True))
+        api('settings', {'url': 'http://127.0.0.1:1/v1', 'model': 'synthetic-offline'})
+        seed = dict(identifier=identifier, build=info['CFBundleVersion'], pid=runtime['pid'],
+                    text=txt['id'], node=node, full=result['id'],
+                    revisions={book['id']: book['revision'] for book in api('projects')},
+                    settings=hashlib.sha256((data / 'settings.json').read_bytes()).hexdigest())
+        record.write_text(json.dumps(seed, indent=2))
+    else:
+        seed = json.loads(record.read_bytes())
+        assert seed['identifier'] == identifier
+        assert int(info['CFBundleVersion']) > int(seed['build'])
+        assert seed['pid'] != runtime['pid']
+        for project, revision in seed['revisions'].items():
+            current = api('projects/' + project)['revision']
+            assert current >= revision
+        assert hashlib.sha256((data / 'settings.json').read_bytes()).hexdigest() == seed['settings']
+        assert not api('projects/' + seed['full'] + '/report')['errors']
+        chapter = api('projects/' + seed['text'] + '/chapter', node=seed['node'])
+        assert '城楼' in chapter['text'] and '升级前的草稿' in chapter['text']
+        print('Recovered draft at revision', chapter['revision'])
+    print(phase, info['CFBundleShortVersionString'], info['CFBundleVersion'], 'service pid', runtime['pid'],
+          'shelf', len(api('projects')), 'settings', api('settings')['model'], 'OK')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=['seed', 'verify'])
+    parser.add_argument('app', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    run(args.app, args.output, args.phase)

@@ -87,7 +87,11 @@ def main():
     parser.add_argument('--publish', metavar='VERIFIED_COMMIT')
     parser.add_argument('--sha256', help='SHA-256 of the tested ZIP, required for publishing')
     parser.add_argument('--version', help='Expected version, required for publishing')
+    parser.add_argument('--mac', type=Path, help='Verified production Mac asset directory')
+    parser.add_argument('--mac-sha256', help='SHA-256 of the tested mac-arm64.sha256 file')
     args = parser.parse_args()
+    if bool(args.mac) != bool(args.mac_sha256):
+        parser.error('Pass --mac and --mac-sha256 together')
     commit = run('git', 'rev-parse', 'HEAD')
     pages = json.loads(run('gh', 'api', '--paginate', '--slurp', 'repos/' + REPO + '/releases?per_page=100'))
     version, released = choose([r for page in pages for r in page], remote_tags(), commit, args.level)
@@ -102,20 +106,25 @@ def main():
     path = build(version, args.output, commit)
     checksum = digest(path)
     print(version, commit, checksum, path)
+    assets = [path]
+    if args.mac:
+        from macos.package import verify_release
+        assets.extend(verify_release(args.mac, version, commit, args.mac_sha256))
     if not args.publish:
         return
     if args.sha256 != checksum:
         raise SystemExit('The archive differs from the verified download.')
     if not released:
-        run('gh', 'release', 'create', version, str(path.resolve()), '--repo', REPO, '--target', commit,
+        run('gh', 'release', 'create', version, *(str(p.resolve()) for p in assets), '--repo', REPO, '--target', commit,
             '--title', 'Novel Studio ' + version, '--notes-file', 'RELEASE.md')
     result = json.loads(run('gh', 'release', 'view', version, '--repo', REPO, '--json', 'url,isDraft,isPrerelease'))
     if result['isDraft'] or result['isPrerelease'] or remote_tags().get(version) != commit:
         raise SystemExit('Unexpected release status or tag. Inspect the release.')
     with tempfile.TemporaryDirectory() as tmp:
-        run('gh', 'release', 'download', version, '--repo', REPO, '--pattern', path.name, '--dir', tmp)
-        if digest(Path(tmp) / path.name) != checksum:
-            raise SystemExit('Published ZIP checksum mismatch.')
+        for asset in assets:
+            run('gh', 'release', 'download', version, '--repo', REPO, '--pattern', asset.name, '--dir', tmp)
+            if digest(Path(tmp) / asset.name) != digest(asset):
+                raise SystemExit('Published checksum mismatch for ' + asset.name)
     print(result['url'])
 
 

@@ -1,0 +1,306 @@
+"""Build independent local candidate pairs or a Developer ID signed release."""
+import argparse
+import base64
+import hashlib
+import html
+import os
+from pathlib import Path
+import plistlib
+import secrets
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+from release import FILES, REPO, ROOT, digest, numbers, run
+
+CACHE = ROOT / '.mac-build' / 'cache'
+BUNDLE = 'com.github.erwin-lark.NovelStudio'
+MINIMUM = '13.0'
+FEED = 'mac-arm64.xml'
+CHECKSUMS = 'mac-arm64.sha256'
+SPARKLE = 'https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz'
+PYTHON = ('https://github.com/astral-sh/python-build-standalone/releases/download/20261215/'
+          'cpython-3.13.18%2B20261215-aarch64-apple-darwin-pgo%2Blto-full.tar.zst')
+NAMESPACE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
+ET.register_namespace('sparkle', NAMESPACE)
+
+
+def command(*args, stdin=None):
+    result = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        # Signing programs can echo account data. Only expose diagnostics from build tools.
+        if Path(args[0]).name in ('swiftc', 'hdiutil', 'tar', 'curl', 'iconutil', 'sips'):
+            print(result.stderr.decode(errors='replace'))
+        raise SystemExit(f'{Path(args[0]).name} failed ({result.returncode})')
+    return result.stdout.decode().strip()
+
+
+def unpack(directory, filename, url, sha, *members):
+    CACHE.mkdir(exist_ok=True, parents=True)
+    path = CACHE / filename
+    if not path.exists() or digest(path) != sha:
+        temporary = directory / filename
+        command('curl', '-fsSL', '--retry', '3', '--proto', '=https', '-o', temporary, url)
+        if digest(temporary) != sha:
+            raise SystemExit('Dependency checksum mismatch: ' + filename)
+        os.replace(temporary, path)
+    command('tar', '-xf', path, '-C', directory, *members)
+
+
+def sparkle(directory):
+    unpack(directory, 'Sparkle.tar.xz', SPARKLE,
+           'd1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98',
+           './Sparkle.framework', './bin', './LICENSE')
+
+
+def build_number(tag):
+    major, minor, patch = numbers(tag)
+    if major > 9999 or minor > 99 or patch > 99 or not any((major, minor, patch)):
+        raise ValueError('Mac version outside the build number range')
+    return str(major * 10000 + minor * 100 + patch)
+
+
+def dmg_name(tag):
+    return f'Novel-Studio-{tag}-arm64.dmg'
+
+
+def origin(tag):
+    return f'https://github.com/{REPO}/releases/download/{tag}'
+
+
+def feed(tag, base, identifier, signature, size):
+    xml = ET.Element('rss', version='2.0')
+    channel = ET.SubElement(xml, 'channel')
+    ns = '{' + NAMESPACE + '}'
+    ET.SubElement(channel, 'title').text = 'Novel Studio'
+    ET.SubElement(channel, ns + 'bundleIdentifier').text = identifier
+    item = ET.SubElement(channel, 'item')
+    ET.SubElement(item, 'title').text = 'Novel Studio ' + tag
+    ET.SubElement(item, ns + 'version').text = build_number(tag)
+    ET.SubElement(item, ns + 'shortVersionString').text = tag[1:]
+    ET.SubElement(item, ns + 'minimumSystemVersion').text = MINIMUM
+    ET.SubElement(item, ns + 'hardwareRequirements').text = 'arm64'
+    notes = (ROOT / 'RELEASE.md').read_text(encoding='utf-8').split('## Run')[0].strip().replace('**', '')
+    ET.SubElement(item, 'description').text = ''.join(
+        '<p>' + html.escape(p.strip('# ')) + '</p>' for p in notes.split('\n\n'))
+    ET.SubElement(item, 'enclosure', {'url': base + '/' + dmg_name(tag), 'type': 'application/octet-stream',
+                                      'length': str(size), ns + 'edSignature': signature})
+    return xml
+
+
+class Signing:
+    def __init__(self, directory, candidate=False):
+        self.bin = directory / 'bin'
+        self.seed = None
+        self.identifier = BUNDLE
+        if candidate:
+            self.seed = base64.b64encode(secrets.token_bytes(32))
+            self.args = ['--ed-key-file', '-']
+            self.public = command('swift', '-e', '''
+                import CryptoKit
+                import Foundation
+                let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: readLine()!)!)
+                print(key.publicKey.rawRepresentation.base64EncodedString())
+            ''', stdin=self.seed)
+            self.identifier += '.candidate.' + hashlib.sha256(self.public.encode()).hexdigest()[:12]
+            self.identity = '-'
+        else:
+            self.args = ['--account', 'Novel-Studio-production']
+            self.public = command(self.bin / 'generate_keys', *self.args, '-p')
+            self.identity = os.environ.get('NOVEL_DEVELOPER_ID')
+            if not self.identity or self.identity == '-' or not os.environ.get('NOVEL_NOTARY_PROFILE'):
+                raise SystemExit('Configure Developer ID, notary profile and production Sparkle account')
+        if len(base64.b64decode(self.public, validate=True)) != 32:
+            raise SystemExit('Invalid Sparkle public key')
+
+    def sign(self, path, *extra):
+        options = [] if self.seed else ['--options', 'runtime', '--timestamp']
+        command('codesign', '--force', '--sign', self.identity, *options, *extra, path)
+
+    def notarize(self, path, directory):
+        if self.seed:
+            return
+        submit = path
+        if path.suffix == '.app':
+            submit = directory / 'notarize.zip'
+            command('ditto', '-c', '-k', '--keepParent', path, submit)
+        command('xcrun', 'notarytool', 'submit', submit, '--keychain-profile',
+                os.environ['NOVEL_NOTARY_PROFILE'], '--wait')
+        command('xcrun', 'stapler', 'staple', path)
+        command('xcrun', 'stapler', 'validate', path)
+
+    def update(self, *args):
+        return command(self.bin / 'sign_update', *self.args, *args, stdin=self.seed)
+
+
+def make_icon(directory, resources):
+    iconset = directory / 'Studio.iconset'
+    iconset.mkdir()
+    for points in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            size = str(points * scale)
+            suffix = '@2x' if scale == 2 else ''
+            command('sips', '-s', 'format', 'png', '-z', size, size, ROOT / 'web/static/favicon.svg',
+                    '--out', iconset / f'icon_{points}x{points}{suffix}.png')
+    command('iconutil', '-c', 'icns', iconset, '-o', resources / 'Studio.icns')
+
+
+def prepare(directory, signing):
+    contents = directory / 'image' / 'Novel-Studio.app' / 'Contents'
+    resources = contents / 'Resources'
+    (contents / 'MacOS').mkdir(parents=True)
+    studio = resources / 'studio'
+    (studio / 'web/static').mkdir(parents=True)
+    for name in FILES:
+        if name.endswith('.py') or name.startswith('web/') or name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+            shutil.copyfile(ROOT / name, studio / name)
+    shutil.copyfile(ROOT / 'macos/serve.py', studio / 'serve.py')
+    make_icon(directory, resources)
+    unpack(directory, 'CPython.tar.zst', PYTHON,
+           '6ad47cac88184b0b23167ac7554c3a11f73f455c0df8420f4c32ec18a992759a',
+           'python/install/bin/python3.13', 'python/install/lib/python3.13', 'python/licenses')
+    python = resources / 'runtime'
+    shutil.copytree(directory / 'python/install', python,
+                    ignore=shutil.ignore_patterns('site-packages', 'test', 'tests', 'ensurepip', 'idlelib',
+                                                  'tkinter', '_tkinter*', 'turtledemo', '__pycache__', 'config-*'))
+    shutil.copytree(directory / 'python/licenses', resources / 'licenses')
+    shutil.copyfile(directory / 'LICENSE', resources / 'licenses/Sparkle.txt')
+    for binary in [python / 'bin/python3.13', *python.rglob('*.so')]:
+        signing.sign(binary)
+    framework = contents / 'Frameworks/Sparkle.framework'
+    shutil.copytree(directory / 'Sparkle.framework', framework, symlinks=True)
+    if not signing.seed:
+        version = framework / 'Versions/B'
+        for service in (version / 'XPCServices').glob('*.xpc'):
+            signing.sign(service, '--preserve-metadata=entitlements')
+        signing.sign(version / 'Autoupdate')
+        signing.sign(version / 'Updater.app')
+        signing.sign(framework)
+    flags = ['-D', 'CANDIDATE'] if signing.seed else []
+    command('swiftc', '-parse-as-library', '-O', '-target', 'arm64-apple-macos' + MINIMUM,
+            '-F', directory, '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker',
+            '@executable_path/../Frameworks', *flags, *sorted((ROOT / 'macos').glob('*.swift')),
+            '-o', contents / 'MacOS/Novel-Studio')
+    (directory / 'image/Applications').symlink_to('/Applications')
+    return contents.parent
+
+
+def metadata(tag, commit, signing, local):
+    info = dict(CFBundleIdentifier=signing.identifier, CFBundleName='Novel Studio',
+                CFBundleExecutable='Novel-Studio', CFBundleIconFile='Studio', CFBundlePackageType='APPL',
+                CFBundleVersion=build_number(tag), CFBundleShortVersionString=tag[1:],
+                CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh-Hans', 'en'],
+                NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
+                NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
+                SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
+                SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
+                SUSignedFeedFailureExpirationInterval=0, StudioCommit=commit)
+    if local:
+        info.update(CandidateOrigin=local, CFBundleName='Novel Studio Candidate')
+    return info
+
+
+def checksums(dmg, xml):
+    return ''.join(f'{digest(path)}  {path.name}\n' for path in (dmg, xml))
+
+
+def build(directory, app, signing, tag, commit, dest, local=None):
+    dest.mkdir(parents=True, exist_ok=False)
+    info = metadata(tag, commit, signing, local)
+    (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+    signing.sign(app)
+    command('codesign', '--verify', '--deep', '--strict', app)
+    signing.notarize(app, directory)
+    dmg = dest / dmg_name(tag)
+    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', 'Novel Studio ' + tag,
+            '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
+    signing.sign(dmg)
+    signing.notarize(dmg, directory)
+    command('hdiutil', 'verify', dmg)
+    signature = signing.update('-p', dmg)
+    xml = dest / FEED
+    tree = feed(tag, local or origin(tag), signing.identifier, signature, dmg.stat().st_size)
+    xml.write_bytes(ET.tostring(tree, encoding='utf-8', xml_declaration=True))
+    signing.update(xml)
+    signing.update('--verify', xml)
+    signing.update('--verify', dmg, signature)
+    (dest / CHECKSUMS).write_text(checksums(dmg, xml), encoding='ascii')
+    print(tag, 'build', build_number(tag), 'SHA256', digest(dmg), dmg)
+
+
+def verify_release(folder, tag, commit, checksum):
+    """Bind the tested DMG, signed feed and sealed app to the precise Web release."""
+    dmg = folder / dmg_name(tag)
+    xml = folder / FEED
+    hashes = folder / CHECKSUMS
+    if digest(hashes) != checksum or hashes.read_text(encoding='ascii') != checksums(dmg, xml):
+        raise SystemExit('Mac release checksums do not match the verified set')
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE.parent) as tmp:
+        directory = Path(tmp)
+        sparkle(directory)
+        signing = Signing(directory)
+        signing.update('--verify', xml)
+        actual = ET.parse(xml).getroot()
+        signature = actual.find('./channel/item/enclosure').attrib['{' + NAMESPACE + '}edSignature']
+        signing.update('--verify', dmg, signature)
+        expected = feed(tag, origin(tag), BUNDLE, signature, dmg.stat().st_size)
+        if ET.tostring(expected) != ET.tostring(actual):
+            raise SystemExit('Unexpected Mac release metadata or asset URL')
+        command('xcrun', 'stapler', 'validate', dmg)
+        mount = directory / 'mount'
+        mount.mkdir()
+        command('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg)
+        try:
+            app = mount / 'Novel-Studio.app'
+            command('codesign', '--verify', '--deep', '--strict', app)
+            command('xcrun', 'stapler', 'validate', app)
+            command('spctl', '--assess', '--type', 'execute', app)
+            info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+            if info != metadata(tag, commit, signing, None):
+                raise SystemExit('Unexpected app version, signing key, commit or channel')
+            if command('lipo', '-archs', app / 'Contents/MacOS/Novel-Studio') != 'arm64':
+                raise SystemExit('Unexpected macOS architecture')
+        finally:
+            command('hdiutil', 'detach', mount)
+    return [dmg, hashes, xml]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tag')
+    parser.add_argument('--candidate-pair', metavar='SECOND_TAG')
+    parser.add_argument('--port', type=int)
+    parser.add_argument('--output', type=Path, default=ROOT / 'dist/Mac')
+    args = parser.parse_args()
+    commit = run('git', 'rev-parse', 'HEAD')
+    tags = [args.tag]
+    local = None
+    if args.candidate_pair:
+        if not args.port or not 1024 <= args.port <= 65535 or numbers(args.candidate_pair) <= numbers(args.tag):
+            parser.error('Provide a loopback port and an increasing pair of versions')
+        local = f'http://127.0.0.1:{args.port}'
+        tags.append(args.candidate_pair)
+    elif args.port or run('git', 'status', '--porcelain'):
+        parser.error('Release builds require a clean checkout and the GitHub channel')
+    for tag in tags:
+        build_number(tag)
+        if (args.output / tag).exists():
+            parser.error('Choose a fresh output folder')
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE.parent) as tmp:
+        directory = Path(tmp)
+        sparkle(directory)
+        signing = Signing(directory, candidate=bool(local))
+        app = prepare(directory, signing)
+        for tag in tags:
+            build(directory, app, signing, tag, commit, args.output / tag, local)
+            if not local:
+                checksum = digest(args.output / tag / CHECKSUMS)
+                verify_release(args.output / tag, tag, commit, checksum)
+                print('Verified Mac asset set SHA256', checksum)
+
+
+if __name__ == '__main__':
+    main()

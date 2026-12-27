@@ -11,6 +11,22 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
+### Mac app · Mac 应用
+
+On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v…-arm64.dmg` file. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
+
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择带 `Novel-Studio-v…-arm64.dmg` 的发行版。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
+
+Press ⌘S to save. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+
+按 ⌘S 保存。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
+
+The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **核对与导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+Mac 书架和 Agent 设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`。服务运行期间独占自己的数据目录。要在网页和 Mac 之间迁移作品，请在「核对与导出」中导出项目备份，随后在另一端的书架导入。在各端分别配置 Agent。[Mac 构建与升级演练](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+### Web edition · 网页版
+
 Use Python 3.9 or newer with its standard library and a current browser. The web interface and icons are bundled. Editing local books works offline, without an account or model service.
 
 安装 Python 3.9 或更高版本，使用现代浏览器即可。程序内置网页和图标，使用 Python 标准库。离线编辑本地书籍无需账号或模型服务。
@@ -191,6 +207,7 @@ Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded
 ```text
 app.py, agent.py, books.py, ...   Python application modules (kept at root for direct launch)
 web/static/                       Browser interface assets served by app.py
+macos/                            Native window, Sparkle updater, DMG build and rehearsal
 tests/                            Offline unittest suite
 release.py                        Deterministic ZIP preparation and publishing
 README.md                         Download, usage and deployment guide

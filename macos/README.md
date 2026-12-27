@@ -1,0 +1,61 @@
+# Mac distribution · Mac 发行
+
+Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git and GitHub CLI. The script checks pinned SHA-256 values before extracting Sparkle 2.11.1 and CPython 3.13.18 from their upstream releases. The app targets macOS 13+ on arm64. Run commands from the repository root.
+
+在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游发行版获取 Sparkle 2.11.1 与 CPython 3.13.18，核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
+
+## Candidate rehearsal · 候选版演练
+
+Use a free high loopback port and a fresh output folder. Both ad hoc builds share a random candidate identifier, isolated Application Support directory and an ephemeral Ed25519 key pair. The private seed stays in memory and expires with this build process. The two apps trust only their pair's signed feed and images. Build a new pair to repeat from a clean shelf. Keep candidates local.
+
+选择空闲的本机高位端口和新的输出目录。两个临时签名的版本共用随机候选标识、独立的 Application Support 目录和临时 Ed25519 密钥对。私钥种子只存在于本次构建进程的内存中。两个应用只信任该组签名的清单及镜像。重新构建一组即可从空书架开始。候选版仅供本机测试。
+
+```sh
+python3 -m macos.package v1.2.0 --candidate-pair v1.2.1 --port 61787 --output dist/rehearsal
+python3 -m http.server 61787 --bind 127.0.0.1 --directory dist/rehearsal/v1.2.1
+```
+
+1. In Finder open the first DMG, copy the app to a new `dist/Applications/` folder, eject and open the copy. On an empty shelf run the command below in another terminal. It exercises TXT and EPUB import, chapter editing, backup restore, trash recovery, full layout transfer, preview, EPUB export and a synthetic offline Agent configuration via the installed server.
+
+   用访达打开第一个 DMG，将应用复制到新建的 `dist/Applications/`，推出镜像并打开副本。在空书架上用另一终端执行以下命令，通过安装包内的服务验证 TXT 与 EPUB 导入、编辑、备份恢复、最近删除恢复、完整套用母版、预览、EPUB 导出及模拟离线 Agent 设置。
+
+   ```sh
+   python3 -m macos.smoke seed dist/Applications/Novel-Studio.app dist/evidence
+   ```
+
+2. Quit and reopen. Check **我的书架** for four books. Open **山海来信**, append **升级前的草稿** to the first paragraph and leave it unsaved. Choose **Novel Studio → 检查更新…**. Close to defer or cancel during download and verify the draft survives. Check again, install, restart and confirm that the shelf reopens. Run the verification command and check both exported EPUBs with EPUBCheck.
+
+   退出重开，确认「我的书架」有四本书。打开《山海来信》，在正文第一段末尾追加「升级前的草稿」，保留待保存状态。选择「Novel Studio → 检查更新…」。关窗延后或在下载中取消，确认草稿仍在。再次检查、安装、重启，确认回到书架。执行验证命令，再用 EPUBCheck 校验两份成书。
+
+   ```sh
+   python3 -m macos.smoke verify dist/Applications/Novel-Studio.app dist/evidence
+   codesign --verify --deep --strict dist/Applications/Novel-Studio.app
+   ```
+
+3. For failure cases stop the test server, or serve a disposable copy of the second directory with a byte changed in its XML or DMG. Check that retry works after restoring the original. Serve the first directory to the newer app to check downgrade refusal.
+
+   测试失败路径时可停止测试服务器，或在第二版目录的副本中改动 XML 或 DMG 的一个字节。恢复原文件后重试。让新版读取第一版目录以检查拒绝降级。
+
+## Production channel · 正式通道
+
+Use an existing Developer ID Application signing identity, an authorized notarytool Keychain profile and a dedicated production Sparkle key stored under account `Novel-Studio-production`. Configure `NOVEL_DEVELOPER_ID` and `NOVEL_NOTARY_PROFILE` in the private build environment. The release script looks up the public key with `generate_keys -p` and signs through Keychain. Provision and back up that key separately before the first release. Keep the same key across releases. Feed signature expiration is disabled. [Sparkle signing guide](https://sparkle-project.org/documentation/)
+
+使用已有的 Developer ID Application 身份、已授权的 notarytool 钥匙串配置和专用正式 Sparkle 密钥。密钥在钥匙串中的账户名为 `Novel-Studio-production`。在私有构建环境中设置 `NOVEL_DEVELOPER_ID` 和 `NOVEL_NOTARY_PROFILE`。脚本以 `generate_keys -p` 读取公钥，通过钥匙串签名。首次发行前单独配置并备份正式密钥，后续沿用同一把密钥。签名校验失败不会随时间自动放宽。[Sparkle 签名说明](https://sparkle-project.org/documentation/)
+
+On clean merged main, update the bilingual notes through the PR, prepare the Web ZIP and use its exact tag for the Mac build. Build numbers are `major × 10000 + minor × 100 + patch` with minor and patch in 0–99. The packager signs nested code, notarizes and staples the app, repeats for the DMG, then signs the DMG enclosure and XML with Sparkle. Both signatures, the mounted app, architecture, commit and checksums are verified before publishing.
+
+通过 PR 更新双语说明。在合并后的干净 main 上先准备 Web ZIP，取其准确版本号构建 Mac 版。构建号为 `主版本 × 10000 + 次版本 × 100 + 补丁号`，次版本及补丁号取 0–99。构建器签署嵌套代码，对应用和 DMG 依次签名、公证并装订票据，随后用 Sparkle 签署 DMG 和 XML。发布前复核两份签名、挂载后的应用、架构、提交及校验值。
+
+```sh
+python3 release.py minor
+python3 -m macos.package v1.2.0
+python3 release.py minor --version v1.2.0 --mac dist/Mac/v1.2.0 --mac-sha256 MAC_SET_SHA256
+```
+
+After authorizing the release and testing those exact assets, append `--publish VERIFIED_COMMIT --sha256 WEB_ZIP_SHA256` to the last command. GitHub CLI stages the Web ZIP, DMG, `mac-arm64.sha256` and `mac-arm64.xml` together, then publishes and downloads them for comparison. Use the existing Web-only commands for ZIP releases. A conflicting draft or tag requires inspection before retrying.
+
+获准发布且实测这些文件后，在最后一条命令末尾追加 `--publish VERIFIED_COMMIT --sha256 WEB_ZIP_SHA256`。GitHub CLI 将 Web ZIP、DMG、`mac-arm64.sha256` 和 `mac-arm64.xml` 一起上传后发布，再逐个回下载比对。仅发行 ZIP 时沿用原网页命令。标签或草稿冲突时先核查再重试。
+
+Manual checks scan public GitHub Releases for the highest stable numeric tag containing both Mac assets. Drafts, prereleases and Web-only tags are skipped. The app constructs URLs under `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/`. Sparkle checks the signed feed, app identifier, platform, build and signed archive before installation. GitHub rate limits and unavailable networks can delay checks. The candidate branch of this logic is compiled only into local builds.
+
+手动检查按数字选择同时带有 Mac 镜像和清单的最高正式版本，跳过草稿、预发布和仅含 Web 的版本。应用在 `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/` 下构造下载地址。安装前核对签名清单、应用标识、平台、构建号及镜像签名。GitHub 限流及断网会影响检查，可稍后重试。候选源逻辑仅编译进本地测试版。

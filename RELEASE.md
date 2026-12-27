@@ -1,5 +1,9 @@
 ## Novel Studio · 合页
 
+The Mac edition for Apple silicon now bundles the editor and Python in a standalone window. Use **Novel Studio → 检查更新…** to review and install signed releases. Closing the update window defers installation. Pending book edits save before restart and the updated app returns to your shelf.
+
+Apple 芯片 Mac 版内置编辑器与 Python，使用独立窗口。选择 **Novel Studio → 检查更新…** 查看并安装签名版本。关闭更新窗口可稍后处理。重启前会保存待处理的书稿修改，更新后返回书架。
+
 Collect a public serial or drop in TXT and reflowable EPUB files. Review chapter order, edit paragraphs, combine sources, apply a template and export EPUB or TXT from a single project.
 
 采集公开连载，或拖入 TXT 和可重排 EPUB。在同一项目内核对章节顺序、手动编辑段落、合并来源、套用模板，再导出 EPUB 或 TXT。
@@ -17,6 +21,12 @@ The bookshelf now separates importing from web collection. The editor keeps the 
 书架分别提供文件导入与网页采集。编辑器标明当前卷章，切换工具时保存草稿，可在导出前核对修订版。Agent 展示作用范围、排版来源与实际差异。
 
 ## Run · 运行
+
+For macOS 13 or newer on Apple silicon, when the release includes an arm64 DMG, drag **Novel-Studio.app** to Applications and launch it there. Transfer books from the Web shelf with **.epubstudio** backups. The Mac and Web editions keep separate shelves and Agent settings.
+
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，如本次发布提供 arm64 DMG，请把 **Novel-Studio.app** 拖入「应用程序」后从那里打开。使用 **.epubstudio** 备份迁入网页书架中的书籍。Mac 和网页版各自保存书架及 Agent 设置。
+
+### Web edition · 网页版
 
 Download the versioned Novel-Studio ZIP below and extract the whole folder. Install Python 3.9 or newer. Run `python3 app.py` on macOS or Linux, or `py -3 app.py` on Windows. The default browser opens automatically. The ZIP also includes `Start.command` and `Start.bat`. See the [README](https://github.com/Erwin-lark/Novel-Studio#readme) for data locations, authenticated HTTPS deployment, API configuration and limitations.
 
