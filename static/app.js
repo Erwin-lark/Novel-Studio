@@ -82,10 +82,19 @@ function notify(message) {
     $("warning").textContent = message;
     return;
   }
-  $("toast").hidden = false;
+  const toast = $("toast");
+  if (small.matches && $("chat").getClientRects().length)
+    $("chat").before(toast);
+  else document.body.append(toast);
+  toast.hidden = false;
   $("toast").textContent = message;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 4000);
+}
+function clearNotice() {
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
+  $("toast").textContent = "";
 }
 function error(e) {
   notify(e.message || String(e));
@@ -242,6 +251,7 @@ async function open(next) {
   refresh(next);
   $("message").value = "";
   $("scope").value = "chapter";
+  $("reference").value = "";
   $("reference").hidden = true;
   $("asset").hidden = true;
   await select(
@@ -600,7 +610,11 @@ function capture() {
   const s = window.getSelection();
   if (!s.rangeCount || s.isCollapsed) return;
   const range = s.getRangeAt(0),
-    p = range.startContainer.parentElement.closest("[data-line]");
+    startNode = range.startContainer,
+    p = (startNode.nodeType === Node.ELEMENT_NODE
+      ? startNode
+      : startNode.parentElement
+    )?.closest("[data-line]");
   if (!p || !p.contains(range.endContainer) || dirty) return;
   const prefix = range.cloneRange();
   prefix.selectNodeContents(p);
@@ -641,6 +655,56 @@ $("message").onkeydown = (e) => {
     $("chat").requestSubmit();
   }
 };
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function beam() {
+  const chat = $("chat");
+  chat.classList.remove("beam");
+  if (reducedMotion.matches) return;
+  void chat.offsetWidth;
+  chat.classList.add("beam");
+}
+$("message").addEventListener("focus", beam);
+$("chat").addEventListener("animationend", () =>
+  $("chat").classList.remove("beam"),
+);
+
+function thinking() {
+  const canvas = $("orb"),
+    ctx = canvas.getContext("2d");
+  const points = Array.from({ length: 82 }, (_, i) => {
+    const y = 1 - (i + 0.5) / 41;
+    return [Math.sqrt(1 - y * y), y, i * 2.39996];
+  });
+  let frame;
+  function draw(t) {
+    if (!canvas.isConnected) return;
+    ctx.clearRect(0, 0, 100, 100);
+    for (const [r, y, a] of points) {
+      const x = r * Math.cos(a + t * 0.0017),
+        z = r * Math.sin(a + t * 0.0017);
+      ctx.fillStyle = "rgba(69,73,232," + (0.55 + 0.44 * z) + ")";
+      ctx.beginPath();
+      ctx.arc(
+        50 + 40 * x,
+        50 + 40 * (0.92 * y + 0.39 * z),
+        2.45 + z,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    if (!reducedMotion.matches) frame = requestAnimationFrame(draw);
+  }
+  draw(0);
+  $("chat").setAttribute("aria-busy", "true");
+  beam();
+  return () => {
+    cancelAnimationFrame(frame);
+    $("chat").removeAttribute("aria-busy");
+    $("chat").classList.remove("beam");
+    if (canvas.isConnected) canvas.parentElement.remove();
+  };
+}
 $("chat").onsubmit = async (e) => {
   e.preventDefault();
   const message = $("message").value.trim();
@@ -651,7 +715,9 @@ $("chat").onsubmit = async (e) => {
   }
   const send = $("chat").querySelector(".primary");
   if (send.disabled) return;
+  clearNotice();
   send.disabled = true;
+  let done;
   try {
     await save();
     const before = state.id,
@@ -662,10 +728,13 @@ $("chat").onsubmit = async (e) => {
       scope === "book"
         ? "全书"
         : scope === "selection"
-          ? "选中文字"
+          ? node()?.title + " · 第 " + (selection.line + 1) + " 段选中文字"
           : node()?.title;
     const intro = `<div class="bubble">${esc(message)}</div><h3>${icon("spark")}Agent</h3><small>范围 · ${esc(caption)}</small>`;
-    $("thread").innerHTML = intro + "<p>正在分析…</p>";
+    $("thread").innerHTML =
+      intro +
+      '<div class="thinking" role="status"><canvas id="orb" aria-hidden="true" width="100" height="100"></canvas>正在分析，准备修改建议…</div>';
+    done = thinking();
     proposal = null;
     const result = await api(project("agent/message"), {
       message,
@@ -683,7 +752,7 @@ $("chat").onsubmit = async (e) => {
     )
       return;
     $("message").value = "";
-    proposal = result;
+    proposal = result.items.length ? result : null;
     $("thread").innerHTML =
       intro +
       (result.items.length
@@ -693,6 +762,7 @@ $("chat").onsubmit = async (e) => {
   } catch (e) {
     $("thread").textContent = e.message;
   } finally {
+    done?.();
     send.disabled = false;
   }
 };
@@ -1057,11 +1127,13 @@ const actions = {
   detect: () => example("按正文中的卷章标题分章", "book"),
   noise: () => example("找出并删除本章的站点广告", "chapter"),
   copy: () => {
-    const src = flattened.filter((n) => n.enabled && n.segments.length)[2];
+    const chapters = flattened.filter((n) => n.enabled && n.segments.length);
+    const src =
+      chapters.find((n) => /^第\s*[三3]\s*章/.test(n.title)) || chapters[2];
     if (!src) throw Error("请通过 + 选择已有的章节或模板。");
     $("reference").hidden = false;
     $("reference").value = src.id;
-    example("把第三章的排版套用到全书", "book");
+    example("把「" + src.title + "」的排版套用到全书", "book");
   },
   apply: () => decide(true),
   discard: () => decide(false),

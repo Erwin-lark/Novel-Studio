@@ -60,7 +60,7 @@ class Studio(ThreadingHTTPServer):
             raise BookError("本机模式仅允许回环监听；对外监听需要配置受保护的 HTTPS 代理入口。")
         self.base_path, self.public_origin, self.proxy_token = base_path, public_origin, proxy_token
         super().__init__(address, handler_class or Handler)
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.projects = Projects(self.root / "projects")
         self.web_token = secrets.token_urlsafe(32)
         self.base_url = "http://127.0.0.1:" + str(self.server_port) + base_path

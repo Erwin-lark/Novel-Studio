@@ -52,6 +52,22 @@ class HandoffTests(unittest.TestCase):
                 self.assertTrue(collected_epub.startswith(b"PK"))
 
                 studio = Projects(root / "studio-projects")
+                workspace = studio.create()
+                pid = workspace['id']
+                jobs.save(dict(job, project_id=pid))
+                adopted = studio.collect(pid, workspace['revision'], jobs, job_id, 1)
+                self.assertEqual(adopted['appended'], 2)
+                self.assertEqual(len(adopted['tree']), 2)
+                first = adopted['tree'][0]['id']
+                edited = studio.edit(pid, adopted['revision'], [dict(op='paragraphs', id=first,
+                                     changes=[dict(line=1, text='An edited synthetic passage.')])])
+                again = studio.collect(pid, edited['revision'], jobs, job_id, 1)
+                self.assertEqual(again['appended'], 0)
+                self.assertEqual(again['revision'], edited['revision'])
+                studio.confirm(pid, again['revision'])
+                txt, _ = studio.export_text(pid, again['revision'])
+                self.assertEqual(txt.count(b'An edited synthetic passage.'), 1)
+                self.assertEqual(txt.count(b'Synthetic handoff passage two'), 1)
                 project = studio.create("Harbor Letters")
                 project = studio.upload(project["id"], collected_epub, collected_name, "template", 0, include=True)
                 project = studio.confirm(project["id"], project["revision"])

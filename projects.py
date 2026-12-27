@@ -525,8 +525,17 @@ class Projects:
                 z.writestr("state.json", json.dumps(doc["state"], ensure_ascii=False))
                 for sid in source_ids:
                     root = self.directory(project_id) / "sources" / sid
+                    catalog = self.catalog(project_id, sid)
+                    current = effective_segments(catalog, doc['state'])
+                    # Old edits live alongside the source for local undo. Never include
+                    # superseded pieces or arbitrary files in a portable backup.
+                    segments = set(catalog['segments']) | set(current)
                     for path in root.rglob("*"):
-                        if path.is_file():
+                        relative = path.relative_to(root)
+                        if path.is_file() and (relative.as_posix() == 'source.json'
+                                or relative.parts[0] == 'assets'
+                                or (relative.parent.as_posix() == 'segments' and path.stem in segments
+                                    and path.suffix == '.xhtml')):
                             z.write(path, path.relative_to(self.directory(project_id)).as_posix())
                 for name in {c["path"] for c in (doc['state']['cover'], doc['state'].get('uploaded_cover', {}))
                              if c.get('kind') == 'custom'}:
@@ -572,6 +581,9 @@ class Projects:
                             raise BookError("无效的模板标题标签。")
                         if any(w["tag"] not in {"div", "section", "article", "main"} for w in sample.get("wrappers", [])):
                             raise BookError("无效的模板容器。")
+                if state['cover'].get('kind') not in ('custom', 'template', 'none') or (
+                        'uploaded_cover' in state and state['uploaded_cover'].get('kind') != 'custom'):
+                    raise BookError('无效的封面设置。')
                 for cover in [state['cover'], state.get('uploaded_cover', {})]:
                     if cover.get('kind') == 'custom' and (cover.get('media') not in ('image/png', 'image/jpeg')
                             or not re.fullmatch(r"covers/[a-f0-9]{16}\.(png|jpg)", cover.get('path', ''))):
