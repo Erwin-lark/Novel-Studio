@@ -1,6 +1,6 @@
 # Lucide icons
 
-Novel Studio embeds selected Lucide SVG symbols in static/app.js. Shapes are from [lucide-icons/lucide at d127168](https://github.com/lucide-icons/lucide/tree/d12716834ef2abe45c351e72f023ab69b6738fe2/icons). The surrounding SVG and stroke settings are adapted for the interface. The upstream license and attribution follow.
+Novel Studio embeds selected Lucide SVG symbols in web/static/app.js. Shapes are from [lucide-icons/lucide at d127168](https://github.com/lucide-icons/lucide/tree/d12716834ef2abe45c351e72f023ab69b6738fe2/icons). The surrounding SVG and stroke settings are adapted for the interface. The upstream license and attribution follow.
 
 ISC License
 
