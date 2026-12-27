@@ -97,7 +97,7 @@ private struct Snapshot: Decodable {
         guard !switching, view.window != nil, view.bounds.width > 0 else { return }
         let narrow = view.bounds.width < 800
         if narrow != compact {
-            if narrow { rememberSidebar() }
+            if narrow && state != nil { rememberSidebar() }
             compact = narrow
             switching = true
             left.isCollapsed = narrow || !preferredSidebar
