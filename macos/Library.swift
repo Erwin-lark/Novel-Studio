@@ -30,8 +30,8 @@ final class BookTable: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36 || event.keyCode == 76 {
-            NSApp.sendAction(doubleAction!, to: target, from: self)
+        if let doubleAction, event.keyCode == 36 || event.keyCode == 76 {
+            NSApp.sendAction(doubleAction, to: target, from: self)
         } else { super.keyDown(with: event) }
     }
 }

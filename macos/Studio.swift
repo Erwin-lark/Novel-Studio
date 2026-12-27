@@ -107,7 +107,7 @@ private struct Snapshot: Decodable {
         state = next
         let changedBook = old?.id != next.id
         let showLibrary = !editor && !next.modal
-        let giveFocus = library.view.isHidden == showLibrary
+        let visibilityChanged = library.view.isHidden == showLibrary
         library.view.isHidden = !showLibrary
         if let books = next.books {
             library.importing(false)
@@ -117,7 +117,7 @@ private struct Snapshot: Decodable {
         sidebar.display(tree: next.tree, editing: editor,
                         current: editor ? next.current : (library.trash ? "trash" : "home"), newBook: changedBook)
         if changedBook { configureControls() }
-        if giveFocus || old == nil { view.window?.makeFirstResponder(showLibrary ? library.table : browser.view) }
+        if visibilityChanged || old == nil { view.window?.makeFirstResponder(showLibrary ? library.table : browser.view) }
         if next.modal != old?.modal || next.composing != old?.composing { updateAvailability() }
         updateTitle()
         drainFiles()
@@ -262,6 +262,7 @@ private struct Snapshot: Decodable {
 
     private func enabled(_ name: String) -> Bool {
         if name == "undo" || name == "redo", let text = NSApp.keyWindow?.firstResponder as? NSTextView {
+            if text.hasMarkedText() { return false }
             return name == "undo" ? text.undoManager?.canUndo == true : text.undoManager?.canRedo == true
         }
         guard let state, !working, !terminating, !state.composing, view.window?.attachedSheet == nil,
@@ -272,7 +273,8 @@ private struct Snapshot: Decodable {
         guard !state.modal else { return false }
         switch name {
         case "open": return !editor && !library.trash && library.table.numberOfSelectedRows == 1
-        case "remove": return !editor && !library.trash && library.table.numberOfSelectedRows > 0
+        case "remove": return !editor && !library.trash && library.table.numberOfSelectedRows > 0 &&
+            !(view.window?.firstResponder is NSTextView)
         case "restore": return !editor && library.trash && library.table.numberOfSelectedRows > 0
         case "home": return editor || library.trash
         case "web", "jobs", "transfer": return !editor && !library.trash

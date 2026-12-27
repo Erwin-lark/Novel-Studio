@@ -11,7 +11,7 @@ const macStudio = (() => {
     const data = {
       id: state?.id || "", title: state ? $("title").textContent : "", current: current || "",
       mode: mode || "", preview, modal: $("modal").open, composing: composing || composingText,
-      dirty: dirty || draft, saving: !!writing,
+      dirty: dirty || draft, saving: $("saved").textContent === "保存中",
       undo: !!state?.can_undo || dirty || draft, redo: !!state?.can_redo || textRedo,
       prev: !actionEl("prev").disabled, next: !actionEl("next").disabled,
       typing: document.activeElement.matches("input,textarea"),
@@ -41,12 +41,12 @@ const macStudio = (() => {
   }
   function historyAction(action) {
     const input = document.activeElement;
-    if (input.matches("input,textarea") || (input.isContentEditable && (dirty || textRedo))) {
-      if (document.execCommand(action)) {
-        if (dirty && !pending().length) { dirty = false; status(); }
-        return;
+    if (input.matches("input,textarea") || dirty || draft || textRedo) {
+      if (document.execCommand(action) && (dirty || draft) && !pending().length) {
+        dirty = draft = false;
+        status();
       }
-      if (input.matches("input,textarea") || dirty) return;
+      return;
     }
     if (!$("modal").open && state?.["can_" + action]) return actions[action]();
   }
