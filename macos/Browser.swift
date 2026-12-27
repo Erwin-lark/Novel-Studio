@@ -68,6 +68,7 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         var url = URLComponents(url: runtime.url, resolvingAgainstBaseURL: false)!
         url.path = ext == "epubstudio" ? "/api/restore" : "/api/import"
         url.queryItems = [URLQueryItem(name: "name", value: file.lastPathComponent)]
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: url.url!, timeoutInterval: 180)
         request.httpMethod = "POST"
         request.setValue("epub_studio=" + runtime.key, forHTTPHeaderField: "Cookie")

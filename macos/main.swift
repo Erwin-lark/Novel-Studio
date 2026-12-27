@@ -34,6 +34,7 @@ func message(_ title: String, _ text: String) {
         window.center()
         window.setFrameAutosaveName("Studio")
         showWindow()
+        studio.restoreSidebar()
         service.onReady = browser.connect
         service.onFailure = { [weak self] reason in self?.failure(reason) }
         service.onStopped = { NSApp.reply(toApplicationShouldTerminate: true) }
@@ -71,6 +72,7 @@ func message(_ title: String, _ text: String) {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        studio.rememberSidebar()
         if failed { return .terminateNow }
         guard !exiting else { return .terminateLater }
         if studio.busy {

@@ -49,7 +49,6 @@ private struct Snapshot: Decodable {
         splitView.isVertical = true
         addSplitViewItem(left)
         addSplitViewItem(.init(viewController: main))
-        splitView.autosaveName = "Studio.Columns"
         window.contentViewController = self
         bar.delegate = self
         bar.displayMode = .iconOnly
@@ -78,6 +77,19 @@ private struct Snapshot: Decodable {
         library.onFiles = { [weak self] files in self?.open(files) }
         browser.receive = { [weak self] in self?.receive($0) }
         configureControls()
+    }
+
+    // A sidebar item can shrink to minimumThickness while the window is being
+    // restored. Apply its saved width after AppKit has laid out the real frame.
+    func restoreSidebar() {
+        let width = UserDefaults.standard.double(forKey: "sidebarWidth")
+        guard width > 0, !left.isCollapsed else { return }
+        splitView.setPosition(width, ofDividerAt: 0)
+    }
+
+    func rememberSidebar() {
+        guard !compact, !left.isCollapsed else { return }
+        UserDefaults.standard.set(sidebar.view.frame.width, forKey: "sidebarWidth")
     }
 
     override func viewDidLayout() {
@@ -241,6 +253,7 @@ private struct Snapshot: Decodable {
         guard enabled(name) else { return }
         switch name {
         case "sidebar":
+            rememberSidebar()
             left.isCollapsed.toggle()
             if !compact { preferredSidebar = !left.isCollapsed }
         case "find":
