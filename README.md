@@ -6,6 +6,11 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 
 ## Start locally · 本地启动
 
+**Download and start:** [Releases](https://github.com/Erwin-lark/Novel-Studio/releases) · [Quick start](#start-locally--本地启动)  
+**Develop:** [Development and releases](#development-and-releases--开发与发布) · [Source map](#repository-map--仓库目录)  
+**下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
+**参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
+
 Use Python 3.9 or newer with its standard library and a current browser. The web interface and icons are bundled. Editing local books works offline, without an account or model service.
 
 安装 Python 3.9 或更高版本，使用现代浏览器即可。程序内置网页和图标，使用 Python 标准库。离线编辑本地书籍无需账号或模型服务。
@@ -181,14 +186,30 @@ Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded
 
 ## Development and releases · 开发与发布
 
+### Repository map · 仓库目录
+
+```text
+app.py, agent.py, books.py, ...   Python application modules (kept at root for direct launch)
+web/static/                       Browser interface assets served by app.py
+tests/                            Offline unittest suite
+release.py                        Deterministic ZIP preparation and publishing
+README.md                         Download, usage and deployment guide
+RELEASE.md                        Current release notes
+LICENSE                           MIT license
+THIRD_PARTY_NOTICES.md            Icon credits and third-party terms
+Start.command / Start.bat         Desktop launchers
+```
+
+The app modules stay at the repository root so `python3 app.py`, both launchers and the self-hosted command remain unchanged. Tests use `tests/` and are discovered with the command below.
+
 From a source checkout, run the offline tests below. Node.js is optional for checking JavaScript syntax. Tests use synthetic books and a loopback mock gateway.
 
 从源码仓库执行以下离线测试。Node.js 仅用于检查 JavaScript 语法。测试使用合成书籍和本机模拟网关。
 
 ```sh
-python3 -m unittest discover -v
-node --check static/app.js
-node --check static/transfer.js
+python3 -m unittest discover -s tests -v
+node --check web/static/app.js
+node --check web/static/transfer.js
 ```
 
 Submit changes through a pull request. For each verified change, update `RELEASE.md` in the PR, then build a release from the merged main commit with Git and an authenticated GitHub CLI. Choose `patch`, `minor` or `major` based on the size of the change. From v1.2.3 these produce v1.2.4, v1.3.0 and v2.0.0 respectively. The initial major release is v1.0.0.
