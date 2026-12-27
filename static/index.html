@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="studio-base" content="__STUDIO_BASE__" />
+    <title>合页 · Novel Studio</title>
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <section id="home">
+      <header>
+        <button class="brand" data-do="home">
+          <img src="./favicon.svg" alt="" />合页</button
+        ><span class="divider"></span><b class="nav">我的项目</b
+        ><span class="spacer"></span><span class="muted wide">Novel Studio</span
+        ><button data-do="help" data-icon="help" title="使用说明"></button
+        ><button
+          data-do="settings"
+          data-icon="settings"
+          title="Agent 设置"
+        ></button>
+      </header>
+      <main>
+        <h1>新建书籍</h1>
+        <section class="newbook">
+          <nav>
+            <button data-do="web" data-icon="link" class="on">网页采集</button
+            ><button data-do="file" data-icon="upload">导入 TXT / EPUB</button>
+          </nav>
+          <form id="collect">
+            <label class="stretch search"
+              ><i data-icon="link"></i
+              ><input
+                aria-label="小说网址"
+                placeholder="粘贴小说目录或章节链接"
+                type="url"
+                required
+                id="url" /></label
+            ><button class="primary" data-icon="arrow">开始采集</button>
+          </form>
+          <button id="drop" data-do="import" data-icon="upload" hidden>
+            拖入 TXT、EPUB 或项目备份，或点此选择文件
+          </button>
+        </section>
+        <div class="recent">
+          <h2>最近项目</h2>
+          <span class="spacer"></span
+          ><label class="search"
+            ><i data-icon="search"></i
+            ><input
+              placeholder="搜索书名"
+              id="search"
+              type="search"
+              aria-label="搜索书名" /></label
+          ><select id="sort" aria-label="项目排序">
+            <option value="recent">最近编辑</option>
+            <option value="title">按书名</option></select
+          ><button
+            data-do="grid"
+            data-icon="grid"
+            class="on"
+            title="书架视图"
+          ></button
+          ><button data-do="list" data-icon="list" title="列表视图"></button>
+        </div>
+        <div id="shelf"></div>
+      </main>
+    </section>
+    <section id="work" hidden>
+      <header>
+        <button class="brand" data-do="home" title="我的项目">
+          <img src="./favicon.svg" alt="" /><b class="wide">合页</b></button
+        ><span class="divider wide"></span
+        ><button data-do="home" class="wide">我的项目</button
+        ><span class="muted wide">/</span
+        ><button id="title" data-do="info"></button><span class="spacer"></span
+        ><button id="saved" data-do="save" data-icon="cloud">已保存</button
+        ><span class="divider wide"></span
+        ><button data-do="undo" data-icon="undo" title="撤销"></button
+        ><button data-do="redo" data-icon="redo" title="重做"></button
+        ><span class="divider wide"></span
+        ><button data-do="preview" data-icon="eye" title="切换预览">
+          <span class="wide">预览</span></button
+        ><button class="black" data-do="review" data-icon="export">
+          <span>核对与导出</span>
+        </button>
+      </header>
+      <div class="layout">
+        <button class="scrim" data-do="close" aria-label="关闭侧栏"></button>
+        <aside id="left">
+          <div class="bar">
+            <h2>目录</h2>
+            <span class="spacer"></span
+            ><button data-do="find" data-icon="search" title="查找章节"></button
+            ><button data-do="add" data-icon="plus" title="添加来源"></button
+            ><button data-do="left" data-icon="close" title="收起目录"></button>
+          </div>
+          <input
+            id="find"
+            placeholder="查找章节"
+            aria-label="查找章节"
+            type="search"
+            hidden
+          />
+          <div id="tree"></div>
+          <div class="foot">
+            <button data-do="add" data-icon="plus">添加内容</button
+            ><button data-do="history" data-icon="history" title="采集记录">
+              采集记录
+            </button>
+          </div>
+        </aside>
+        <article>
+          <div class="bar tools">
+            <button data-do="left" data-icon="panel" title="目录"></button
+            ><button data-do="rename" data-icon="edit">标题</button
+            ><button data-do="structure" data-icon="list">章节</button
+            ><span class="spacer"></span
+            ><button data-do="save" data-icon="check" title="保存正文">
+              保存</button
+            ><button data-do="right" data-icon="spark" title="Agent 与排版">
+              Agent
+            </button>
+          </div>
+          <div id="paper"><div id="page"></div></div>
+          <iframe id="preview" title="成书预览" sandbox hidden></iframe>
+          <footer>
+            <span id="words"></span><span class="spacer"></span
+            ><button data-do="prev" data-icon="up" title="上一章"></button
+            ><span id="position"></span
+            ><button data-do="next" data-icon="down" title="下一章"></button>
+          </footer>
+        </article>
+        <aside id="right">
+          <nav>
+            <button data-do="agent" data-icon="spark" class="on">Agent</button
+            ><button data-do="style">排版</button
+            ><button data-do="info">书籍信息</button><span class="spacer"></span
+            ><button
+              data-do="right"
+              data-icon="close"
+              title="收起面板"
+            ></button>
+          </nav>
+          <section id="assistant">
+            <div class="gateway">
+              <span id="model"></span
+              ><button data-do="settings" data-icon="settings">设置</button>
+            </div>
+            <div id="thread" aria-live="polite"></div>
+            <form id="chat">
+              <div id="selection" hidden></div>
+              <textarea
+                id="message"
+                rows="3"
+                maxlength="3000"
+                placeholder="告诉 Agent 如何制作这本书…"
+                aria-label="发给 Agent"
+              ></textarea>
+              <div class="inline">
+                <button
+                  type="button"
+                  data-do="reference"
+                  data-icon="plus"
+                  title="选择排版参考或上传封面"
+                ></button
+                ><select id="scope" aria-label="作用范围">
+                  <option value="chapter">当前章节</option>
+                  <option value="book">全书</option>
+                  <option value="selection" disabled>选中文字</option></select
+                ><span class="spacer"></span
+                ><button class="primary" data-icon="send" title="发送"></button>
+              </div>
+              <select aria-label="排版参考" id="reference" hidden></select
+              ><button type="button" data-do="asset" id="asset" hidden>
+                上传待用封面
+              </button>
+            </form>
+          </section>
+          <section id="details" hidden></section>
+        </aside>
+      </div>
+    </section>
+    <dialog id="modal">
+      <div class="bar">
+        <h2 id="caption"></h2>
+        <span class="spacer"></span
+        ><button data-do="dismiss" data-icon="close" title="关闭"></button>
+      </div>
+      <div id="dialogbody"></div>
+      <div role="alert" id="warning"></div>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+    <input id="picker" type="file" hidden />
+  </body>
+</html>

@@ -715,6 +715,12 @@ def import_source(data, filename, project_dir):
     return source
 
 
+def effective_segments(source, state):
+    """Substitute the current revision's immutable XHTML pieces for edited originals."""
+    parts = state.get("pieces", {})
+    return {part["id"]: part for cid, meta in source["segments"].items() for part in parts.get(cid, [meta])}
+
+
 class Renderer:
     def __init__(self, project_dir, state):
         self.directory, self.state = Path(project_dir), state
@@ -722,6 +728,8 @@ class Renderer:
         if state.get("template"):
             ids.add(state["template"]["source_id"])
         self.sources = {sid: json.loads((self.directory / "sources" / sid / "source.json").read_text("utf-8")) for sid in ids}
+        for src in self.sources.values():
+            src["segments"] = effective_segments(src, state)
         self.segments = {cid: (sid, meta) for sid, src in self.sources.items() for cid, meta in src["segments"].items()}
         self.active_nodes = [n for n, active in walk(state["tree"]) if active]
         self.owner = {cid: n["id"] for n in self.active_nodes for cid in n["segments"]}
@@ -813,14 +821,14 @@ class Renderer:
             css = re.sub(r"font-family\s*:[^;}]*;?", "", css, flags=re.I)
         return css
 
-    def stylesheet(self, preview=False):
+    def stylesheet(self, preview=False, chapter=None):
         css = BASE_CSS
         if self.sample:
             for path in self.sample["css"]:
                 raw = (self.directory / "sources" / self.template_id / "assets" / safe_path(path)).read_text("utf-8", errors="replace")
                 css += "\n" + self.css(raw, self.template_id, path, preview, {(self.template_id, path)})
             css += "\n" + self.css(self.sample.get("inline_css", ""), self.template_id, self.sample["path"], preview)
-        style = self.state["style"]
+        style = {**self.state["style"], **(chapter or {}).get("style", {})}
         if style.get("indent") is not None:
             css += "\nbody p { text-indent: %sem !important; }" % style["indent"]
         if style.get("line_height") is not None:
@@ -941,7 +949,7 @@ class Renderer:
             original = next((entry for entry, _ in walk(self.state["tree"]) if n["alias"] in entry["segments"]), None)
             if original:
                 n = original
-        return self.document(n["title"], self.chapter(n, True), self.stylesheet(True), True)
+        return self.document(n["title"], self.chapter(n, True), self.stylesheet(True, n), True)
 
     def build(self):
         if not self.sample:
@@ -974,7 +982,7 @@ class Renderer:
                 continue
             body = self.chapter(n)
             path = n["id"] + ".xhtml"
-            files[path] = self.document(n["title"], body, css)
+            files[path] = self.document(n["title"], body, self.stylesheet(chapter=n) if n.get("style") else css)
             properties = []
             if any(local(el.tag) == "svg" for el in body.iter()):
                 properties.append("svg")
