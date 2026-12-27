@@ -1,8 +1,8 @@
 # Mac distribution · Mac 发行
 
-Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git and GitHub CLI. The script checks pinned SHA-256 values before extracting Sparkle 2.11.1 and CPython 3.13.18 from their upstream releases. The app targets macOS 13+ on arm64. Run commands from the repository root.
+Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git and GitHub CLI. The script verifies the pinned SHA-256 for CPython 3.13.18 and, for builds with in-app updates, Sparkle 2.11.1 before extraction. The app targets macOS 13+ on arm64. Run commands from the repository root.
 
-在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游发行版获取 Sparkle 2.11.1 与 CPython 3.13.18，核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
+在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游获取 CPython 3.13.18，支持应用内更新的构建还会获取 Sparkle 2.11.1，均核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
 
 The packager scales the transparent artwork in `macos/Studio.png` directly to standard 1× and 2× icon sizes, then assembles `Studio.icns` using iconutil. Check Finder and the Dock before and after updating. Verify **Agent 对话** from the library with zero, one and multiple selections and from a narrow editor. With an isolated gateway check settings return, scope, retry, proposal review, undo and switching books.
 

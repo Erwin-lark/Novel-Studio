@@ -1,8 +1,8 @@
 # Mac distribution · Mac 发行版
 
-The Mac app bundles Sparkle 2.11.1 (MIT), CPython 3.13.18 and libraries from python-build-standalone 20261215. Their license texts are included in `Novel-Studio.app/Contents/Resources/licenses/`. Calibre is installed separately.
+The Mac apps bundle CPython 3.13.18 and libraries from python-build-standalone 20261215. Builds with in-app updates also bundle Sparkle 2.11.1 (MIT). The manual Preview uses the system browser for release downloads. See `Contents/Resources/licenses/` inside the app for bundled licenses. Calibre is installed separately.
 
-Mac 应用包含 Sparkle 2.11.1（MIT）、CPython 3.13.18 及 python-build-standalone 20261215 中的运行库。许可文本位于 `Novel-Studio.app/Contents/Resources/licenses/`。Calibre 需另行安装。
+Mac 应用包含 CPython 3.13.18 及 python-build-standalone 20261215 中的运行库。支持应用内更新的版本还包含 Sparkle 2.11.1（MIT）。手动更新的 Preview 通过系统浏览器下载版本。许可文本位于应用包内的 `Contents/Resources/licenses/`。Calibre 需另行安装。
 
 # Lucide icons
 
