@@ -1169,6 +1169,8 @@ function canSend() {
 $("message").oninput = canSend;
 $("message").addEventListener("compositionstart", () => (composing = true));
 $("message").addEventListener("compositionend", () => (composing = false));
+// WebKit may lose compositionend when a modal moves the focused input.
+$("message").addEventListener("blur", () => (composing = false));
 $("message").onkeydown = (e) => {
   if (
     e.key === "Enter" &&
@@ -1252,9 +1254,14 @@ async function sendMessage() {
       (proposal
         ? `<section class="diff"><h3>修改建议 · ${result.items.length} 处</h3>${result.items.map((r, i) => `<div class="change"><label><input type="checkbox" value="${i}" checked>${esc(r.label)}</label><div class="minus"><b>原来</b>${esc(r.before)}</div><div class="plus"><b>改为</b>${esc(r.after)}</div></div>`).join("")}<div class="actions">${button("discard", "放弃")}${button("apply", icon("check") + "应用修改", "primary")}</div></section>`
         : `<p class="note">${esc(result.notice)}</p>`);
-    if (proposal)
-      $("proposalActions").append(document.querySelector(".diff .actions"));
-    $("thread").scrollTop = 0;
+    const thread = $("thread");
+    thread.scrollTop = 0;
+    if (proposal) {
+      $("proposalActions").append(thread.querySelector(".diff .actions"));
+      const first = thread.querySelector(".change");
+      if (first.getBoundingClientRect().bottom > thread.getBoundingClientRect().bottom)
+        thread.scrollTop = first.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+    }
   } catch (e) {
     if (turn === ticket)
       $("thread").innerHTML =

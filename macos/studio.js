@@ -39,7 +39,10 @@ const macStudio = (() => {
     post(data);
   }
   document.addEventListener("focusin", publish);
-  document.addEventListener("focusout", () => queueMicrotask(publish));
+  document.addEventListener("focusout", () => {
+    composingText = false;
+    queueMicrotask(publish);
+  });
   document.addEventListener("compositionstart", () => { composingText = true; publish(); });
   document.addEventListener("compositionend", () => { composingText = false; publish(); });
   document.addEventListener("input", (event) => {

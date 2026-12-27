@@ -111,6 +111,11 @@
 }
 @media (max-height: 520px) {
   #details label { margin-block: 8px; }
+  #assistant:has(.change) #chat { margin-block: 4px 10px; padding: 8px; }
+  #assistant:has(.change) #message { height: 44px; }
+  .change label { margin-bottom: 4px; }
+  .change .minus, .change .plus { padding: 5px 8px; line-height: 1.4; }
+  .change b { display: inline; margin-right: 6px; }
   #details > .actions { padding-block: 8px 12px; }
   #dialogbody { padding-block: 12px; }
   #modal.binding #dialogbody > .actions { bottom: -12px; margin-bottom: -12px; }
