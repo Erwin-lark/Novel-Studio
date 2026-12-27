@@ -1,0 +1,138 @@
+/* AppKit supplies navigation, search and the window toolbar. */
+#home, .studioHeader, #left, #desk .tools, .rail, #work > .skip { display: none !important; }
+#work #desk { flex-direction: row; }
+:root {
+  --ink: #262623; --dim: #62625d; --canvas: #f8f8f6; --paper: #fff;
+  --border: #e6e5e2; --input: #93938c; --accent: #30302d; --tint: #eeeee9;
+  --on-accent: white; --hover: #474742;
+}
+button.primary, .transferSteps [aria-current] span { background: var(--accent); color: var(--on-accent); }
+button.primary:enabled:hover { background: var(--hover); }
+button:enabled:hover:not(.primary, .book, .resume), #page [contenteditable]:hover { background: var(--tint); }
+button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #chat .inline select, #selection {
+  background: var(--canvas);
+  color: var(--ink);
+}
+#chat, #details details, #dialogbody label, .counter, .counter b, #toast { color: var(--ink); }
+#chat button:disabled { color: var(--dim); background: var(--canvas); }
+#chat, #dialogbody .transferCheck, #modal { border-radius: 10px; }
+#modal { border: 1px solid var(--border); box-shadow: 0 8px 36px #0002; }
+#page [contenteditable]:focus { outline-color: var(--input); }
+#desk article { background: var(--paper); }
+#paper { padding: 0 28px 36px; }
+#page { max-width: 770px; background: transparent; box-shadow: none; padding: 54px 6% 72px; }
+#page p { color: var(--ink); text-indent: 0; margin-block: .85em; }
+#page h1 { font: 700 28px/1.45 system-ui; letter-spacing: 0; text-align: left; margin-bottom: 1em; }
+#page h1 span { display: inline; margin-right: .45em; letter-spacing: 0; font: inherit; color: inherit; }
+#desk #right { width: 320px; flex: none; }
+#desk #right > .bar, #desk footer { min-height: 38px; padding: 2px 16px; }
+#desk footer { font: -apple-system-body; color: var(--dim); }
+#preview { margin-block: 8px; }
+#modal, #drawer, #details, #assistant, #right, .bar, footer, select, input, textarea {
+  background-color: var(--paper);
+}
+#modal, #drawer { color: var(--ink); }
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #efefec; --dim: #bebeb8; --canvas: #1d1d1b; --paper: #242423;
+    --border: #44443f; --input: #94948c; --accent: #efefec; --tint: #393937;
+    --on-accent: #222220; --hover: #d8d8d3;
+    --error: #ffa7a5; --positive: #87ddac;
+  }
+  input::placeholder, textarea::placeholder { color: #aeafb7; }
+  button.border, .example, #chat .inline select, .transfer .masterDrop {
+    background: var(--tint); color: var(--ink); border-color: var(--input);
+  }
+  #saveError, #warning { background: #4b2626; color: var(--error); }
+  button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
+  .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
+  #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools,
+  #modal.transfer #dialogbody > .actions {
+    background-color: var(--canvas); color: var(--ink);
+  }
+  #preview, #transferPage { color-scheme: light; background-color: #fff; }
+}
+
+/* Keep the chapter path and inspector actions visible even in a short window. */
+#location.macLocation {
+  display: block;
+  flex: none;
+  padding: 10px 20px;
+  max-width: 100%;
+  font: 13px/1.5 -apple-system, sans-serif;
+  color: var(--dim);
+  border-bottom: 1px solid var(--border);
+}
+#desk footer { min-height: 48px; gap: 6px; }
+#desk footer button, #right .bar button, #modal .bar button { padding: 5px 8px; width: auto; }
+#desk #right > .bar { min-height: 48px; }
+#details { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0; }
+#details .inspectorFields { overflow: auto; padding: 18px; scroll-padding-block: 14px; }
+#details label { margin-block: 12px; }
+#details > .actions {
+  flex-shrink: 0;
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  background: var(--paper);
+  padding: 12px 18px 18px;
+}
+#chat .inline { flex-wrap: wrap; }
+#chat .inline button { padding-inline: 6px; width: auto; }
+#chat .inline select { min-width: 92px; flex: 1; }
+#chat .inline .spacer { display: none; }
+#thread, #proposalActions, #details { overflow-wrap: anywhere; }
+#scopeText { white-space: normal; overflow-wrap: anywhere; max-height: 3em; overflow-y: auto; }
+.gateway button { flex: none; }
+@media (prefers-color-scheme: dark) {
+  .diff .minus { background: #492b29; color: #ffc5bd; }
+  .diff .plus { background: #1d3c32; color: #a8efd4; }
+}
+#dialogbody h3 + small { display: block; margin-bottom: 10px; }
+#dialogbody > .inline { gap: 6px; }
+#dialogbody .actions { flex-wrap: wrap; }
+#modal .bar { flex-shrink: 0; }
+#modal .bar h2 { font-size: 17px; }
+#dialogbody { scroll-padding-block: 12px 92px; }
+#modal:not(.transfer):not(.binding) #dialogbody:has(> .actions) { padding-bottom: 0; }
+#modal:not(.transfer):not(.binding) #dialogbody > .actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: 12px 16px;
+  background: var(--paper);
+  border-top: 1px solid var(--border);
+}
+#drawer #assistant { flex: 1; min-height: 0; overflow: hidden; }
+#drawer #thread { flex: 1; min-height: 0; overflow: auto; }
+#drawer #chat { max-height: 58%; overflow: auto; }
+#drawer .gateway { padding-block: 0; }
+#modal #dialogbody label:not(.transferCheck), #modal #dialogbody details { background: transparent; }
+#drawer #right { padding-bottom: 0; }
+#modal.binding #dialogbody > .actions { background: var(--paper); }
+@media (prefers-color-scheme: dark) {
+  .binding .masterDrop, #bindRows button:enabled:hover, .transferShelf .transferCheck:has(:checked),
+  .transferMode .transferCheck:has(:checked), #dialogbody button:enabled:hover:not(.primary) {
+    background: var(--tint); color: var(--ink);
+  }
+  #dialogbody label, #dialogbody .counter b { color: var(--ink); }
+  .bindTools button, #modal summary, #dialogbody button.jump { color: var(--accent); }
+  button:focus-visible, select:focus-visible, summary:focus-visible,
+  input:focus-visible, textarea:focus-visible { outline-color: var(--accent); }
+}
+@media (max-width: 550px) {
+  #desk footer { flex-wrap: wrap; height: auto; padding: 4px 8px; }
+  #desk footer button svg, #chat .inline button svg { display: none; }
+  #desk footer #words { font-size: 12px; }
+  #page { padding: 28px 0 58px; }
+}
+@media (max-height: 520px) {
+  #details label { margin-block: 8px; }
+  #assistant:has(.change) #chat { margin-block: 4px 10px; padding: 8px; }
+  #assistant:has(.change) #message { height: 44px; }
+  .change label { margin-bottom: 4px; }
+  .change .minus, .change .plus { padding: 5px 8px; line-height: 1.4; }
+  .change b { display: inline; margin-right: 6px; }
+  #details > .actions { padding-block: 8px 12px; }
+  #dialogbody { padding-block: 12px; }
+  #modal.binding #dialogbody > .actions { bottom: -12px; margin-bottom: -12px; }
+}

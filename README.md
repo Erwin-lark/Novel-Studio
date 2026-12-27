@@ -11,6 +11,30 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
+### Mac app · Mac 应用
+
+On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v…-arm64.dmg` file. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
+
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择带 `Novel-Studio-v…-arm64.dmg` 的发行版。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
+
+Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, then Control-click for actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
+
+按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息，按 ⌘, 打开 Agent 设置。
+
+Select one book and click **Agent 对话** on the shelf, or open it from the editor toolbar at any window width. With several books selected, choose one target. Use **配置模型…** to set the API address, optional key and model name. Saving returns to the input. Check the book and scope above it, send a request and compare each change before applying it. Use **撤销** to reverse it. Closing the panel returns to the manuscript. Opening another book clears the previous proposal.
+
+在书架选中一本书，点工具栏 **Agent 对话**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
+
+Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+
+按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 核对与导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
+
+The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **核对与导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+Mac 书架和 Agent 设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`。服务运行期间独占自己的数据目录。要在网页和 Mac 之间迁移作品，请在「核对与导出」中导出项目备份，随后在另一端的书架导入。在各端分别配置 Agent。[Mac 构建与升级演练](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+### Web edition · 网页版
+
 Use Python 3.9 or newer with its standard library and a current browser. The web interface and icons are bundled. Editing local books works offline, without an account or model service.
 
 安装 Python 3.9 或更高版本，使用现代浏览器即可。程序内置网页和图标，使用 Python 标准库。离线编辑本地书籍无需账号或模型服务。
@@ -31,9 +55,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -50,6 +74,24 @@ The launcher opens a private session in the default browser on a random loopback
 5. **Review and export.** Open 核对与导出 to review counts, excluded entries, possible duplicates and resource errors. Fix blocking errors, then confirm and download EPUB or TXT. Changes invalidate confirmation. A `.epubstudio` backup restores as a separate project and includes the source material, template, covers and current edits. Keep it private. Undo history, collection jobs and Agent settings stay on the server.
 
    **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
+
+## Combine books · 合页合订
+
+1. On the Mac shelf choose **合页 · 合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
+
+   在 Mac 书架点 **合页 · 合并书籍**，也可从「文件」或右键菜单进入。可直接开始，也可先用 ⌘ 或 Shift 多选。网页版点书架上的 **合并书籍**。用「添加书籍」混合选择书架项目、本地 TXT、可重排 EPUB、项目备份和无 DRM 的 MOBI 文件。MOBI 需要 Calibre。单次上传最多 100 MiB，书单最多 30 份来源，展开后上限 1 GiB。
+
+2. Enter the new title and author. Drag rows or tab to **上移** or **下移** and press Space. Remove or retry failed sources. Repeated filenames are distinguished by an identifier. The default keeps each source’s styles and uses the built-in layout for TXT. To unify the layout, choose a book as the template. Clear **同时收录模板正文** to borrow only its layout. Include at least two books. The first available source cover is used. Change it later in **书籍信息**.
+
+   填写新书书名和作者。拖动书名，或用 Tab 选中「上移」「下移」后按空格。读取失败可移除、重选或重试。同名来源可按标识区分。默认保留各书样式，TXT 使用简洁排版。需要统一排版时，选一本书作为模板。取消勾选「同时收录模板正文」即可只借用排版。至少收录两本书。优先取首个可用来源封面，可在「书籍信息」更换。
+
+3. Choose **预览目录与正文**. Inspect the order, chapter preview and warnings. Return to adjust, cancel to discard the temporary copy or choose **生成合订本** to create one editable shelf project. A shelf input uses its saved edition, including edits and included content. Each book has a top-level group. Original projects and files stay independent. An unresolved link blocks generation. If a shelf input changed, remove and add it again. Sessions expire after one idle hour. Retry an interrupted save in the same window, or check the shelf if the service restarted.
+
+   点 **预览目录与正文**，逐章核对顺序、预览和来源提示。可返回调整或取消并丢弃临时稿。点 **生成合订本** 会在书架新建一个可编辑项目。书架来源使用已保存成书，带入修改和已收录内容。每本书保留一层书名目录。原项目和源文件独立保存。引用缺失需修复后再试，原书发生修改时请移除后重选。会话闲置一小时后到期。保存中断可在原窗口重试，服务重启后先到书架核对。
+
+4. Open the result. On Mac drag chapters between or onto entries, or use **整理章节** to move, split, merge adjacent chapters from one source, group or exclude. Use **添加内容** to append TXT or EPUB to this project. In **排版** choose **借用 EPUB 排版** to replace the template. Choose **核对与导出** to inspect the sources and full outline, then confirm the current revision and save the EPUB. In compact Mac windows, find additional tools under **更多操作**.
+
+   打开合订本。在 Mac 上可把卷章拖到其他目录项之间或其中，也可点 **整理章节** 移动层级、分章、合并同一来源的相邻章节、建立分组或排除。用 **添加内容** 向本项目追加 TXT 或 EPUB。可在「排版」中选「借用 EPUB 排版」更换模板。点 **核对与导出** 检查来源和完整目录，确认当前修订后保存 EPUB。Mac 窄窗下，其他工具在 **更多操作** 中。
 
 ## Transfer a layout · 排版迁移
 
@@ -191,6 +233,7 @@ Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded
 ```text
 app.py, agent.py, books.py, ...   Python application modules (kept at root for direct launch)
 web/static/                       Browser interface assets served by app.py
+macos/                            Native window, Sparkle updater, DMG build and rehearsal
 tests/                            Offline unittest suite
 release.py                        Deterministic ZIP preparation and publishing
 README.md                         Download, usage and deployment guide

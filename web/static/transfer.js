@@ -44,7 +44,7 @@ function beginTransfer() {
   transfer = { items: [], stop: false, serial: 0 };
   transferScreen(
     0,
-    `<h3>选择一本排版母版</h3><p class="muted">选定母版后，可完整套用或仅迁移样式。</p>
+    `<h3>选择一本排版母版</h3><p class="muted">选一本母版，完整套用或仅迁移样式。每本目标书分别生成一个新项目。</p>
     <button class="masterDrop" data-do="masterFile">${icon("upload")}导入母版 EPUB</button>
     ${books.length ? `<h4>或从书架选择</h4><div class="transferShelf">${books.map((b, i) => `<button data-do="masterShelf" data-i="${i}"><span>${esc(b.title)}<small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small></span>${icon("right")}</button>`).join("")}</div>` : ""}
     <div class="actions">${button("dismiss", "取消")}</div>`,

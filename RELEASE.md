@@ -1,5 +1,25 @@
 ## Novel Studio · 合页
 
+The Mac edition for Apple silicon now bundles the editor and Python in a standalone window. Use **Novel Studio → 检查更新…** to review and install signed releases. Closing the update window defers installation. Pending book edits save before restart and the updated app returns to your shelf.
+
+Apple 芯片 Mac 版内置编辑器与 Python，使用独立窗口。选择 **Novel Studio → 检查更新…** 查看并安装签名版本。关闭更新窗口可稍后处理。重启前会保存待处理的书稿修改，更新后返回书架。
+
+Look for the turning-page icon in Finder and the Dock. Choose **Agent 对话** from the shelf or editor, including narrow windows. Pick a target, configure the model and review the proposed changes before applying them.
+
+在访达和程序坞认准翻页图标。书架和编辑器均可直接打开 **Agent 对话**，窄窗保留入口。选定目标书、配置模型，核对差异后再应用。
+
+The native Mac shelf supports Finder import, search, multiple selection and recovery. Double-click to open a book, resize the chapter sidebar, then use the toolbar to preview, adjust typography and export. Press ⌘O to import, ⌘F to search, ⌘S to save and ⇧⌘E to review and export.
+
+Mac 原生书架支持访达导入、搜索、多选和恢复。双击打开作品，拖动调整卷章侧栏宽度，通过工具栏预览、排版和导出。按 ⌘O 导入，⌘F 查找，⌘S 保存，⇧⌘E 核对与导出。
+
+Choose **合页 · 合并书籍** on the Mac shelf or **合并书籍** on the Web. Mix local files and saved books, reorder them, keep their individual styles or borrow one template, then preview the outline and create a single editable anthology. Review the included sources before saving your EPUB.
+
+在 Mac 书架点 **合页 · 合并书籍**，网页版点 **合并书籍**。混合添加本地文件与书架作品，调整顺序，保留各书样式或借用一本书的排版。预览目录后生成一本可编辑的合订本，导出前可逐项核对来源。
+
+Mac toolbar actions now show text. Use **更多操作** in narrow windows. Drag chapters to reorganize the outline or open **整理章节** for keyboard controls. The inspector keeps its save actions visible while you scroll.
+
+Mac 工具栏常显动作文字，窄窗可从 **更多操作** 找到其余工具。可拖动卷章整理目录，或在 **整理章节** 使用键盘操作。滚动检查器时保存按钮始终可见。
+
 Collect a public serial or drop in TXT and reflowable EPUB files. Review chapter order, edit paragraphs, combine sources, apply a template and export EPUB or TXT from a single project.
 
 采集公开连载，或拖入 TXT 和可重排 EPUB。在同一项目内核对章节顺序、手动编辑段落、合并来源、套用模板，再导出 EPUB 或 TXT。
@@ -17,6 +37,12 @@ The bookshelf now separates importing from web collection. The editor keeps the 
 书架分别提供文件导入与网页采集。编辑器标明当前卷章，切换工具时保存草稿，可在导出前核对修订版。Agent 展示作用范围、排版来源与实际差异。
 
 ## Run · 运行
+
+For macOS 13 or newer on Apple silicon, when the release includes an arm64 DMG, drag **Novel-Studio.app** to Applications and launch it there. Transfer books from the Web shelf with **.epubstudio** backups. The Mac and Web editions keep separate shelves and Agent settings.
+
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，如本次发布提供 arm64 DMG，请把 **Novel-Studio.app** 拖入「应用程序」后从那里打开。使用 **.epubstudio** 备份迁入网页书架中的书籍。Mac 和网页版各自保存书架及 Agent 设置。
+
+### Web edition · 网页版
 
 Download the versioned Novel-Studio ZIP below and extract the whole folder. Install Python 3.9 or newer. Run `python3 app.py` on macOS or Linux, or `py -3 app.py` on Windows. The default browser opens automatically. The ZIP also includes `Start.command` and `Start.bat`. See the [README](https://github.com/Erwin-lark/Novel-Studio#readme) for data locations, authenticated HTTPS deployment, API configuration and limitations.
 
