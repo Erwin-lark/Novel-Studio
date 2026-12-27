@@ -130,7 +130,10 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         if let workingDirectory { panel.directoryURL = workingDirectory }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            if result == .OK { self?.workingDirectory = panel.urls.first?.deletingLastPathComponent() }
+            completionHandler(result == .OK ? panel.urls : nil)
+        }
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction,

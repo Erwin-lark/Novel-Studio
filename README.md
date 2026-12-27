@@ -51,9 +51,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -70,6 +70,24 @@ The launcher opens a private session in the default browser on a random loopback
 5. **Review and export.** Open 核对与导出 to review counts, excluded entries, possible duplicates and resource errors. Fix blocking errors, then confirm and download EPUB or TXT. Changes invalidate confirmation. A `.epubstudio` backup restores as a separate project and includes the source material, template, covers and current edits. Keep it private. Undo history, collection jobs and Agent settings stay on the server.
 
    **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
+
+## Combine books · 合页合订
+
+1. On the Mac shelf choose **合页 · 合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
+
+   在 Mac 书架点 **合页 · 合并书籍**，也可从「文件」或右键菜单进入。可直接开始，也可先用 ⌘ 或 Shift 多选。网页版点书架上的 **合并书籍**。用「添加书籍」混合选择书架项目、本地 TXT、可重排 EPUB、项目备份和无 DRM 的 MOBI 文件。MOBI 需要 Calibre。单次上传最多 100 MiB，书单最多 30 份来源，展开后上限 1 GiB。
+
+2. Enter the new title and author. Drag rows or tab to **上移** or **下移** and press Space. Remove or retry failed sources. Repeated filenames are distinguished by an identifier. The default keeps each source’s styles and uses the built-in layout for TXT. To unify the layout, choose a book as the template. Clear **同时收录模板正文** to borrow only its layout. Include at least two books. The first available source cover is used. Change it later in **书籍信息**.
+
+   填写新书书名和作者。拖动书名，或用 Tab 选中「上移」「下移」后按空格。读取失败可移除、重选或重试。同名来源可按标识区分。默认保留各书样式，TXT 使用简洁排版。需要统一排版时，选一本书作为模板。取消勾选「同时收录模板正文」即可只借用排版。至少收录两本书。优先取首个可用来源封面，可在「书籍信息」更换。
+
+3. Choose **预览目录与正文**. Inspect the order, chapter preview and warnings. Return to adjust, cancel to discard the temporary copy or choose **生成合订本** to create one editable shelf project. A shelf input uses its saved edition, including edits and included content. Each book has a top-level group. Original projects and files stay independent. An unresolved link blocks generation. If a shelf input changed, remove and add it again. Sessions expire after one idle hour. Retry an interrupted save in the same window, or check the shelf if the service restarted.
+
+   点 **预览目录与正文**，逐章核对顺序、预览和来源提示。可返回调整或取消并丢弃临时稿。点 **生成合订本** 会在书架新建一个可编辑项目。书架来源使用已保存成书，带入修改和已收录内容。每本书保留一层书名目录。原项目和源文件独立保存。引用缺失需修复后再试，原书发生修改时请移除后重选。会话闲置一小时后到期。保存中断可在原窗口重试，服务重启后先到书架核对。
+
+4. Open the result. On Mac drag chapters between or onto entries, or use **整理章节** to move, split, merge adjacent chapters from one source, group or exclude. Use **添加内容** to append TXT or EPUB to this project. In **排版** choose **借用 EPUB 排版** to replace the template. Choose **核对与导出** to inspect the sources and full outline, then confirm the current revision and save the EPUB. In compact Mac windows, find additional tools under **更多操作**.
+
+   打开合订本。在 Mac 上可把卷章拖到其他目录项之间或其中，也可点 **整理章节** 移动层级、分章、合并同一来源的相邻章节、建立分组或排除。用 **添加内容** 向本项目追加 TXT 或 EPUB。可在「排版」中选「借用 EPUB 排版」更换模板。点 **核对与导出** 检查来源和完整目录，确认当前修订后保存 EPUB。Mac 窄窗下，其他工具在 **更多操作** 中。
 
 ## Transfer a layout · 排版迁移
 

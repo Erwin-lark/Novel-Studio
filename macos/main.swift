@@ -144,7 +144,7 @@ func message(_ title: String, _ text: String) {
         studio.add("open", to: file)
         studio.add("home", to: file, key: "l")
         file.addItem(.separator())
-        for name in ["transfer", "web", "jobs", "add", "history"] { studio.add(name, to: file) }
+        for name in ["bind", "transfer", "web", "jobs", "add", "history"] { studio.add(name, to: file) }
         file.addItem(.separator())
         studio.add("save", to: file, key: "s")
         studio.add("review", to: file, key: "e", modifiers: [.command, .shift])

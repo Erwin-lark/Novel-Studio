@@ -44,6 +44,10 @@ For UI regression testing, import an additional synthetic TXT with Finder and an
 
 界面回归测试时，用访达另行导入模拟 TXT，再用 ⌘O 导入 EPUB。搜索、多选，删除后恢复。双击编辑，切换卷章，在保存前后分别撤销与重做。修改排版，比较预览和导出结果，重开已保存作品。检查宽窄窗口与深浅色，在更新后复查。所有导出均使用临时目录。
 
+For anthology acceptance, select two saved books and choose **合页 · 合并书籍**. Add a local EPUB with the same filename, chapter headings, image names and note anchors as one saved input, but different prose. Check reorder, removal, a broken file and retry. Cancel a preview before generating a fresh copy. Reopen and edit the result. Export it through the system panel, compare every chapter, image and footnote target with the inputs, and run EPUBCheck. Include the new project in the upgrade comparison.
+
+合订验收时，在书架多选两本书，点 **合页 · 合并书籍**。加入一份与其中一本原书文件名、章名、图片名及脚注锚点都相同而正文不同的本地 EPUB。核对调整顺序、移除、损坏文件和重试。先取消一次预览，再生成合订本。重开并编辑新书，通过系统面板导出，逐章核对正文、图片和脚注目标，运行 EPUBCheck。升级前后还需比对新项目。
+
 ## Production channel · 正式通道
 
 Use an existing Developer ID Application signing identity, an authorized notarytool Keychain profile and a dedicated production Sparkle key stored under account `Novel-Studio-production`. Configure `NOVEL_DEVELOPER_ID` and `NOVEL_NOTARY_PROFILE` in the private build environment. The release script looks up the public key with `generate_keys -p` and signs through Keychain. Provision and back up that key separately before the first release. Keep the same key across releases. Feed signature expiration is disabled. [Sparkle signing guide](https://sparkle-project.org/documentation/)

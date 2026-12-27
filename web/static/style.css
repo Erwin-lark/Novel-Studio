@@ -901,7 +901,7 @@ footer button {
 #details {
   padding: 18px 20px 24px;
 }
-#details > label:first-child {
+#details .inspectorFields > label:first-child {
   margin-top: 0;
 }
 #details h3 {
@@ -1818,6 +1818,7 @@ progress {
 .transfer h4 {
   margin: 18px 0 8px;
 }
+.binding .masterDrop,
 .transfer .masterDrop {
   width: 100%;
   min-height: 76px;
@@ -2179,4 +2180,58 @@ progress {
     gap: 6px;
     font-size: 15px;
   }
+}
+
+/* Ordered anthology and chapter review */
+.libraryTitle { flex-wrap: wrap; }
+#modal.binding { width: min(880px, 94vw); }
+#dialogbody .inline h3 { margin: 0; }
+.bindMetadata, .bindPreview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+}
+#dialogbody .bindMetadata label { margin: 0 0 16px; }
+#bindRows { padding: 0; margin: 12px 0; list-style: none; }
+#bindRows li {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--border);
+  cursor: grab;
+}
+#bindRows .danger { grid-column: 2 / -1; }
+.ordinal { font-weight: 600; color: var(--accent); text-align: center; }
+.bindTools { display: flex; gap: 6px; }
+.bindTools button { padding-inline: 9px; color: var(--accent); }
+.bindPreview {
+  margin-top: 16px;
+  grid-template-columns: minmax(160px, 2fr) minmax(0, 3fr);
+}
+#bindPage { background: white; color-scheme: light; width: 100%; height: clamp(210px, 40vh, 430px); border: 1px solid var(--border); }
+#bindChapter { height: 100%; padding: 4px; }
+#bindChapter option { padding: 5px; white-space: pre-wrap; }
+.binding #dialogbody { scroll-padding-block: 14px 78px; }
+#modal.binding #dialogbody > .actions {
+  position: sticky;
+  bottom: -22px;
+  border-top: 1px solid var(--border);
+  background: var(--paper);
+  padding: 12px 0 16px;
+  margin-bottom: -14px;
+}
+#dialogbody details ol { padding-inline-start: 1.1em; list-style: none; }
+@media (max-width: 760px) {
+  #modal.binding #dialogbody > .actions { bottom: -16px; margin-bottom: -10px; }
+  #bindRows li { grid-template-columns: 24px 1fr; }
+  .bindTools { grid-column: 2; flex-wrap: wrap; }
+}
+@media (max-width: 580px) {
+  .bindPreview, .bindMetadata { grid-template-columns: 1fr; gap: 0; }
+  #bindChapter { height: 132px; }
+  #modal.binding #dialogbody > .actions { position: static; }
+  .binding button { min-height: 44px; }
+  .libraryTitle button { min-width: 42%; }
 }

@@ -8,6 +8,14 @@ The native Mac shelf supports Finder import, search, multiple selection and reco
 
 Mac 原生书架支持访达导入、搜索、多选和恢复。双击打开作品，拖动调整卷章侧栏宽度，通过工具栏预览、排版和导出。按 ⌘O 导入，⌘F 查找，⌘S 保存，⇧⌘E 核对与导出。
 
+Choose **合页 · 合并书籍** on the Mac shelf or **合并书籍** on the Web. Mix local files and saved books, reorder them, keep their individual styles or borrow one template, then preview the outline and create a single editable anthology. Review the included sources before saving your EPUB.
+
+在 Mac 书架点 **合页 · 合并书籍**，网页版点 **合并书籍**。混合添加本地文件与书架作品，调整顺序，保留各书样式或借用一本书的排版。预览目录后生成一本可编辑的合订本，导出前可逐项核对来源。
+
+Mac toolbar actions now show text. Use **更多操作** in narrow windows. Drag chapters to reorganize the outline or open **整理章节** for keyboard controls. The inspector keeps its save actions visible while you scroll.
+
+Mac 工具栏常显动作文字，窄窗可从 **更多操作** 找到其余工具。可拖动卷章整理目录，或在 **整理章节** 使用键盘操作。滚动检查器时保存按钮始终可见。
+
 Collect a public serial or drop in TXT and reflowable EPUB files. Review chapter order, edit paragraphs, combine sources, apply a template and export EPUB or TXT from a single project.
 
 采集公开连载，或拖入 TXT 和可重排 EPUB。在同一项目内核对章节顺序、手动编辑段落、合并来源、套用模板，再导出 EPUB 或 TXT。

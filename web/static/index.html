@@ -11,10 +11,11 @@
     <link rel="icon" href="./favicon.svg" />
     <link rel="stylesheet" href="./style.css" />
     <script defer src="./transfer.js"></script>
+    <script defer src="./binding.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
-    <section id="home">
+    <main id="home" aria-label="我的书架">
       <header class="libraryHeader">
         <div class="brand">
           <img src="./favicon.svg" alt="" />合页<span>Novel Studio</span>
@@ -28,11 +29,12 @@
         </button>
         <button data-do="help" data-icon="help" title="使用说明"></button>
       </header>
-      <main class="newbook">
+      <div class="newbook">
         <div class="libraryTitle">
           <h1 tabindex="-1" id="libraryTitle">我的书架</h1>
           <button data-do="shelfEdit" class="shelfEdit">编辑</button>
           <span class="spacer"></span>
+          <button data-do="bind" class="border">合并书籍</button>
           <button data-do="transfer" data-icon="type" class="border">
             排版迁移
           </button>
@@ -83,9 +85,9 @@
         </div>
         <div id="shelf"></div>
         <div id="dropHint" hidden>松开以导入这本书</div>
-      </main>
-    </section>
-    <section id="work" hidden>
+      </div>
+    </main>
+    <main id="work" aria-label="书稿编辑" hidden>
       <button class="skip" data-do="skipPage">跳到书稿</button
       ><button class="skip" data-do="skipTools">跳到编辑工具</button>
       <header class="studioHeader">
@@ -118,7 +120,7 @@
         <span></span><button data-do="recover">下载草稿</button
         ><button data-do="saveAgain">重试</button>
       </div>
-      <main id="desk">
+      <div id="desk">
         <aside id="left" aria-labelledby="catalogTitle">
           <div class="bar">
             <h2 id="catalogTitle">目录</h2>
@@ -231,8 +233,8 @@
             Agent
           </button>
         </nav>
-      </main>
-    </section>
+      </div>
+    </main>
     <dialog id="drawer"></dialog>
     <dialog id="modal" aria-labelledby="caption">
       <div class="bar">

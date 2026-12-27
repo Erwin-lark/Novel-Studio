@@ -79,6 +79,12 @@ private final class BookRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    override func layout() {
+        date.isHidden = bounds.width < 520
+        chapters.isHidden = bounds.width < 320
+        super.layout()
+    }
+
     func display(_ book: Book) {
         name.stringValue = book.title
         author.stringValue = book.author.isEmpty ? "未填写作者" : book.author
@@ -92,7 +98,7 @@ private final class BookRow: NSTableCellView {
 @MainActor final class Library: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let view = NSView()
     let table = BookTable()
-    private let empty = NSTextField(labelWithString: "正在打开书架…")
+    private let empty = NSTextField(wrappingLabelWithString: "正在打开书架…")
     private let progress = NSProgressIndicator()
     private var books = [Book]()
     private var deleted = [Book]()
@@ -100,6 +106,10 @@ private final class BookRow: NSTableCellView {
     var onFiles: (([URL]) -> Void)?
     var onSelection: (() -> Void)?
     var acceptsFiles = false
+    let bind = NSButton(title: "合页 · 合并书籍", target: nil, action: nil)
+    let transfer = NSButton(title: "排版迁移", target: nil, action: nil)
+    private let actions = NSStackView()
+    private let guidance = NSTextField(wrappingLabelWithString: "")
     var trash = false
     var search = ""
     var selection: [String] { table.selectedRowIndexes.filter { rows.indices.contains($0) }.map { rows[$0].id } }
@@ -120,7 +130,49 @@ private final class BookRow: NSTableCellView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.documentView = table
-        scroll.fill(view)
+        actions.distribution = .fillEqually
+        actions.spacing = 18
+        for (button, icon, hint) in [(bind, "books.vertical", "将多本书按顺序合成一本新 EPUB"),
+                                     (transfer, "doc.on.doc", "用一本母版为每本目标书分别排版")] {
+            button.bezelStyle = .rounded
+            button.image = symbol(icon, button.title)
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+            button.toolTip = hint
+            button.setAccessibilityHelp(hint)
+            button.controlSize = .large
+            let caption = NSTextField(wrappingLabelWithString: hint)
+            caption.font = .systemFont(ofSize: 12)
+            caption.textColor = .secondaryLabelColor
+            caption.alignment = .center
+            let column = NSStackView(views: [button, caption])
+            column.orientation = .vertical
+            column.spacing = 5
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 168).isActive = true
+            caption.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor).isActive = true
+            actions.addArrangedSubview(column)
+        }
+        guidance.textColor = .secondaryLabelColor
+        guidance.font = .systemFont(ofSize: 12)
+        let header = NSStackView(views: [actions, guidance])
+        header.orientation = .vertical
+        header.spacing = 14
+        header.alignment = .leading
+        for subview in [header, scroll] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            actions.widthAnchor.constraint(equalTo: header.widthAnchor),
+            guidance.widthAnchor.constraint(equalTo: header.widthAnchor),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
         progress.style = .spinning
         progress.isDisplayedWhenStopped = false
         empty.font = .preferredFont(forTextStyle: .title3)
@@ -134,7 +186,7 @@ private final class BookRow: NSTableCellView {
         view.addSubview(center)
         NSLayoutConstraint.activate([
             center.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            center.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            center.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             center.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -36)
         ])
         progress.startAnimation(nil)
@@ -155,8 +207,10 @@ private final class BookRow: NSTableCellView {
         table.reloadData()
         table.selectRowIndexes(IndexSet(rows.indices.filter { selected.contains(rows[$0].id) }), byExtendingSelection: false)
         if select != nil && table.selectedRow >= 0 { table.scrollRowToVisible(table.selectedRow) }
+        actions.isHidden = trash
+        updateGuidance()
         empty.isHidden = !rows.isEmpty
-        empty.stringValue = !search.isEmpty ? "没有匹配的书籍" : (trash ? "最近删除为空" : "拖入 TXT、EPUB 或项目备份\n也可以按 ⌘O 选择文件")
+        empty.stringValue = !search.isEmpty ? "没有匹配的书籍，试试其他书名或作者" : (trash ? "最近删除为空" : "拖入 TXT、EPUB 或项目备份\n也可以按 ⌘O 选择文件")
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -170,7 +224,17 @@ private final class BookRow: NSTableCellView {
     func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {
         rows[row].title
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { onSelection?() }
+    private func updateGuidance() {
+        let count = selection.count
+        if trash { guidance.stringValue = "双击恢复一本，或多选后点「恢复所选」。" }
+        else if count > 1 { guidance.stringValue = "已选 \(count) 本 · 合并书籍会带入所选项目，顺序可调整。" }
+        else if !search.isEmpty { guidance.stringValue = "搜索结果 · \(rows.count) 本，清空搜索可返回全部书籍。" }
+        else { guidance.stringValue = "双击打开 · 按住 ⌘ 或 Shift 多选 · 可从访达拖入文件" }
+    }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updateGuidance()
+        onSelection?()
+    }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {

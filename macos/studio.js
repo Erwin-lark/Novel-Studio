@@ -2,6 +2,13 @@
 // drafts and Agent scope. AppKit receives presentation state, never credentials.
 const macStudio = (() => {
   let lastBooks, lastTree, composingText = false, textRedo = false;
+  // Keep a visible verb beside every app-owned icon in the manuscript and sheets.
+  for (const [action, label] of Object.entries({
+    prev: "上一章", next: "下一章", closePanel: "收起", reference: "参考", dismiss: "关闭",
+  })) actionEl(action).append(label);
+  $("chat").querySelector('[type="submit"]').append("发送");
+  $("location").classList.add("macLocation");
+  $("desk").querySelector("article").prepend($("location"));
   function post(data) {
     window.webkit.messageHandlers.studio.postMessage(JSON.stringify(data));
   }
@@ -16,7 +23,10 @@ const macStudio = (() => {
       prev: !actionEl("prev").disabled, next: !actionEl("next").disabled,
       typing: document.activeElement.matches("input,textarea"),
     };
-    if (lastBooks !== books) data.books = lastBooks = books;
+    if (lastBooks !== books) {
+      data.books = lastBooks = books;
+      if (binding?.result) data.createdBook = binding.result.id;
+    }
     if (state && lastTree !== state.tree) {
       lastTree = state.tree;
       const outline = (rows, enabled = true) => rows.map((n) => ({
@@ -60,6 +70,10 @@ const macStudio = (() => {
       } else if (action === "open") {
         await save();
         await open(await api("/projects/" + value));
+      } else if (action === "bind") {
+        await beginBinding(value);
+      } else if (action === "moveNode") {
+        await edit([{op: "move", ...value}], "调整目录层级", value.id);
       } else if (action === "chapter") {
         if (!nodeById(value)) throw Error("章节已更改，请重新选择。");
         await go(value);

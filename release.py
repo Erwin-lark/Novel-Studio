@@ -12,9 +12,9 @@ REPO = 'Erwin-lark/Novel-Studio'
 ROOT = Path(__file__).resolve().parent
 VERSION = re.compile(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)')
 FILES = ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'Start.command', 'Start.bat', 'app.py', 'agent.py', 'books.py', 'full_template.py',
-         'editing.py', 'gateway.py', 'projects.py', 'layout.py', 'migration.py', 'novel_archiver.py', 'novel_network.py',
+         'binding.py', 'editing.py', 'gateway.py', 'projects.py', 'layout.py', 'migration.py', 'novel_archiver.py', 'novel_network.py',
          'novel_jobs.py', 'novel_worker.py', 'web/static/index.html', 'web/static/app.js',
-         'web/static/style.css', 'web/static/transfer.js', 'web/static/favicon.svg')
+         'web/static/style.css', 'web/static/transfer.js', 'web/static/binding.js', 'web/static/favicon.svg')
 
 
 def run(*args):

@@ -409,10 +409,14 @@ class Migrations:
                     self.discard(token)
             name = params.get('name', '')
             project = payload.get('project') if isinstance(payload, dict) else None
-            if operation == 'master':
+            if operation in ('master', 'binding'):
                 if len(self.batches) >= 4:
-                    raise BookError('已打开 4 个迁移任务，请先关闭其他迁移窗口。')
+                    raise BookError('已打开 4 个制书任务，请先关闭其他合订或迁移窗口。')
                 token = secrets.token_hex(16)
+                if operation == 'binding':
+                    from binding import Binding
+                    self.batches[token] = Binding(self.projects, self.root / token)
+                    return dict(batch=token, limit=MAX_BOOKS, mobi=bool(converter()))
                 batch = Batch(self.projects, self.root / token)
                 self.batches[token] = batch
                 try:
@@ -427,6 +431,8 @@ class Migrations:
             batch.touched = time.monotonic()
             if operation == 'close':
                 return self.discard(token)
+            if not isinstance(batch, Batch):
+                return batch.action(operation, params, payload)
             if operation == 'choose':
                 return batch.choose(payload.get('sample'), payload.get('decorations'), payload.get('mode', 'style'),
                                     payload.get('index', 0), payload.get('roles'))

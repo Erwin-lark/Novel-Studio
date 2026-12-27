@@ -461,7 +461,7 @@ def import_epub(data, filename, directory, source_id):
              if el.tag.startswith('{http://purl.org/dc/elements/1.1/}') and text_of(el).strip()
              and local(el.tag) in EXTRA_DC]
     return {"id": source_id, "filename": filename, "title": title, "author": author, "format": "epub",
-            "metadata": metadata, "extra_dc": extra, "mixed_nav": mixed_nav,
+            "metadata": metadata, "extra_dc": extra, "mixed_nav": mixed_nav, "nav_paths": sorted(nav_paths),
             "reading_order": original_order if flattened != original_order else [],
             "tree": [node(title, source_id, children=toc)], "segments": segments, "resources": resources,
             "samples": samples, "default_sample": best["id"], "cover": cover, "warnings": warnings}
@@ -777,6 +777,10 @@ class Renderer:
                 self.doc_map.setdefault((sid, meta["path"]), n["id"] + ".xhtml")
                 for anchor in meta["anchors"]:
                     self.anchor_map[(sid, meta["path"], anchor)] = n["id"] + ".xhtml#" + quote(anchor, safe="")
+        self.source_samples = {}
+        if state.get('template') and state['template'].get('source_layout') and not state['template'].get('full'):
+            self.source_samples = {(sid, sample['path']): sample for sid, src in self.sources.items()
+                                   for sample in src.get('samples', [])}
         self.resources = {}
         self.loading_assets = set()
         self.issues = []
@@ -903,11 +907,19 @@ class Renderer:
 
     def stylesheet(self, preview=False, chapter=None):
         css = BASE_CSS
-        if self.sample:
-            for path in self.sample["css"]:
-                raw = (self.directory / "sources" / self.template_id / "assets" / safe_path(path)).read_text("utf-8", errors="replace")
-                css += "\n" + self.css(raw, self.template_id, path, preview, {(self.template_id, path)})
-            css += "\n" + self.css(self.sample.get("inline_css", ""), self.template_id, self.sample["path"], preview)
+        samples = {}
+        for cid in (chapter or {}).get('segments', []):
+            sid, meta = self.segments[cid]
+            key = (sid, meta['path'])
+            if key in self.source_samples:
+                samples[key] = self.source_samples[key]
+        if not samples and self.sample:
+            samples[self.template_id, self.sample['path']] = self.sample
+        for (sid, base), sample in samples.items():
+            for path in sample['css']:
+                raw = (self.directory / 'sources' / sid / 'assets' / safe_path(path)).read_text('utf-8', errors='replace')
+                css += '\n' + self.css(raw, sid, path, preview, {(sid, path)})
+            css += '\n' + self.css(sample.get('inline_css', ''), sid, base, preview)
         return css + self.overrides(chapter)
 
     def overrides(self, chapter):
@@ -932,7 +944,7 @@ class Renderer:
                 el.set("alt", "")
             for attr in list(el.attrib):
                 name = local(attr)
-                if self.edition and (name == 'style' or name in {'fill', 'filter', 'stroke', 'mask', 'clip-path',
+                if (self.edition or self.source_samples) and (name == 'style' or name in {'fill', 'filter', 'stroke', 'mask', 'clip-path',
                                                                'marker-start', 'marker-mid', 'marker-end', 'cursor'}):
                     el.set(attr, self.css(el.attrib[attr], sid, base, preview))
                 elif name == "srcset":
@@ -951,7 +963,13 @@ class Renderer:
                         el.attrib.pop(attr, None)
                         self.issues.append("已停用外部嵌入资源：" + ref[:150])
                         continue
-                    if (sid, path, fragment) in self.anchor_map:
+                    # Older catalogs did not store the navigation manifest entry.
+                    navigation = self.sources[sid].get('nav_paths')
+                    legacy_nav = (navigation is None and posixpath.basename(path) == 'nav.xhtml'
+                                  and (sid, path) not in self.doc_map)
+                    if legacy_nav or path in (navigation or []):
+                        dest = 'nav.xhtml' + ('#toc' if fragment else '')
+                    elif (sid, path, fragment) in self.anchor_map:
                         dest = self.anchor_map[(sid, path, fragment)]
                     elif (sid, path) in self.doc_map:
                         dest = self.doc_map[(sid, path)]
@@ -971,6 +989,7 @@ class Renderer:
     def chapter(self, n, preview=False):
         body = x("body")
         sample = self.sample or {"body_class": "", "p_class": "", "heading_class": "", "heading_tag": "h1", "wrappers": []}
+        original_layout = False
         body.set("class", sample["body_class"])
         for cid in n["segments"]:
             sid, meta = self.segments[cid]
@@ -983,12 +1002,22 @@ class Renderer:
             self.rewrite(part, sid, meta["path"], preview)
             if part.get("id"):
                 part.insert(0, x("span", {"id": part.get("id")}))
+            original = self.source_samples.get((sid, meta['path']))
+            if original:
+                original_layout = True
+                body.set('class', original['body_class'])
+                if part.get('style'):
+                    body.set('style', part.get('style'))
             first_heading = True
             for el in part.iter():
                 # Semantic markup (em, strong, ruby, tables and epub:type) survives.
                 original_tag = local(el.tag)
                 is_heading = original_tag in {"h1", "h2", "h3", "h4", "h5", "h6"} or (
                     original_tag == "p" and text_of(el).strip() == meta["title"] and len(meta["title"]) < 180)
+                if original:
+                    if is_heading and 'studio-title' not in el.get('class', '').split():
+                        el.set('class', (el.get('class', '') + ' studio-title').strip())
+                    continue
                 el.attrib.pop("style", None)
                 el.attrib.pop("class", None)
                 if is_heading:
@@ -1026,7 +1055,7 @@ class Renderer:
                 heading.text = n["body_title"]
             else:
                 body.insert(0, x(sample["heading_tag"], {"class": sample["heading_class"] + " studio-title"}, n["body_title"]))
-        for wrapper in reversed(sample.get("wrappers", [])):
+        for wrapper in reversed([] if original_layout else sample.get("wrappers", [])):
             outer = x(wrapper["tag"], {"class": wrapper["class"]})
             outer.text, body.text = body.text, None
             outer.extend(list(body))
@@ -1126,7 +1155,7 @@ class Renderer:
             if self.edition:
                 files[path] = self.edition.document(n['title'], self.edition.pages[n['id']], body, False, n)
             else:
-                files[path] = self.document(n["title"], body, self.stylesheet(chapter=n) if n.get("style") else css)
+                files[path] = self.document(n["title"], body, self.stylesheet(chapter=n) if self.source_samples or n.get("style") else css)
             properties = []
             if any(local(el.tag) == "svg" for el in body.iter()):
                 properties.append("svg")

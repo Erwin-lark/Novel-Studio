@@ -32,12 +32,16 @@ final class Chapter: NSObject, Decodable {
     private var shelfQuery = ""
     private var collapsed = Set<String>()
     var select: ((String) -> Void)?
+    var move: ((String, String, Int) -> Void)?
+    var rename: (() -> Void)?
+    private let chapterType = NSPasteboard.PasteboardType("com.github.erwin-lark.NovelStudio.chapter")
     var filter: ((String) -> Void)?
     var focusResults: (() -> Void)?
 
     override func loadView() {
         view = NSView()
         search.delegate = self
+        outline.setAccessibilityLabel("书架与卷章导航")
         search.placeholderString = "搜索书名或作者"
         search.sendsSearchStringImmediately = true
         heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
@@ -50,6 +54,10 @@ final class Chapter: NSObject, Decodable {
         outline.rowHeight = 32
         outline.allowsEmptySelection = false
         outline.indentationPerLevel = 13
+        outline.registerForDraggedTypes([chapterType])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        outline.target = self
+        outline.doubleAction = #selector(renameChapter)
         outline.delegate = self
         outline.dataSource = self
         let scroll = NSScrollView()
@@ -80,7 +88,6 @@ final class Chapter: NSObject, Decodable {
         if newBook || self.editing != editing {
             self.editing = editing
             collapsed.removeAll()
-            heading.stringValue = editing ? "卷与章节" : "资料库"
             search.placeholderString = editing ? "查找卷或章节" : "搜索书名或作者"
             search.stringValue = editing ? "" : shelfQuery
         }
@@ -117,6 +124,7 @@ final class Chapter: NSObject, Decodable {
         if editing && !search.stringValue.isEmpty {
             displayed = tree.compactMap { $0.matching(search.stringValue) }
         }
+        heading.stringValue = editing ? (displayed.isEmpty ? "没有匹配的卷章" : "卷与章节 · 拖动调整目录") : "资料库"
         outline.reloadData()
         func expand(_ nodes: [Chapter]) {
             for node in nodes where !node.children.isEmpty {
@@ -136,6 +144,41 @@ final class Chapter: NSObject, Decodable {
             outline.selectRowIndexes([row], byExtendingSelection: false)
             outline.scrollRowToVisible(row)
         } else { outline.deselectAll(nil) }
+    }
+    @objc private func renameChapter() {
+        if editing, let chapter = outline.item(atRow: outline.clickedRow) as? Chapter, chapter.id == current {
+            rename?()
+        }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard editing, search.stringValue.isEmpty, let chapter = item as? Chapter else { return nil }
+        let writer = NSPasteboardItem()
+        writer.setString(chapter.id, forType: chapterType)
+        return writer
+    }
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
+                     proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard editing, outline.isEnabled, search.stringValue.isEmpty,
+              info.draggingSource as? NSOutlineView === outline,
+              let id = info.draggingPasteboard.string(forType: chapterType) else { return [] }
+        var parent = item as? Chapter
+        while let node = parent {
+            if node.id == id { return [] }
+            parent = outline.parent(forItem: node) as? Chapter
+        }
+        return .move
+    }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
+                     item: Any?, childIndex index: Int) -> Bool {
+        guard let id = info.draggingPasteboard.string(forType: chapterType) else { return false }
+        let parent = item as? Chapter
+        let siblings = parent?.children ?? displayed
+        var target = index < 0 ? siblings.count : index
+        // AppKit gives the index before removal. The project API uses the final index.
+        if let old = siblings.firstIndex(where: { $0.id == id }), old < target { target -= 1 }
+        move?(id, parent?.id ?? "", target)
+        return true
     }
     func outlineViewItemDidCollapse(_ notification: Notification) {
         if !updating, let node = notification.userInfo?["NSObject"] as? Chapter { collapsed.insert(node.id) }

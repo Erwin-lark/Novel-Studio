@@ -178,6 +178,8 @@ function modal(title, html, big = false) {
 }
 function dismiss() {
   if (!$("modal").open) return;
+  if (binding?.saving) return;
+  if (binding) endBinding();
   if (transfer) endTransfer();
   ++dialogVersion;
   clearTimeout(clock);
@@ -195,15 +197,16 @@ $("modal").oncancel = (e) => {
   e.preventDefault();
   dismiss();
 };
-function pick(accept, action) {
+function pick(accept, action, multiple = false) {
   picker = action;
+  $("picker").multiple = multiple;
   $("picker").value = "";
   $("picker").accept = accept;
   $("picker").click();
 }
 $("picker").onchange = () => {
-  const file = $("picker").files[0];
-  if (file && picker) perform(() => picker(file));
+  const files = [...$("picker").files];
+  if (files.length && picker) perform(() => picker($("picker").multiple ? files : files[0]));
 };
 // Only opaque project / chapter identifiers are remembered in this browser.
 function bookmark(id, value) {
@@ -690,6 +693,8 @@ function pending() {
           : el.value;
       if (original[key] !== v) values[key] = v;
     }
+    if (scope === "book" && $("useFonts").checked !== (original.use_fonts !== false))
+      values.use_fonts = $("useFonts").checked;
     if (Object.keys(values).length)
       ops.push(
         scope === "book"
@@ -803,12 +808,13 @@ async function importFile(file) {
   await open(result);
   notify("已导入 " + state.metadata.title);
 }
-async function upload(file, type) {
+async function upload(file, type, include = false) {
   await save();
   const result = await mutate(
     project(
       "upload?mode=" +
         type +
+        "&include=" + include +
         "&revision=" +
         state.revision +
         "&name=" +
@@ -881,10 +887,11 @@ function showPanel(name) {
       local = n?.enabled && n.segments.length;
     $("details").innerHTML =
       `<label>应用范围<select id="styleScope"><option value="book">全书默认</option>${local ? option("chapter", n.title, before) : ""}</select></label><div id="values"></div><h3>版式模板</h3>` +
-      (template
+      (template && !state.template?.source_layout
         ? `<small>${esc(template.filename)}</small><label>模板样本<select id="sample">${template.samples.map((s) => option(s.id, s.label, state.template.sample_id)).join("")}</select></label>`
         : "") +
-      button("template", "选择模板 EPUB") +
+      (state.template?.source_layout ? "<p>各书沿用来源样式。选择模板可统一全书排版。</p>" : "") +
+      button("template", "借用 EPUB 排版") +
       panelSave("应用排版");
     $("styleScope").onchange = async (e) => {
       const previous = $("values").dataset.scope;
@@ -898,9 +905,16 @@ function showPanel(name) {
     };
     styleValues();
   }
+  if (name === "info" || name === "style") {
+    const details = $("details");
+    const fields = document.createElement("div");
+    fields.className = "inspectorFields";
+    fields.append(...[...details.childNodes].slice(0, -1));
+    details.prepend(fields);
+  }
 }
 function panelSave(text) {
-  return `<p class="muted">切换工具或离开时保存更改，可撤销。</p><div class="actions">${button("resetDraft", "还原", "plain")}${button("savePanel", text, "primary")}</div>`;
+  return `<p class="muted">离开时自动保存，可撤销。</p><div class="actions">${button("resetDraft", "还原", "plain")}${button("savePanel", text, "primary")}</div>`;
 }
 function styleValues() {
   const scope = $("styleScope").value,
@@ -918,8 +932,9 @@ function styleValues() {
       ["right", "居右"],
     ]
       .map(([k, t]) => option(k, t, v.heading_align))
-      .join("")}</select></label><small>数值留空时跟随模板。</small>`;
-  all("#values input").forEach((el) => {
+      .join("")}</select></label><small>数值留空时跟随模板。</small>` +
+    (scope === "book" ? `<label class="inline"><input type="checkbox" id="useFonts" ${v.use_fonts !== false ? "checked" : ""}>使用模板字体</label>` : "");
+  all('#values input[type="number"]').forEach((el) => {
     el.step = "any";
     el.placeholder = "跟随模板";
   });
@@ -936,15 +951,15 @@ function structure() {
   });
   modal(
     "整理章节",
-    `<h3>${esc(n.title)}</h3><div class="inline">${button("rename", "改标题")}${button("up", icon("up") + "上移")}${button("down", icon("down") + "下移")}${button("include", n.included ? "排除" : "纳入")}</div>
- ${chapter?.rows.length ? `<fieldset><legend>分章与合并</legend><label>分章位置<select id="line">${chapter.rows.map((r, i) => option(i, i + 1 + " · " + r.text.slice(0, 30), selectedLine?.line ?? Math.min(1, chapter.rows.length - 1))).join("")}</select></label><div class="inline">${button("split", selectedLine?.start ? "从选中位置分章" : "从段前分章")}${following && !n.children.length && following.segments.length && !following.children.length ? button("merge", "合并下一章") : ""}</div></fieldset>` : ""}
- <details><summary>移动到其他目录</summary><label>上级目录<select id="parent">${option("", "顶层", n.parent)}${eligible.map((e) => option(e.id, e.title, n.parent)).join("")}</select></label>${button("move", "移至该层末尾")}</details>
+    `<h3>${esc(n.title)}</h3><small>操作作用于当前目录项。排除保留原文，可重新纳入。调整后可撤销。</small><div class="inline">${button("rename", "改标题")}${button("up", icon("up") + "上移")}${button("down", icon("down") + "下移")}${button("include", n.included ? "排除" : "纳入")}</div>
+ ${chapter?.rows.length ? `<fieldset><legend>分章与合并</legend><label>分章位置<select id="line">${chapter.rows.map((r, i) => option(i, i + 1 + " · " + r.text.slice(0, 30), selectedLine?.line ?? Math.min(1, chapter.rows.length - 1))).join("")}</select></label><div class="inline">${button("split", selectedLine?.start ? "从选中位置分章" : "从段前分章")}${following && following.source_id === n.source_id && following.included === n.included && !following.body_title && !n.children.length && following.segments.length && !following.children.length ? button("merge", "合并下一章") : ""}</div></fieldset>` : ""}
+ <details><summary>移动层级与新建分组</summary><label>上级目录<select id="parent">${option("", "顶层", n.parent)}${eligible.map((e) => option(e.id, e.title, n.parent)).join("")}</select></label>${button("move", "移至该层末尾")}${field("新建顶层分组", "groupTitle", "新分组")}${button("group", "添加分组")}</details>
  <details><summary>分卷与解除分卷</summary><label>从本章到<select id="end">${siblings
    .slice(n.index)
    .map((e) => option(e.id, e.title))
    .join(
      "",
-   )}</select></label>${field("卷名", "volumeTitle", "新卷")}<div class="inline">${button("volume", "创建分卷")}${n.children.length && !n.segments.length ? button("ungroup", "解除分卷") : ""}</div></details>`,
+   )}</select></label>${field("卷名", "volumeTitle", "新卷")}<div class="inline">${button("volume", "创建分卷")}${!n.alias && !n.segments.length ? button("ungroup", "解除分卷并保留下级") : ""}</div></details>`,
   );
   actionEl("up").disabled = !n.index;
   actionEl("down").disabled = !following;
@@ -966,7 +981,7 @@ function rename() {
       "修改章节标题",
       field("目录标题", "renameTo", node().title) +
         '<label class="inline"><input type="checkbox" id="syncTitle" checked>同步正文标题</label><div class="actions">' +
-        button("renameSave", "保存标题", "primary") +
+        button("dismiss", "取消") + button("renameSave", "保存标题", "primary") +
         "</div>",
     );
 }
@@ -1280,7 +1295,7 @@ async function decide(apply) {
 function web() {
   modal(
     "网页采集",
-    `<form id="collect"><label>目录或章节网址<input autofocus type="url" id="url" required placeholder="https://" value="${esc(webAddress)}"></label><p class="muted">只采集已获授权的公开页面。采集后可先核对分章与清理方案。</p><div class="actions"><button class="primary">开始采集</button></div></form>`,
+    `<form id="collect"><label>目录或章节网址<input autofocus type="url" id="url" required placeholder="https://" value="${esc(webAddress)}"></label><p class="muted">只采集已获授权的公开页面。可从「采集记录」继续，核对后再加入书稿。</p><div class="actions">${button("dismiss", "取消")}<button class="primary">开始采集</button></div></form>`,
   );
   $("collect").onsubmit = (e) => {
     e.preventDefault();
@@ -1321,7 +1336,7 @@ async function historyList() {
         (j) =>
           `<button class="example" data-do="job" data-project="${esc(j.project_id)}" data-id="${esc(j.id)}">${esc(j.title)} · ${names[j.status] || "准备中"}</button>`,
       )
-      .join("") || "<p>还没有采集记录。</p>",
+      .join("") || "<p>还没有采集记录。开始采集后，可在这里查看进度、重试并校对章节。</p>",
   );
 }
 async function monitor(id) {
@@ -1395,6 +1410,14 @@ async function review() {
   if (r.revision !== state.revision) throw Error("书稿已更新，请重新打开。");
   const jump = (id, title) =>
     `<button class="jump" data-do="jump" data-id="${esc(id)}">${esc(title)} ${icon("right")}</button>`;
+  function contents(nodes, included = true) {
+    const entries = nodes.map(n => {
+      const active = included && n.included;
+      const label = jump(n.id, (active ? "" : "已排除 · ") + n.title);
+      return `<li>${label}${n.children.length ? contents(n.children, active) : ""}</li>`;
+    });
+    return "<ol>" + entries.join("") + "</ol>";
+  }
   const notes = [
     ...r.warnings.map((w) => {
       const n = flattened.find((e) => w.includes(e.title));
@@ -1408,7 +1431,9 @@ async function review() {
   ];
   modal(
     "核对与导出",
-    `<h3>${esc(state.metadata.title)}</h3><p class="muted">修订版 ${r.revision}</p><div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<p class="muted">项目备份包含原始文件和当前修改。TXT 只导出文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
+    `<h3>${esc(state.metadata.title)}</h3><p class="muted">修订版 ${r.revision}</p><div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<details><summary>收录来源 · ${r.sources.length} 份</summary>${r.sources.map(s => `<p>${esc(s.filename)} · 纳入 ${s.included} / ${s.total} 段，排除 ${s.excluded} 段</p>`).join("")}</details>
+    <details><summary>核对完整目录</summary>${contents(state.tree)}</details>
+    <p class="muted">仅导出当前核对的版本。项目备份含来源和修改，TXT 只含文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
   );
 }
 
@@ -1528,6 +1553,7 @@ const actions = {
   },
   transfer: beginTransfer,
   ...transferActions,
+  ...bindingActions,
   skipPage: () => $(preview ? "preview" : "page").focus(),
   skipTools: () => actionEl("style").focus(),
   recover: downloadDraft,
@@ -1549,13 +1575,16 @@ const actions = {
   help: () =>
     modal(
       "使用合页",
-      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
+      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合页 · 合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
   configure: () => configureSave(),
   test: () => configureSave(true),
   clearKey: () => configureSave(false, true),
-  reset: async () => {
+  reset: () => modal("清空制作助手设置？",
+    "<p>将移除当前实例保存的接口、模型和密钥。已有书稿会保留。</p>" +
+    '<div class="actions">' + button("settings", "返回设置") + button("confirmReset", "确认清空", "dangerButton") + '</div>'),
+  confirmReset: async () => {
     await api("/settings", { clear: true });
     await loadSettings();
     dismiss();
@@ -1603,12 +1632,21 @@ const actions = {
   add: async () => {
     await save();
     modal(
-      "添加内容",
-      `<p>加入「${esc(state.metadata.title)}」</p>${button("source", icon("upload") + "导入 TXT / EPUB")}${field("公开章节或目录网址", "extraURL", webAddress, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "开始采集", "primary")}</div>`,
+      "向当前书添加内容",
+      `<p>将内容追加到《${esc(state.metadata.title)}》的目录末尾。可逐次撤销。要另存为一本新书，请从书架选择「合页 · 合并书籍」。</p>${button("source", icon("upload") + "添加 TXT 或 EPUB，可多选")}${field("公开章节或目录网址", "extraURL", webAddress, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "开始采集", "primary")}</div>`,
     );
   },
   extra: () => collect($("extraURL").value),
-  source: () => pick(".txt,.epub", (f) => upload(f, "source")),
+  source: () => pick(".txt,.epub", async files => {
+      const failures = [];
+      for (const file of files) {
+        try { await upload(file, "source"); }
+        catch (e) { failures.push(esc(file.name) + " · " + esc(e.message)); }
+      }
+      if (failures.length) modal("部分内容未添加", failures.join("<br>") +
+        '<div class="actions">' + button("dismiss", "完成") + button("source", "重新选择", "primary") + '</div>');
+      else notify("已追加 " + files.length + " 份内容，可在目录中调整顺序。");
+    }, true),
   history: historyList,
   jobs: historyList,
   job: async (b) => {
@@ -1655,6 +1693,10 @@ const actions = {
       [{ op: "move", id: current, parent_id: $("parent").value || null }],
       "移动目录",
     ),
+  group: async () => {
+    const result = await edit([{op: "group", title: $("groupTitle").value}], "新建分组");
+    await go(result.created_ids[0]);
+  },
   volume: () =>
     edit(
       [
@@ -1702,7 +1744,16 @@ const actions = {
     edit([{ op: "cover", kind: "template" }], "使用模板封面"),
   noCover: () => edit([{ op: "cover", kind: "none" }], "移除封面"),
   asset: () => pick(".png,.jpg,.jpeg", (f) => upload(f, "cover_asset")),
-  template: () => pick(".epub", (f) => upload(f, "template")),
+  template: async () => {
+    await save();
+    modal("借用 EPUB 排版", `<p>选择一本 EPUB，为《${esc(state.metadata.title)}》统一排版。已导入的内容会保留，可撤销。</p>
+      <label class="inline"><input id="includeTemplate" type="checkbox">同时收录模板正文</label>
+      <div class="actions">${button("dismiss", "取消")}${button("templateFile", "选择模板 EPUB", "primary")}</div>`);
+  },
+  templateFile: () => {
+    const include = $("includeTemplate").checked;
+    pick(".epub", file => upload(file, "template", include));
+  },
 
   reference: () => {
     reference($("reference").hidden);
@@ -1713,7 +1764,7 @@ const actions = {
   copy: () => {
     const src =
       chapters().find((n) => /^第\s*[三3]\s*章/.test(n.title)) || chapters()[2];
-    if (!src) throw Error("请通过 + 选择已有的章节或模板。");
+    if (!src) throw Error("请选择排版参考，再指定已有章节或模板。");
     reference(true);
     $("reference").value = src.id;
     example("把「" + src.title + "」的排版套用到全书", "book");
@@ -1746,7 +1797,14 @@ document.addEventListener("click", (e) => {
   perform(() => actions[b.dataset.do](b), b);
 });
 document.onkeydown = (e) => {
-  if (e.isComposing || e.keyCode === 229 || $("modal").open) return;
+  if (e.isComposing || e.keyCode === 229) return;
+  if ($("modal").open) {
+    if (e.key === "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      dismiss();
+    }
+    return;
+  }
   if (!state && shelfEditing && e.key === "Escape" && !actionBusy)
     toggleShelf();
   if (state && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {

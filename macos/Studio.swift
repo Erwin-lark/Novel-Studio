@@ -8,6 +8,7 @@ private struct Snapshot: Decodable {
     let preview, modal, composing, dirty, saving, undo, redo, typing, prev, next: Bool
     let tree: [Chapter]?
     let books: [Book]?
+    let createdBook: String?
 }
 
 @MainActor final class Studio: NSSplitViewController, NSMenuItemValidation, NSToolbarDelegate, NSToolbarItemValidation {
@@ -21,6 +22,7 @@ private struct Snapshot: Decodable {
     private var working = false
     private var editor: Bool { state?.id.isEmpty == false }
     private var compact = false
+    private var condensedBar = false
     private var switching = false
     var busy: Bool { working || browser.downloading || !pendingFiles.isEmpty }
     var terminating = false
@@ -51,8 +53,8 @@ private struct Snapshot: Decodable {
         addSplitViewItem(.init(viewController: main))
         window.contentViewController = self
         bar.delegate = self
-        bar.displayMode = .iconOnly
-        window.toolbarStyle = .unified
+        bar.displayMode = .iconAndLabel
+        window.toolbarStyle = .expanded
         window.toolbar = bar
         left.isCollapsed = !preferredSidebar
         sidebar.select = { [weak self] id in
@@ -71,6 +73,15 @@ private struct Snapshot: Decodable {
             self.view.window?.makeFirstResponder(self.library.table)
             self.library.table.selectRowIndexes([0], byExtendingSelection: false)
         }
+        for (button, action) in [(library.bind, "bind"), (library.transfer, "transfer")] {
+            button.identifier = .init(action)
+            button.target = self
+            button.action = #selector(shelfAction)
+        }
+        sidebar.move = { [weak self] id, parent, index in
+            self?.run("moveNode", ["id": id, "parent_id": parent, "index": index] as [String: Any])
+        }
+        sidebar.rename = { [weak self] in self?.performCommand("rename") }
         library.table.target = self
         library.table.doubleAction = #selector(doubleClick)
         library.onSelection = { [weak self] in self?.updateTitle() }
@@ -95,6 +106,11 @@ private struct Snapshot: Decodable {
     override func viewDidLayout() {
         super.viewDidLayout()
         guard !switching, view.window != nil, view.bounds.width > 0 else { return }
+        let condensed = view.bounds.width < 1010
+        if condensedBar != condensed {
+            condensedBar = condensed
+            configureControls()
+        }
         let narrow = view.bounds.width < 800
         if narrow != compact {
             if narrow && state != nil { rememberSidebar() }
@@ -126,7 +142,9 @@ private struct Snapshot: Decodable {
         if let books = next.books {
             library.importing(false)
             if changedBook { library.trash = false }
-            library.refresh(active: books, select: old.flatMap { changedBook ? [$0.id] : nil })
+            if next.createdBook != nil { sidebar.clearSearch() }
+            let selection = next.createdBook.map { [$0] } ?? old.flatMap { changedBook ? [$0.id] : nil }
+            library.refresh(active: books, select: selection)
         }
         sidebar.display(tree: next.tree, editing: editor,
                         current: editor ? next.current : (library.trash ? "trash" : "home"), newBook: changedBook)
@@ -155,6 +173,8 @@ private struct Snapshot: Decodable {
         sidebar.outline.isEnabled = enabled
         sidebar.search.isEnabled = enabled
         library.acceptsFiles = enabled
+        library.bind.isEnabled = enabled
+        library.transfer.isEnabled = enabled
         bar.validateVisibleItems()
     }
 
@@ -263,6 +283,7 @@ private struct Snapshot: Decodable {
             view.window?.makeFirstResponder(sidebar.search)
             sidebar.search.selectText(nil)
         case "import": browse()
+        case "bind": run("bind", library.selection)
         case "open": run("open", library.selection[0])
         case "restore": run("restore", library.selection)
         case "remove": remove()
@@ -292,7 +313,7 @@ private struct Snapshot: Decodable {
             !(view.window?.firstResponder is NSTextView)
         case "restore": return !editor && library.trash && library.table.numberOfSelectedRows > 0
         case "home": return editor || library.trash
-        case "web", "jobs", "transfer": return !editor && !library.trash
+        case "bind", "trash", "web", "jobs", "transfer": return !editor && !library.trash
         case "sidebar", "find", "settings", "import", "help": return true
         case "next": return editor && state.next
         case "prev": return editor && state.prev
@@ -317,20 +338,25 @@ private struct Snapshot: Decodable {
             let icon = symbol(image, item.label)
             item.image = isSelected(name) ? icon?.withSymbolConfiguration(.init(hierarchicalColor: .controlAccentColor)) : icon
         }
+        if name == "preview" { item.label = state?.preview == true ? "返回书稿" : "成书预览" }
+        if name == "more" { return state?.modal == false && !working && !terminating }
         return enabled(name)
     }
+    @objc private func shelfAction(_ sender: NSButton) { performCommand(sender.identifier!.rawValue) }
     @objc private func menuAction(_ sender: NSMenuItem) { performCommand(sender.identifier!.rawValue) }
     @objc private func toolbarAction(_ sender: NSToolbarItem) { performCommand(sender.itemIdentifier.rawValue) }
 
     private let commands: [String: (String, String)] = [
         "sidebar": ("切换侧栏", "sidebar.left"), "home": ("返回书架", "books.vertical"),
         "import": ("导入书籍…", "plus"), "open": ("打开所选书籍", "book"),
+        "trash": ("最近删除", "trash"),
         "remove": ("移入最近删除…", "trash"), "restore": ("恢复所选书籍", "arrow.uturn.backward.circle"),
+        "bind": ("合页 · 合并书籍…", "books.vertical"),
         "transfer": ("排版迁移…", "doc.on.doc"), "web": ("网页采集…", "globe"), "jobs": ("采集记录…", "clock"),
         "preview": ("成书预览", "eye"), "review": ("核对与导出…", "square.and.arrow.up"),
         "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("制作助手", "sparkles"),
         "structure": ("整理章节…", "list.bullet.indent"), "rename": ("修改章节标题…", "pencil"),
-        "add": ("添加内容…", "text.badge.plus"), "history": ("本书采集记录…", "clock"),
+        "add": ("向当前书添加内容…", "text.badge.plus"), "history": ("本书采集记录…", "clock"),
         "undo": ("撤销", "arrow.uturn.backward"), "redo": ("重做", "arrow.uturn.forward"),
         "find": ("查找…", "magnifyingglass"), "save": ("保存", "square.and.arrow.down"),
         "next": ("下一章", "chevron.right"), "prev": ("上一章", "chevron.left"),
@@ -345,28 +371,50 @@ private struct Snapshot: Decodable {
     }
     private func configureControls() {
         let context = NSMenu()
-        for name in library.trash ? ["restore"] : ["open", "remove"] { add(name, to: context) }
+        for name in library.trash ? ["restore"] : ["open", "bind", "transfer", "remove"] { add(name, to: context) }
         library.table.menu = context
         while !bar.items.isEmpty { bar.removeItem(at: bar.items.count - 1) }
         for identifier in toolbarDefaultItemIdentifiers(bar) { bar.insertItem(withItemIdentifier: identifier, at: bar.items.count) }
         updateTitle()
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        commands.keys.map { .init($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
+        commands.keys.map { .init($0) } + [.flexibleSpace, .init("more")]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        var names: [NSToolbarItem.Identifier] = [.init("sidebar"), .sidebarTrackingSeparator]
+        var names: [NSToolbarItem.Identifier] = [.init("sidebar")]
         if editor { names.append(.init("home")) }
         names.append(.flexibleSpace)
-        let controls = editor ? ["undo", "redo", "structure", "preview", "style", "info", "agent", "review"] :
-            (library.trash ? ["restore"] : ["web", "jobs", "transfer", "import"])
+        let controls: [String]
+        if editor {
+            controls = condensedBar ? ["structure", "preview", "review", "more"] :
+                ["undo", "redo", "add", "structure", "preview", "style", "info", "agent", "review", "more"]
+        } else if library.trash {
+            controls = ["home", "restore"]
+        } else {
+            controls = ["web", "jobs", "import", "more"]
+        }
         return names + controls.map { .init($0) }
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "more" {
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "更多操作"
+            item.toolTip = item.label
+            item.image = symbol("ellipsis.circle", item.label)
+            let menu = NSMenu()
+            var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "settings"]
+            if editor && condensedBar { extra = ["undo", "redo", "add", "style", "info", "agent"] + extra }
+            for action in extra { add(action, to: menu) }
+            item.menu = menu
+            item.showsIndicator = true
+            item.visibilityPriority = .user
+            return item
+        }
         guard let (name, image) = commands[id.rawValue] else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
-        item.label = name
+        let short = ["add": "添加内容", "restore": "恢复所选", "sidebar": "切换侧栏"]
+        item.label = short[id.rawValue] ?? name.replacingOccurrences(of: "…", with: "")
         item.toolTip = name
         item.image = symbol(image, name)
         item.target = self
