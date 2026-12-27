@@ -25,7 +25,8 @@ final class Chapter: NSObject, Decodable {
     private let book = NSTextField(labelWithString: "")
     private let tools = NSStackView()
     private let settings = NSButton()
-    private let spacer = NSView()
+    private var editorHeight: NSLayoutConstraint!
+    private var shelfHeight: NSLayoutConstraint!
     var command: ((String) -> Void)?
     var commandsEnabled = false {
         didSet {
@@ -62,6 +63,7 @@ final class Chapter: NSObject, Decodable {
         brand.spacing = 8
         book.font = .systemFont(ofSize: 15, weight: .semibold)
         book.lineBreakMode = .byTruncatingTail
+        book.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         book.isHidden = true
         let top = NSStackView(views: [brand, book, search])
         top.orientation = .vertical
@@ -115,14 +117,9 @@ final class Chapter: NSObject, Decodable {
         scroll.drawsBackground = false
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
-        let section = NSStackView(views: [scroll, tools, spacer])
-        let preferredHeight = scroll.heightAnchor.constraint(equalToConstant: 84)
-        preferredHeight.priority = .defaultLow
-        preferredHeight.isActive = true
-        section.orientation = .vertical
-        section.spacing = 12
-        section.alignment = .leading
-        for control in [top, heading, section, settings] {
+        editorHeight = scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8)
+        shelfHeight = scroll.heightAnchor.constraint(equalToConstant: 84)
+        for control in [top, heading, scroll, tools, settings] {
             control.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(control)
         }
@@ -136,11 +133,12 @@ final class Chapter: NSObject, Decodable {
             search.widthAnchor.constraint(equalTo: top.widthAnchor),
             heading.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             heading.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 18),
-            section.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
-            section.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
-            section.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            section.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
-            scroll.widthAnchor.constraint(equalTo: section.widthAnchor),
+            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            shelfHeight,
+            tools.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 12),
+            tools.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
         ])
@@ -163,7 +161,8 @@ final class Chapter: NSObject, Decodable {
         if newBook || self.editing != editing {
             self.editing = editing
             tools.isHidden = editing
-            spacer.isHidden = editing
+            (editing ? shelfHeight : editorHeight).isActive = false
+            (editing ? editorHeight : shelfHeight).isActive = true
             book.isHidden = !editing
             collapsed.removeAll()
             search.placeholderString = editing ? "查找卷或章节" : "搜索书名或作者"

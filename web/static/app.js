@@ -1154,6 +1154,15 @@ function stopTurn() {
   previous.done?.();
   canSend();
 }
+// Keep the first comparison visible when a split inspector becomes a drawer.
+function revealProposal() {
+  const thread = $("thread");
+  const first = thread.querySelector(".change");
+  if (!first || !thread.clientHeight || thread.scrollTop > 0) return;
+  const row = first.getBoundingClientRect(), visible = thread.getBoundingClientRect();
+  if (row.bottom > visible.bottom) thread.scrollTop = row.top - visible.top;
+}
+new ResizeObserver(revealProposal).observe($("thread"));
 function resetContext() {
   if (turn || proposal) {
     stopTurn();
@@ -1258,9 +1267,7 @@ async function sendMessage() {
     thread.scrollTop = 0;
     if (proposal) {
       $("proposalActions").append(thread.querySelector(".diff .actions"));
-      const first = thread.querySelector(".change");
-      if (first.getBoundingClientRect().bottom > thread.getBoundingClientRect().bottom)
-        thread.scrollTop = first.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+      revealProposal();
     }
   } catch (e) {
     if (turn === ticket)
