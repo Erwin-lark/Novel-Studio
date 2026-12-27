@@ -100,8 +100,9 @@ let state,
   composing = false,
   planDraft,
   suspended;
-let pendingShelfDelete = null,
-  pendingShelfRestore = null;
+let pendingShelfDelete = [],
+  pendingShelfRestore = [],
+  deletedBooks = [];
 const folded = new Set(),
   panelNames = { agent: "制作助手", style: "排版", info: "书籍信息" };
 const project = (path) => "/projects/" + state.id + (path ? "/" + path : "");
@@ -249,33 +250,94 @@ function shelf() {
   $("results").textContent =
     (q ? "搜索结果" : "全部书籍") + " · " + items.length;
   document.querySelector(".recent").hidden = !books.length;
-  $("lead").hidden = !!q;
+  $("lead").hidden = !!q || shelfEditing;
   const b = books[0];
   $("lead").innerHTML = b
     ? `<button class="resume" data-do="open" data-id="${esc(b.id)}"><span class="ribbon">${icon("bookmark")}最近编辑</span><strong>${esc(b.title)}</strong><span class="muted">${b.chapters} 章</span><span class="spacer"></span><span class="resumeAction">继续编辑 ${icon("arrow")}</span></button>`
     : `<div class="blank">${icon("library")}<h2>开始制作第一本书</h2><p>选择或拖入 TXT、EPUB 或项目备份，<br>也可以采集已获授权的网页。</p><button data-do="import" class="border">${icon("upload")}选择文件</button></div>`;
   $("shelf").innerHTML =
     items
-      .map(
-        (b) =>
-          `<button class="book ${shelfEditing && shelfSelection.has(b.id) ? "selected" : ""}" data-do="${shelfEditing ? "shelfSelect" : "open"}" data-id="${esc(b.id)}" aria-pressed="${shelfEditing ? shelfSelection.has(b.id) : "false"}" title="${esc(b.title)}"><span class="shelfMark" aria-hidden="true">${shelfEditing ? (shelfSelection.has(b.id) ? "✓" : "○") : ""}</span><div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong><small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`,
-      )
+      .map((b) => {
+        const selected = shelfSelection.has(b.id);
+        const mark = shelfEditing
+          ? '<span class="shelfMark" aria-hidden="true">' +
+            (selected ? icon("check") : "") +
+            "</span>"
+          : "";
+        return `<button class="book" data-do="${shelfEditing ? "shelfSelect" : "open"}" data-id="${esc(b.id)}" ${shelfEditing ? 'aria-pressed="' + selected + '"' : ""} title="${esc(b.title)}">
+      ${mark}<div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong>
+      <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章${shelfEditing ? " · " + esc(b.id.slice(0, 8)) : ""}</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`;
+      })
       .join("") ||
     (books.length
       ? '<p class="empty">找不到这本书，试试其他书名或作者。</p>'
       : "");
-  const edit = actionEl("shelfEdit");
-  if (edit) edit.textContent = shelfEditing ? "完成" : "编辑书架";
-  let tools = $("shelfActions");
-  if (shelfEditing && !tools) {
-    tools = document.createElement("div");
-    tools.id = "shelfActions";
-    tools.className = "shelfActions";
-    $("recent").after(tools);
+  actionEl("shelfEdit").textContent = shelfEditing ? "完成" : "编辑";
+  $("shelfActions").hidden = !shelfEditing;
+  updateCount();
+}
+function updateCount() {
+  $("selectedCount").textContent = "已选 " + shelfSelection.size + " 本";
+  actionEl("shelfClear").disabled = actionEl("shelfDelete").disabled =
+    !shelfSelection.size;
+}
+function toggleShelf() {
+  shelfEditing = !shelfEditing;
+  shelfSelection.clear();
+  shelf();
+  actionEl("shelfEdit").focus();
+}
+function shelfLabel(b) {
+  return `${esc(b.title)} <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章 · ${esc(b.id.slice(0, 8))}</small>`;
+}
+async function changeShelf(items, restore) {
+  const operation = restore ? "restore" : "remove";
+  const version = dialogVersion;
+  let reason = "";
+  for (const b of items) {
+    try {
+      await api("/projects/" + b.id + "/" + operation, {
+        revision: b.revision,
+      });
+    } catch (e) {
+      reason = e.message;
+    }
   }
-  if (tools) {
-    tools.hidden = !shelfEditing;
-    tools.innerHTML = shelfEditing ? `<span role="status">已选 ${shelfSelection.size} 本</span><span class="spacer"></span><button class="border" data-do="shelfClear" ${shelfSelection.size ? "" : "disabled"}>取消选择</button><button class="dangerButton" data-do="shelfDelete" ${shelfSelection.size ? "" : "disabled"}>删除所选</button>` : "";
+  // Reconcile lost responses with server state before offering to retry.
+  const [latest, jobs] = await Promise.all([
+    api("/projects"),
+    api("/collections"),
+  ]);
+  books = latest;
+  $("jobCount").textContent =
+    jobs.filter((j) => j.status === "running").length || "";
+  const live = new Map(books.map((b) => [b.id, b]));
+  const failed = items.filter((b) => live.has(b.id) !== restore);
+  shelfSelection = new Set([...shelfSelection].filter((id) => live.has(id)));
+  shelf();
+  if (version !== dialogVersion) return;
+  if (failed.length) {
+    const changed =
+      !restore && failed.some((b) => live.get(b.id).revision !== b.revision);
+    if (restore) pendingShelfRestore = failed;
+    else pendingShelfDelete = failed;
+    modal(
+      restore ? "恢复未完成" : "删除未完成",
+      `<p>${failed.length} 本未完成。${esc(reason)}</p><ul>${failed.map((b) => "<li>" + shelfLabel(b) + "</li>").join("")}</ul>
+      <div class="actions">${button("dismiss", "返回书架")}${changed ? "" : button(restore ? "shelfRestore" : "shelfConfirmDelete", "重试", "primary")}</div>`,
+    );
+    return;
+  }
+  origin = actionEl("shelfEdit");
+  if (restore) {
+    dismiss();
+    notify("已恢复 " + items.length + " 本书");
+  } else {
+    pendingShelfRestore = items;
+    modal(
+      "已移入最近删除",
+      `<p>已移出 ${items.length} 本书。稍后可从「编辑 → 最近删除」恢复。</p><div class="actions">${button("dismiss", "完成")}${button("shelfRestore", "撤销删除", "primary")}</div>`,
+    );
   }
 }
 $("search").oninput = shelf;
@@ -298,6 +360,8 @@ async function home() {
   $("home").hidden = false;
   $("work").hidden = true;
   document.title = "合页 · Novel Studio";
+  shelfEditing = false;
+  shelfSelection.clear();
   books = list;
   $("jobCount").textContent =
     jobs.filter((j) => j.status === "running").length || "";
@@ -1355,10 +1419,14 @@ async function download(kind) {
     backup ? undefined : { revision: state.revision },
     "blob",
   );
-  const name =
+  const title =
     state.metadata.title +
-    (state.edition || "") +
-    (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
+    (state.target_title ? " · " + state.target_title : "") +
+    (state.edition || "");
+  const name =
+    (new TextEncoder().encode(title).length > 220
+      ? Array.from(title).slice(0, 50).join("") + "-" + state.id.slice(0, 8)
+      : title) + (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
   saveBlob(blob, name);
   dismiss();
   notify("已生成 " + name);
@@ -1414,50 +1482,48 @@ async function perform(action, b) {
   }
 }
 const actions = {
-  shelfEdit: () => {
-    shelfEditing = !shelfEditing;
-    shelfSelection.clear();
-    shelf();
-  },
+  shelfEdit: toggleShelf,
   shelfSelect: (b) => {
-    if (shelfSelection.has(b.dataset.id)) shelfSelection.delete(b.dataset.id);
-    else shelfSelection.add(b.dataset.id);
-    shelf();
-    actionEl("shelfSelect", $("shelf")).focus({ preventScroll: true });
+    const id = b.dataset.id;
+    if (shelfSelection.has(id)) shelfSelection.delete(id);
+    else shelfSelection.add(id);
+    b.setAttribute("aria-pressed", String(shelfSelection.has(id)));
+    b.querySelector(".shelfMark").innerHTML = shelfSelection.has(id)
+      ? icon("check")
+      : "";
+    updateCount();
   },
-  shelfClear: () => { shelfSelection.clear(); shelf(); },
-  shelfDelete: () => {
-    const ids = [...shelfSelection].filter((id) => books.some((b) => b.id === id));
-    const titles = ids.map((id) => books.find((b) => b.id === id));
-    modal("删除书架项目", `<p>将 ${ids.length} 个所选项目移出书架：</p><ul>${titles.map((book) => `<li>${esc(book.title)} <small class="muted">· ${esc(book.id.slice(0, 8))}</small></li>`).join("")}</ul><p class="muted">项目文件会移入最近删除，可恢复。导入源文件和已下载文件不会删除。</p><div class="actions">${button("dismiss", "取消")}${button("shelfConfirmDelete", "移入最近删除", "primary")}</div>`);
-    pendingShelfDelete = ids;
-  },
-  shelfConfirmDelete: async () => {
-    const ids = pendingShelfDelete || [];
-    let removed = [], failed = [];
-    for (const id of ids) {
-      try { await api(`/projects/${id}/remove`, {}); removed.push(id); }
-      catch (e) { failed.push(id); }
-    }
-    pendingShelfDelete = null;
-    books = await api("/projects");
-    shelfSelection = new Set([...shelfSelection].filter((id) => !removed.includes(id)));
-    dismiss();
-    shelf();
-    if (failed.length) {
-      pendingShelfDelete = failed;
-      modal("部分项目未删除", `<p>${removed.length} 个已移入最近删除；${failed.length} 个未完成。</p><p class="muted">可重试未完成的项目。${failed.map((id) => esc(books.find((b) => b.id === id)?.title || id) + " · " + esc(id.slice(0, 8))).join("、")}</p><div class="actions">${button("dismiss", "稍后处理")}${button("shelfConfirmDelete", "重试删除", "primary")}</div>`);
-    } else if (removed.length) modal("已移入最近删除", `<p>${removed.length} 个项目已从书架移除。</p><p class="muted">最近删除保存在本机，可恢复项目及草稿。</p><div class="actions">${button("dismiss", "完成")}${button("shelfRestore", "撤销删除", "primary")}</div>`);
-    pendingShelfRestore = removed;
-  },
-  shelfRestore: async () => {
-    for (const id of pendingShelfRestore || []) await api(`/projects/${id}/restore`, {});
-    pendingShelfRestore = null;
-    books = await api("/projects");
-    shelfEditing = false;
+  shelfClear: () => {
     shelfSelection.clear();
-    dismiss();
     shelf();
+    actionEl("shelfEdit").focus();
+  },
+  shelfDelete: () => {
+    pendingShelfDelete = books.filter((b) => shelfSelection.has(b.id));
+    modal(
+      "删除书架项目",
+      `<p>将所选 ${pendingShelfDelete.length} 本书及草稿移入「最近删除」？</p>
+      <ul>${pendingShelfDelete.map((b) => "<li>" + shelfLabel(b) + "</li>").join("")}</ul>
+      <p class="muted">可以恢复。导入源文件和已导出的文件会保留。</p><div class="actions"><button data-do="dismiss" autofocus>取消</button>${button("shelfConfirmDelete", "移入最近删除", "dangerButton")}</div>`,
+    );
+  },
+  shelfConfirmDelete: () => changeShelf(pendingShelfDelete, false),
+  shelfRestore: () => changeShelf(pendingShelfRestore, true),
+  shelfTrash: async () => {
+    deletedBooks = await api("/trash");
+    modal(
+      "最近删除",
+      deletedBooks
+        .map(
+          (b) =>
+            `<div class="deletedRow"><div>${shelfLabel(b)}</div><button class="border" data-do="restoreOne" data-id="${esc(b.id)}">恢复</button></div>`,
+        )
+        .join("") || "<p>暂时没有删除的书。</p>",
+    );
+  },
+  restoreOne: (b) => {
+    pendingShelfRestore = deletedBooks.filter((book) => book.id === b.dataset.id);
+    return changeShelf(pendingShelfRestore, true);
   },
   transfer: beginTransfer,
   ...transferActions,
@@ -1680,6 +1746,8 @@ document.addEventListener("click", (e) => {
 });
 document.onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229 || $("modal").open) return;
+  if (!state && shelfEditing && e.key === "Escape" && !actionBusy)
+    toggleShelf();
   if (state && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     perform(save);

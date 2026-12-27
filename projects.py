@@ -31,7 +31,15 @@ def new_state(title="未命名作品"):
 
 
 def display_title(state):
-    return state['metadata']['title'] + state.get('edition', '')
+    target = ' · ' + state['target_title'] if state.get('target_title') else ''
+    return state['metadata']['title'] + target + state.get('edition', '')
+
+
+def epub_name(title, pid):
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', title)
+    if len(name.encode('utf-8')) > 220:
+        name = name.encode('utf-8')[:206].decode('utf-8', 'ignore') + '-' + pid[:8]
+    return name + '.epub'
 
 
 def source_cover(source):
@@ -132,12 +140,15 @@ class Projects:
                 raise
             return self.get(pid)
 
-    def list(self):
+    def list(self, *, deleted=False):
         with self.lock:
             result = []
-            for path in self.root.glob("*/project.json"):
+            root = self.root / '.trash' if deleted else self.root
+            for path in root.glob("*/project.json"):
                 try:
                     s = json.loads(path.read_text("utf-8"))["state"]
+                    if s['id'] != path.parent.name:
+                        continue
                     result.append({"id": s["id"], "title": display_title(s), "updated": s["updated"], "revision": s["revision"],
                                    "author": s["metadata"]["author"], "cover": s["cover"]["kind"] != "none",
                                    "chapters": sum(bool(n["segments"]) for n, ok in walk(s["tree"]) if ok)})
@@ -145,12 +156,13 @@ class Projects:
                     continue
             return sorted(result, key=lambda s: s["updated"], reverse=True)
 
-    def remove_to_trash(self, project_id):
+    def remove_to_trash(self, project_id, revision):
         """Hide one project by its opaque identity; keep it recoverable on disk."""
         with self.lock:
             source = self.directory(project_id)
             if not (source / "project.json").is_file():
                 raise BookError("项目不存在或已删除。")
+            self.require_revision(self.load(project_id)['state'], revision)
             trash = self.root / ".trash"
             trash.mkdir(mode=0o700, exist_ok=True)
             target = trash / project_id
@@ -169,7 +181,7 @@ class Projects:
             if target.exists():
                 raise BookError("书架上已有此项目，无法覆盖。")
             trash.rename(target)
-            return self.get(project_id)
+            return {"id": project_id}
 
     def catalog(self, project_id, source_id):
         if not re.fullmatch(r"b[a-f0-9]{16}", source_id):
@@ -234,6 +246,8 @@ class Projects:
 
     def validate(self, state):
         title_value(state["metadata"]["title"])
+        if 'target_title' in state:
+            title_value(state['target_title'])
         all_ids, all_segments = set(), set()
         valid_segments = {}
         for src in state["sources"]:
@@ -552,8 +566,7 @@ class Projects:
             if state["confirmed_revision"] != revision:
                 raise BookError("请先核对并确认当前版本，再生成 EPUB。")
             data, _ = Renderer(self.directory(project_id), state).build()
-            name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", display_title(state))
-            return data, name.encode('utf-8')[:220].decode('utf-8', 'ignore') + '.epub'
+            return data, epub_name(display_title(state), project_id)
 
     def export(self, project_id, revision):
         with self.lock:

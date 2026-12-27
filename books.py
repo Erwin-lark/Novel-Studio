@@ -261,6 +261,14 @@ def read_toc(root, base, source_id, ncx=False):
     return convert(containers[0]) if containers else []
 
 
+def nav_has_prose(body):
+    """The importer replaces nav documents as a unit, so flag mixed documents."""
+    if (body.text or '').strip() or any((el.tail or '').strip() for el in body):
+        return True
+    return any(nav_has_prose(el) for el in body if local(el.tag) not in {
+        'nav', 'header', 'footer', 'svg', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
+
+
 def import_epub(data, filename, directory, source_id):
     try:
         with checked_zip(data) as z:
@@ -292,12 +300,15 @@ def import_epub(data, filename, directory, source_id):
     if "META-INF/encryption.xml" in entries:
         raise BookError("此 EPUB 含加密资源，需使用不含加密资源的文件。")
     toc = []
+    mixed_nav = False
     nav_paths = set()
     for item in manifest.values():
         if "nav" in item["properties"]:
             nav_paths.add(item["path"])
             if item["path"] in entries:
-                toc = read_toc(parse_xml(entries[item["path"]]), item["path"], source_id)
+                document = parse_xml(entries[item['path']])
+                mixed_nav = any(nav_has_prose(body) for body in elements(document, 'body'))
+                toc = read_toc(document, item["path"], source_id)
                 if toc:
                     break
     if not toc:
@@ -450,7 +461,7 @@ def import_epub(data, filename, directory, source_id):
              if el.tag.startswith('{http://purl.org/dc/elements/1.1/}') and text_of(el).strip()
              and local(el.tag) in EXTRA_DC]
     return {"id": source_id, "filename": filename, "title": title, "author": author, "format": "epub",
-            "metadata": metadata, "extra_dc": extra,
+            "metadata": metadata, "extra_dc": extra, "mixed_nav": mixed_nav,
             "reading_order": original_order if flattened != original_order else [],
             "tree": [node(title, source_id, children=toc)], "segments": segments, "resources": resources,
             "samples": samples, "default_sample": best["id"], "cover": cover, "warnings": warnings}
@@ -770,6 +781,7 @@ class Renderer:
         self.loading_assets = set()
         self.issues = []
         self.sample, self.template_id = None, None
+        self.edition = None
         if state.get("template"):
             t = state["template"]
             self.template_id = t["source_id"]
@@ -777,6 +789,9 @@ class Renderer:
             self.sample = next((s for s in src["samples"] if s["id"] == t.get("sample_id")), None)
             if self.sample is None:
                 raise BookError("模板样式样本不存在。")
+            if t.get('full'):
+                from full_template import Edition
+                self.edition = Edition(self)
 
     def asset(self, sid, path, preview=False, visited=None):
         src = self.sources[sid]
@@ -791,6 +806,10 @@ class Renderer:
         visited.add(key)
         raw = (self.directory / "sources" / sid / "assets" / safe_path(path)).read_bytes()
         target = "assets/" + sid + "/" + path
+        if not preview and target in self.resources:
+            return quote(target, safe='/')
+        if self.edition and not re.fullmatch(r'(?:image/(?:png|jpeg|gif|webp|svg\+xml)|font/(?:ttf|otf|woff2?)|application/(?:font-woff|vnd.ms-opentype|x-font-ttf)|audio/(?:mpeg|mp4)|video/mp4)', media):
+            raise BookError('无法安全嵌入资源：' + path)
         if media == "text/css":
             raw = self.css(raw.decode("utf-8-sig", errors="replace"), sid, path, preview, visited).encode("utf-8")
         elif media == "image/svg+xml":
@@ -800,6 +819,11 @@ class Renderer:
             self.loading_assets.add(key)
             try:
                 svg = sanitize(parse_xml(raw))
+                if self.edition:
+                    from full_template import clean
+                    if local(svg.tag) != 'svg':
+                        raise BookError('SVG 图片格式无效。')
+                    clean(svg, target=sid != self.template_id)
                 self.rewrite(svg, sid, path, preview)
                 raw = ET.tostring(svg, encoding="utf-8")
             finally:
@@ -809,22 +833,48 @@ class Renderer:
         self.resources[target] = (media, raw)
         return quote(target, safe="/")
 
+    def relative_ref(self, dest, sid, base, preview):
+        if preview or not dest or (sid, base) not in self.loading_assets:
+            return dest
+        directory = posixpath.dirname('assets/' + sid + '/' + base)
+        return posixpath.relpath(dest, quote(directory, safe='/'))
+
     def css(self, css, sid, base, preview=False, visited=None):
+        if self.edition:
+            from full_template import safe_css
+            css = safe_css(css)
         css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
         css = re.sub(r"(?is)expression\s*\([^;]*\)|-moz-binding\s*:[^;]*", "", css)
         # Inline local imports, so every stylesheet URL is relative to the chapter.
         def import_css(match):
             ref = match.group(1) or match.group(2) or ""
             path, _ = resolve(base, ref)
+            if self.edition:
+                if not path or self.sources[sid]['resources'].get(path) != 'text/css' or len(visited or ()) > 12:
+                    raise BookError('母版引用的样式表缺失、嵌套过深或来自外部。')
+                self.edition.import_count += 1
+                if self.edition.import_count > 128:
+                    raise BookError('母版样式表的导入次数过多。')
+                self.edition.used.add(path)
             if not path or path not in self.sources[sid]["resources"] or (sid, path) in (visited or set()):
                 return ""
             raw = (self.directory / "sources" / sid / "assets" / safe_path(path)).read_text("utf-8", errors="replace")
-            return self.css(raw, sid, path, preview, set(visited or ()) | {(sid, path)})
+            if self.edition:
+                self.edition.expanded_bytes += len(raw)
+                if self.edition.expanded_bytes > 4 * 1024 * 1024:
+                    raise BookError('母版样式表展开后过大。')
+            rules = self.css(raw, sid, path, preview, set(visited or ()) | {(sid, path)})
+            media = match.group(3).strip()
+            if self.edition and media:
+                if not re.fullmatch(r'[\w\s().,:-]+', media):
+                    raise BookError('母版样式表含无法解析的媒体查询。')
+                rules = '@media ' + media + ' {' + rules + '}'
+            return rules
         imported_rules = []
         def hold_import(match):
             imported_rules.append(match)
             return "__STUDIO_CSS_IMPORT_%d__" % (len(imported_rules) - 1)
-        css = re.sub(r'''@import\s+(?:url\(\s*["']?([^\s\)"']+)["']?\s*\)|["']([^"']+)["'])\s*[^;]*;''', hold_import, css, flags=re.I)
+        css = re.sub(r'''@import\s+(?:url\(\s*["']?([^\s\)"']+)["']?\s*\)|["']([^"']+)["'])\s*([^;]*);''', hold_import, css, flags=re.I)
         def url(match):
             ref = match.group(1).strip().strip("\"'")
             if ref.startswith("#"):
@@ -833,12 +883,16 @@ class Renderer:
                 return 'url("' + ref + '")'
             path, fragment = resolve(base, ref)
             if not path or path not in self.sources[sid]["resources"]:
+                if self.edition:
+                    raise BookError('样式引用外部或缺失的资源，请修复后重试或仅迁移样式。')
                 self.issues.append("样式引用的资源缺失或为外部资源：" + ref[:150] + "；使用阅读器的备用显示。")
                 return "none"
-            dest = self.asset(sid, path, preview, visited)
+            dest = self.relative_ref(self.asset(sid, path, preview, visited), sid, base, preview)
             if fragment and dest:
                 dest += "#" + quote(fragment)
             return 'url("' + dest + '")'
+        if self.edition and re.search(r'@import\b', css, re.I):
+            raise BookError('母版含无法解析的样式引用。')
         css = re.sub(r"url\(([^)]*)\)", url, css, flags=re.I)
         for i, rule in enumerate(imported_rules):
             css = css.replace("__STUDIO_CSS_IMPORT_%d__" % i, import_css(rule))
@@ -854,6 +908,10 @@ class Renderer:
                 raw = (self.directory / "sources" / self.template_id / "assets" / safe_path(path)).read_text("utf-8", errors="replace")
                 css += "\n" + self.css(raw, self.template_id, path, preview, {(self.template_id, path)})
             css += "\n" + self.css(self.sample.get("inline_css", ""), self.template_id, self.sample["path"], preview)
+        return css + self.overrides(chapter)
+
+    def overrides(self, chapter):
+        css = ''
         style = {**self.state["style"], **(chapter or {}).get("style", {})}
         if style.get("indent") is not None:
             css += "\nbody p { text-indent: %sem !important; }" % style["indent"]
@@ -861,7 +919,8 @@ class Renderer:
             css += "\nbody, body p { line-height: %s !important; }" % style["line_height"]
         if style.get("paragraph_gap") is not None:
             css += "\nbody p { margin-top: %sem !important; margin-bottom: %sem !important; }" % (style["paragraph_gap"], style["paragraph_gap"])
-        css += "\nbody .studio-title { text-indent: 0 !important; }"
+        if not self.edition:
+            css += "\nbody .studio-title { text-indent: 0 !important; }"
         if style.get("heading_align", "template") != "template":
             css += "\nbody .studio-title { text-align: %s !important; }" % style["heading_align"]
         return css
@@ -873,11 +932,15 @@ class Renderer:
                 el.set("alt", "")
             for attr in list(el.attrib):
                 name = local(attr)
-                if name == "srcset":
+                if self.edition and (name == 'style' or name in {'fill', 'filter', 'stroke', 'mask', 'clip-path',
+                                                               'marker-start', 'marker-mid', 'marker-end', 'cursor'}):
+                    el.set(attr, self.css(el.attrib[attr], sid, base, preview))
+                elif name == "srcset":
                     del el.attrib[attr]
                 elif name in {"src", "href", "poster"}:
                     ref = el.attrib[attr]
-                    if ref.startswith("#") and unquote(ref[1:]) in local_anchors and el.tag.startswith("{http://www.w3.org/2000/svg}"):
+                    if ref.startswith("#") and unquote(ref[1:]) in local_anchors and (
+                            el.tag.startswith("{http://www.w3.org/2000/svg}") or self.edition and sid == self.template_id):
                         continue
                     if name == "src" and re.match(r"^data:image/(?:png|jpeg|gif|webp);base64,[a-zA-Z0-9+/=]+$", ref, re.I):
                         continue
@@ -893,7 +956,8 @@ class Renderer:
                     elif (sid, path) in self.doc_map:
                         dest = self.doc_map[(sid, path)]
                         if fragment:
-                            self.issues.append("内部链接锚点未收录：" + path + "#" + fragment)
+                            if not self.edition or sid != self.template_id:
+                                self.issues.append("内部链接锚点未收录：" + path + "#" + fragment)
                             dest += "#" + quote(fragment)
                     elif path in self.sources[sid]["resources"]:
                         dest = self.asset(sid, path, preview)
@@ -902,7 +966,7 @@ class Renderer:
                     else:
                         self.issues.append("内部链接目标未收录：" + path + ("#" + fragment if fragment else ""))
                         dest = ""
-                    el.attrib[attr] = dest
+                    el.attrib[attr] = self.relative_ref(dest, sid, base, preview)
 
     def chapter(self, n, preview=False):
         body = x("body")
@@ -911,6 +975,11 @@ class Renderer:
         for cid in n["segments"]:
             sid, meta = self.segments[cid]
             part = sanitize(parse_xml((self.directory / "sources" / sid / "segments" / (cid + ".xhtml")).read_bytes()))
+            if self.edition:
+                from full_template import clean
+                clean(part, target=True)
+                for el in part.iter():
+                    el.attrib.pop('style', None)
             self.rewrite(part, sid, meta["path"], preview)
             if part.get("id"):
                 part.insert(0, x("span", {"id": part.get("id")}))
@@ -962,10 +1031,12 @@ class Renderer:
             outer.text, body.text = body.text, None
             outer.extend(list(body))
             body[:] = [outer]
-        return body
+        return self.edition.chapter(n, body, preview) if self.edition else body
 
-    def document(self, title, body, css, preview=False):
+    def document(self, title, body, css, preview=False, attributes=None):
         root = x("html", {"lang": self.state["metadata"].get("language", "zh-CN"), "{" + XML + "}lang": self.state["metadata"].get("language", "zh-CN")})
+        if attributes:
+            root.attrib.update({k: v for k, v in attributes.items() if k in {'class', 'dir'}})
         head = x("head")
         head.append(x("title", text=title))
         if preview:
@@ -975,6 +1046,11 @@ class Renderer:
         return b'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n' + ET.tostring(root, encoding="utf-8")
 
     def preview(self, node_id):
+        if self.edition:
+            if node_id in self.edition.aux:
+                return self.edition.extra(node_id, True)
+            if node_id == 'nav':
+                return self.navigation(True)
         n = next((n for n, _ in walk(self.state["tree"]) if n["id"] == node_id), None)
         if n is None:
             raise BookError("章节不存在。")
@@ -982,14 +1058,42 @@ class Renderer:
             original = next((entry for entry, _ in walk(self.state["tree"]) if n["alias"] in entry["segments"]), None)
             if original:
                 n = original
-        return self.document(n["title"], self.chapter(n, True), self.stylesheet(True, n), True)
+        body = self.chapter(n, True)
+        if self.edition:
+            return self.edition.document(n['title'], self.edition.pages[n['id']], body, True, n)
+        return self.document(n["title"], body, self.stylesheet(True, n), True)
+
+    def target(self, n):
+        return (self.owner.get(n.get("alias"), n["id"]) if not n["segments"] else n["id"]) + ".xhtml"
+
+    def navigation(self, preview=False):
+        nav_body = x("body")
+        nav = x("nav", {"{" + EPUB + "}type": "toc", "id": "toc"})
+        nav.append(x("h1", text="目录"))
+        def nav_list(nodes):
+            ol = x("ol")
+            for n in nodes:
+                if not n["included"]:
+                    continue
+                li = x("li")
+                li.append(x("a", {"href": self.target(n)}, n["title"]))
+                if any(c["included"] for c in n["children"]):
+                    li.append(nav_list(n["children"]))
+                ol.append(li)
+            return ol
+        listing = nav_list(self.state["tree"])
+        if self.edition and self.edition.nav:
+            return self.edition.navigation(listing, preview)
+        nav.append(listing)
+        nav_body.append(nav)
+        return self.document("目录", nav_body, "", preview)
 
     def build(self):
         if not self.sample:
             raise BookError("请先选择模板。")
         if not self.owner:
             raise BookError("没有纳入任何正文。")
-        css = self.stylesheet()
+        css = self.stylesheet() if not self.edition else None
         files = {}
         spine = []
         manifest = []
@@ -1007,7 +1111,8 @@ class Renderer:
             self.resources[cover_path] = (cover["media"], raw)
         # A source cover keeps the original spine exactly as imported. Its
         # manifest image can also be used by readers without a separate page.
-        if cover_path and cover['kind'] != 'source':
+        has_cover_page = self.edition and any(p['role'] == 'cover' for p in self.edition.aux.values())
+        if cover_path and cover['kind'] != 'source' and not has_cover_page:
             body = x("body")
             body.append(x("img", {"src": quote(cover_path, safe="/"), "alt": self.state["metadata"]["title"]}))
             files["cover.xhtml"] = self.document("封面", body, "body{margin:0;text-align:center}img{max-width:100%;max-height:100vh}")
@@ -1018,7 +1123,10 @@ class Renderer:
                 continue
             body = self.chapter(n)
             path = n["id"] + ".xhtml"
-            files[path] = self.document(n["title"], body, self.stylesheet(chapter=n) if n.get("style") else css)
+            if self.edition:
+                files[path] = self.edition.document(n['title'], self.edition.pages[n['id']], body, False, n)
+            else:
+                files[path] = self.document(n["title"], body, self.stylesheet(chapter=n) if n.get("style") else css)
             properties = []
             if any(local(el.tag) == "svg" for el in body.iter()):
                 properties.append("svg")
@@ -1037,26 +1145,16 @@ class Renderer:
                 raise BookError('阅读顺序与书稿内容不一致，请核对目录。')
             pages = iter(order)
             spine = [next(pages) if page in original_ids else page for page in spine]
-        def target(n):
-            return (self.owner.get(n.get("alias"), n["id"]) if not n["segments"] else n["id"]) + ".xhtml"
-        nav_body = x("body")
-        nav = x("nav", {"{" + EPUB + "}type": "toc", "id": "toc"})
-        nav.append(x("h1", text="目录"))
-        def nav_list(nodes):
-            ol = x("ol")
-            for n in nodes:
-                if not n["included"]:
-                    continue
-                li = x("li")
-                li.append(x("a", {"href": target(n)}, n["title"]))
-                if any(c["included"] for c in n["children"]):
-                    li.append(nav_list(n["children"]))
-                ol.append(li)
-            return ol
-        nav.append(nav_list(self.state["tree"]))
-        nav_body.append(nav)
-        files["nav.xhtml"] = self.document("目录", nav_body, "")
-        manifest.append(("nav", "nav.xhtml", "application/xhtml+xml", "nav"))
+        if self.edition:
+            for key in self.edition.aux:
+                path = key + '.xhtml'
+                files[path] = self.edition.extra(key, False)
+                flags = 'svg' if elements(parse_xml(files[path]), 'svg') else ''
+                manifest.append((key, path, 'application/xhtml+xml', flags))
+            spine = self.edition.front + spine + self.edition.back
+        files["nav.xhtml"] = self.navigation()
+        nav_flags = 'nav svg' if self.edition and elements(parse_xml(files['nav.xhtml']), 'svg') else 'nav'
+        manifest.append(("nav", "nav.xhtml", "application/xhtml+xml", nav_flags))
         ncx_ns = "http://www.daisy.org/z3986/2005/ncx/"
         ncx = ET.Element("{" + ncx_ns + "}ncx", {"version": "2005-1"})
         book_id = "urn:uuid:" + self.state["id"]
@@ -1080,7 +1178,7 @@ class Renderer:
                 order += 1
                 point = ncx_sub(parent, "navPoint", {"id": "toc-" + n["id"], "playOrder": str(order)})
                 ncx_sub(ncx_sub(point, "navLabel"), "text").text = n["title"]
-                ncx_sub(point, "content", {"src": target(n)})
+                ncx_sub(point, "content", {"src": self.target(n)})
                 ncx_nodes(point, n["children"])
         ncx_nodes(navmap, self.state["tree"])
         files["toc.ncx"] = ET.tostring(ncx, encoding="utf-8", xml_declaration=True)
@@ -1105,7 +1203,9 @@ class Renderer:
         opf.extend(['<meta property="dcterms:modified">' + modified + '</meta>', '</metadata><manifest>'])
         for item_id, path, media, props in manifest:
             opf.append('<item id="%s" href="%s" media-type="%s"%s />' % (esc(item_id), esc(quote(path, safe="/")), esc(media), ' properties="' + props + '"' if props else ""))
-        opf.append('</manifest><spine toc="ncx">')
+        direction = self.edition.direction if self.edition else None
+        progression = f' page-progression-direction="{direction}"' if direction in ('rtl', 'ltr') else ''
+        opf.append('</manifest><spine toc="ncx"' + progression + '>')
         opf.extend('<itemref idref="' + item_id + '"/>' for item_id in spine)
         opf.append('</spine></package>')
         files["package.opf"] = "\n".join(opf).encode()
@@ -1129,7 +1229,7 @@ class Renderer:
                     raise BookError("导出中存在重复锚点：" + path + " / " + ", ".join(duplicate[:5]))
                 ids[path] = set(anchors)
         for path, raw in files.items():
-            if not path.endswith(".xhtml"):
+            if not path.endswith((".xhtml", ".svg")):
                 continue
             for el in parse_xml(raw).iter():
                 for attr, ref in el.attrib.items():

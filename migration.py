@@ -12,11 +12,14 @@ import tempfile
 import threading
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import layout
-from books import BookError, import_source, walk
-from projects import Projects, display_title, new_state, now
+from books import (BUILTIN_TEMPLATE_NAME, BookError, Renderer, import_source,
+                   parse_xml, safe_path, walk)
+from full_template import Master, role_for
+from projects import Projects, display_title, epub_name, new_state, now
 
 LIMIT = 100 * 1024 * 1024
 MAX_BOOKS = 30
@@ -84,6 +87,9 @@ class Batch:
         self.stage = Projects(root / 'drafts')
         self.master = None
         self.options = {}
+        self.full_sources = []
+        self.plan = None
+        self.full = None
         self.profile = None
         self.items = {}
         self.touched = time.monotonic()
@@ -125,20 +131,78 @@ class Batch:
                     raw = self.shelf.catalog(project, src['id'])
                     for s in sorted(raw['samples'], key=lambda s: s['id'] != raw['default_sample']):
                         add(raw, s['id'], '原书 · ' + s['label'], new_state()['style'])
-        return {'title': title, 'choices': choices, 'mobi': bool(converter()), 'limit': MAX_BOOKS}
+        labels = []
+        def original(source):
+            if (directory / 'sources' / source['id'] / 'original.epub').is_file():
+                self.full_sources.append((directory, source))
+                labels.append('原始 EPUB · ' + source['filename'])
+        if not template or cat['filename'] != BUILTIN_TEMPLATE_NAME:
+            original(cat)
+        if template:
+            for src in state['sources']:
+                if src['format'] == 'epub' and src['id'] != template['source_id']:
+                    original(self.shelf.catalog(project, src['id']))
+            # A full edition's original EPUB, if present, is the target text.
+            # Default to its saved edition so it can be used as a master again.
+            pos = 0 if template.get('full') else len(labels)
+            self.full_sources.insert(pos, None)
+            labels.insert(pos, '项目当前成书 · 含已保存的编辑')
+        return {'title': title, 'choices': choices, 'fullSources': labels,
+                'mobi': bool(converter()), 'limit': MAX_BOOKS}
 
-    def choose(self, key, decorations):
+    def inspect(self, index):
+        if self.items or type(index) is not int or not 0 <= index < len(self.full_sources):
+            raise BookError('请重新选择完整母版。')
+        with self.shelf.lock:
+            if self.master:
+                state = self.shelf.load(self.master[0])['state']
+                if state['revision'] != self.master[1]:
+                    raise BookError('母版已更新，请重新选择。')
+            if not self.full_sources[index]:
+                data, issues = Renderer(self.shelf.directory(self.master[0]), state).build()
+                if issues:
+                    raise BookError('当前成书有未解决的引用，请先核对项目：' + '；'.join(issues[:3]))
+                self.full_sources[index] = self.root, import_source(data, '当前成书.epub', self.root)
+            self.plan = Master(*self.full_sources[index])
+            self.plan_index = index
+            return self.plan.review()
+
+    def cover(self):
+        if not self.plan:
+            raise BookError('请先选择完整母版。')
+        path = self.plan.source.get('cover')
+        media = self.plan.source['resources'].get(path)
+        if media not in {'image/jpeg', 'image/png', 'image/gif', 'image/webp'}:
+            raise BookError('封面格式不支持缩略图，请预览封面页。')
+        return (self.plan.root / 'assets' / safe_path(path)).read_bytes(), media
+
+    def choose(self, key, decorations, mode='style', index=0, roles=None):
+        if mode == 'full' and not self.items:
+            if self.plan is None or self.plan_index != index:
+                self.inspect(index)
+            warnings = self.plan.compile(roles)
+            self.full = self.plan
+            self.profile = None
+            return {'warnings': warnings, 'ornaments': 0}
+        if mode != 'style':
+            raise BookError('请重新选择迁移方式。')
         if self.items or key not in self.options:
             raise BookError('请返回并重新选择母版。')
         directory, cat, sid, style = self.options[key]
+        if cat.get('layout'):
+            if not self.full_sources[0]:
+                self.inspect(0)
+            directory, cat = self.full_sources[0]
+            sid = cat['default_sample']
         css, assets = layout.extract(directory, cat, sid, decorations is True)
         if not re.search(r'\{\s*\w', css) and style == new_state()['style']:
             raise BookError('此样本没有可迁移的样式，请选择其他章节或母版。')
         self.profile = (css, assets, style)
+        self.full = None
         return {'ornaments': len(assets)}
 
     def prepare(self, key, data, name, project):
-        if not self.profile or not re.fullmatch('[a-zA-Z0-9_-]{1,64}', key):
+        if not (self.profile or self.full) or not re.fullmatch('[a-zA-Z0-9_-]{1,64}', key):
             raise BookError('请先确定母版样式。')
         if key in self.items:
             return self.items[key]['summary']
@@ -163,20 +227,35 @@ class Batch:
             doc = self.stage.load(pid)
             state = doc['state']
             old = state['template']
-            if state['cover']['kind'] == 'template':
+            if not self.full and state['cover']['kind'] == 'template':
                 raw, media = self.stage.cover_image(pid)
                 if media not in {'image/png', 'image/jpeg'}:
                     raise BookError('请先将目标项目的模板封面换成 PNG 或 JPEG，再重试。')
                 state['cover'] = self.stage.upload(pid, raw, '封面', 'cover', state['revision'])['cover']
             if old and old['source_id'] not in {s['id'] for s in state['sources']}:
                 shutil.rmtree(directory / 'sources' / old['source_id'])
-            css, assets, style = self.profile
-            state['template'] = layout.install(directory, css, assets)
-            state['style'] = copy.deepcopy(style)
+            state.pop('edition', None)
+            state.pop('target_title', None)
+            if self.full:
+                state['target_title'] = state['metadata']['title']
+                state['style'] = new_state()['style']
+                self.full.install(directory, state)
+                self.stage.apply_op(state, {'op': 'metadata', 'values': state['metadata'].copy()})
+                excluded = self.exclude_matter(state, directory)
+            else:
+                css, assets, style = self.profile
+                state['template'] = layout.install(directory, css, assets)
+                state['style'] = copy.deepcopy(style)
             for node, _ in walk(state['tree']):
                 node.pop('style', None)
             state.update(revision=0, confirmed_revision=None, created=now(), updated=now())
             self.stage.validate(state)
+            if self.full:
+                renderer = Renderer(directory, state)
+                _, issues = renderer.build()
+                if issues:
+                    raise BookError('无法完整套用，请核对母版和目标书的引用：' + '；'.join(issues[:3]))
+                renderer.edition.prune()
             self.stage.save({'state': state, 'events': [], 'undo': [], 'redo': []})
             size = sum(f.stat().st_size for f in directory.rglob('*') if f.is_file())
             if size + sum(i['size'] for i in self.items.values()) > 1024**3:
@@ -188,11 +267,43 @@ class Batch:
                 raise BookError('目标书没有已纳入的正文。')
             info = {'title': state['metadata']['title'], 'author': state['metadata']['author'],
                     'chapters': chapters, 'cover': state['cover']['kind'] != 'none'}
+            if self.full:
+                layout_pages = renderer.edition.aux
+                info.update(target=state['target_title'], excluded=excluded,
+                            pages=[{'id': k, 'title': p['title']} for k, p in layout_pages.items()]
+                                  + [{'id': 'nav', 'title': '目录'}])
             self.items[key] = dict(pid=pid, guard=guard, source=project, digest=digest, size=size, summary=info, result=None)
             return info
         except Exception:
             shutil.rmtree(directory, ignore_errors=True)
             raise
+
+    def exclude_matter(self, state, directory):
+        """Replace standalone target publication pages. Notes, illustrations and prose stay included."""
+        sources = {src['id']: self.stage.catalog(state['id'], src['id']) for src in state['sources']
+                   if src['format'] == 'epub'}
+        if any(src.get('mixed_nav') for src in sources.values()):
+            raise BookError('目标书目录与正文或附文混排，请拆分后重新导入。')
+        multiple = {sid: Counter(seg['path'] for seg in src['segments'].values()) for sid, src in sources.items()}
+        excluded = []
+        for n, active in walk(state['tree']):
+            source = sources.get(n['source_id'])
+            if not active or not source or n['children'] or len(n['segments']) != 1:
+                continue
+            cid = n['segments'][0]
+            seg = source['segments'].get(cid)
+            if not seg:
+                continue
+            body = parse_xml((directory / 'sources' / source['id'] / 'segments' / (cid + '.xhtml')).read_bytes())
+            if multiple[source['id']][seg['path']] > 1:
+                continue
+            role = role_for(body, seg['path'], n['title'], source.get('cover'), target=True)
+            if role in {'front', 'back', 'cover'}:
+                n['included'] = False
+                excluded.append(n['title'])
+                if n['id'] in state.get('reading_order', []):
+                    state['reading_order'].remove(n['id'])
+        return excluded
 
     def item(self, key):
         if key not in self.items:
@@ -248,8 +359,7 @@ class Batch:
         item = self.item(key)
         if not item['result']:
             raise BookError('请先确认生成新书。')
-        title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', item['result']['title'])
-        name = title.encode('utf-8')[:220].decode('utf-8', 'ignore') + '.epub'
+        name = epub_name(item['result']['title'], item['pid'])
         return self.shelf.directory(item['pid']) / 'exports' / 'migration.epub', name
 
     def archive(self):
@@ -318,7 +428,12 @@ class Migrations:
             if operation == 'close':
                 return self.discard(token)
             if operation == 'choose':
-                return batch.choose(payload['sample'], payload.get('decorations'))
+                return batch.choose(payload.get('sample'), payload.get('decorations'), payload.get('mode', 'style'),
+                                    payload.get('index', 0), payload.get('roles'))
+            if operation == 'inspect':
+                return batch.inspect(payload.get('index', 0))
+            if operation == 'cover':
+                return batch.cover()
             if operation == 'stage':
                 return batch.prepare(key, payload, name, project)
             if operation == 'remove':
