@@ -54,6 +54,8 @@ class ProxyModeTests(unittest.TestCase):
             self.assertNotIn("__STUDIO_", page)
         with self.call("/app.js") as response:
             self.assertIn(b"studio-base", response.read())
+        with self.call("/api/collections") as response:
+            self.assertEqual(json.load(response), [])
         with self.call("/api/projects", json.dumps({"title": "测试合集"}).encode()) as response:
             state = json.load(response)
         prefix = "/api/projects/" + state["id"]

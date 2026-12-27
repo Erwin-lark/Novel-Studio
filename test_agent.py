@@ -151,6 +151,22 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.book['style']['line_height'], 1.85)
         self.assertEqual(before, documents(self.render()))
 
+    def test_narrow_style_request_cannot_change_other_fields(self):
+        original = documents(self.render())
+        op = dict(op='style', values=dict(line_height=2.2, indent=5, paragraph_gap=4, heading_align='right'))
+        proposal = self.ask(op, 'chapter', '只把行间距设为 2.2，缩进和段距保持不变')
+        self.assertEqual(proposal['items'][0]['after'], '行距 2.2')
+        self.apply(proposal)
+        self.assertEqual(self.book['tree'][0]['style'], {'line_height': 2.2})
+        for message in ['调整行距', 'Change line spacing only', '行高改成 2.2，别动缩进', '调整行距其他不变']:
+            self.assertEqual(self.ask(op, 'chapter', message)['items'], [])
+        with self.assertRaises(BookError):
+            self.ask(dict(op='style', values=dict(indent=1)), message='请调整行距')
+        self.gateway.complete.return_value = json.dumps({'operations': [op, dict(op='clean')]})
+        with self.assertRaises(BookError):
+            self.agent.propose(self.pid, dict(revision=self.book['revision'], scope='book', message='仅调整行距'))
+        self.assertEqual(documents(self.render()), original)
+
     def test_style_noop_inheritance_mixed_changes_and_reopen(self):
         self.apply(self.ask(dict(op='style', values=dict(line_height=2.1, indent=2))))
         initial = self.store.load(self.pid)

@@ -214,6 +214,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/import' and method == 'POST':
             self.reply(self.server.projects.create_from_file(self.body(True), query.get('name', [''])[0]))
             return
+        if path == '/api/collections' and method == 'GET':
+            self.reply(self.server.jobs.list())
+            return
         if path == "/api/projects":
             if method == "GET":
                 self.reply(self.server.projects.list())

@@ -47,6 +47,26 @@ def describe(values):
                       str(v) if v is not None else '跟随模板') for k, v in values.items())
 
 
+def requested_styles(message):
+    """Limit a specific typography request even if the model fills every example field."""
+    fields = {
+        'line_height': r'行[间間]?距|行高|line[ _-]?(?:height|spacing)',
+        'indent': r'缩进|縮排|缩排|indent',
+        'paragraph_gap': r'段(?:落)?[间間]?距|段前|段后|paragraph[ _-]?(?:gap|spacing)',
+        'heading_align': r'标题.{0,5}(?:对齐|居中|靠左|靠右|居左|居右)|(?:heading|title)[ _-]?align',
+    }
+    if not any(re.search(pattern, message, re.I) for pattern in fields.values()):
+        return None  # e.g. a request to copy the entire chapter style
+    requested = set()
+    for clause in re.split(r'[，,。；;\n]', message):
+        positive = re.split(r'不要|不改|别动|保留|不调整|其余|其他|其它|without|except|do not|leave ', clause, flags=re.I)[0]
+        if re.search(r'不变|不动|unchanged', positive, re.I):
+            continue
+        positive = re.split(r'保持|维持', positive)[0]
+        requested.update(key for key, pattern in fields.items() if re.search(pattern, positive, re.I))
+    return requested
+
+
 def style_delta(book, target, active, values):
     """Compare effective chapter values, including overrides affected by a book change."""
     local = target.get('style', {}) if target else {}
@@ -180,9 +200,12 @@ class Agent:
             check(isinstance(payload, dict) and set(payload) == {'operations'})
             actions = payload['operations']
             check(isinstance(actions, list) and 1 <= len(actions) <= 50)
+            only_style = requested_styles(message) is not None and re.search(r'只|仅|單獨|单独|only', message, re.I)
             items, styles = [], {}
             for op in actions:
                 check(isinstance(op, dict) and op['op'] in FIELDS and set(op) == {'op', *FIELDS[op['op']].split()})
+                if only_style:
+                    check(op['op'] in ('style', 'copy'))
                 for item in self.expand(op, state, view, active, ids, lines, scope, selection, message, source, samples):
                     action = item['operation']
                     if action['op'] in ('style', 'chapter_style'):
@@ -276,6 +299,11 @@ class Agent:
                     values = sample_values(view, sample)
                     label += ' · 来自 ' + sample['label']
             self.projects.apply_op({'style': {}}, dict(op='style', values=values))
+            requested = requested_styles(message)
+            if requested is not None:
+                values = {key: value for key, value in values.items() if key in requested}
+                if not values:
+                    raise BookError('返回的排版属性与指令不符，请重新指定要调整的项目。')
             before, values = style_delta(state['style'], target, active, values)
             if not values:
                 return []

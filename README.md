@@ -26,21 +26,21 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** Choose 网页采集 for an authorized public chapter or contents URL. Choose 导入 TXT / EPUB to drop a file, open a project backup, or resume a book from 我的项目. Use 添加内容 for additional sources in the same project.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. To combine books, open its 目录 and choose 添加内容.
 
-   **开始或继续。** 用「网页采集」输入有权使用的公开章节页或目录页地址，或在「导入 TXT / EPUB」中拖入文件、打开项目备份。从「我的项目」继续编辑已有作品，用「添加内容」在同一项目内追加来源。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。合书时从「目录」点「添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
    **核对采集。** 网页在后台下载。从「采集记录」查看进度或重试。校对方案中保留段落编号，修改标题、整行调整顺序，核对删除或保留的清理项。点「重新校对」再点「加入当前项目」，章节直接进入编辑区。再次加入时会跳过首尾去空白后正文完全相同的采集内容，保留人工修改。网页正文变化可能形成新章，导出前请检查疑似重复项。
 
-3. **Edit and arrange.** TXT import detects volumes and chapter headings such as 第一卷, 序章 and 番外. Use 章节 to adjust the outline and 标题 to rename an entry. Edit plain paragraphs in the center and use Save or Ctrl/Cmd+S. Paragraphs with inline formatting, images, links or footnotes are protected. Use 预览 for the rendered page. On narrow screens, open the contents and Agent drawers from the editor toolbar.
+3. **Edit and arrange.** TXT import detects headings such as 第一卷, 序章 and 番外. Use 整理章节 (章节 on phones) to split, merge, move, group or exclude entries. Progress counts included chapters with content. Edit plain paragraphs directly and press Ctrl/Cmd+S or click 待保存. The editor protects formatted text, images, links and footnotes. Switch between 书稿 and 预览 to see the rendered chapter.
 
-   **编辑与编排。** 导入 TXT 时自动识别「第一卷」「序章」「番外」等标题。用「章节」调整目录，用「标题」重命名。在中间编辑普通段落，点「保存」或按 Ctrl/Cmd+S。含行内格式、插图、链接或脚注的段落保留原结构，请在「预览」查看成书效果。窄屏可从编辑工具栏打开目录与 Agent 抽屉。
+   **编辑与编排。** TXT 导入会识别「第一卷」「序章」「番外」等标题。点「整理章节」（窄屏下为「章节」）分章、合并、移动、分卷或排除。进度只统计已纳入且有正文的章。直接编辑普通段落，按 Ctrl/Cmd+S 或点「待保存」。富文本、插图、链接和脚注受保护。在「书稿」和「预览」之间切换可核对成书效果。
 
-4. **Set the design.** In 排版, use the built-in layout or select a template EPUB and sample. Set indentation, line height, paragraph spacing and heading alignment. Save book details and a PNG or JPEG cover under 书籍信息. Apply each panel’s changes before switching panels.
+4. **Set the design.** Use 排版 to choose an EPUB template and sample, set book defaults or override individual chapter styles. Use 书籍 for metadata and a PNG or JPEG cover. Shelf illustrations are placeholders. Switching tools, chapters or returning to the shelf saves changed fields. If saving fails, your draft stays open. Retry or download the draft text in the editor before reloading. Escape closes a dialog or tool.
 
-   **设置版式。** 在「排版」中使用内置版式或选择模板 EPUB 和样本，设置缩进、行距、段距和标题对齐。在「书籍信息」中保存资料，上传 PNG 或 JPEG 封面。切换面板前请先应用各面板的改动。
+   **设置版式。** 在「排版」选择模板 EPUB 与样本，修改全书默认值或单章样式。在「书籍」填写资料或上传 PNG、JPEG 封面。书架占位图案不写入书中。切换工具、换章或返回书架时会保存已改动的字段。保存失败时保留草稿，可修正重试，在书稿中还可下载草稿文字。按 Escape 关闭弹窗或工具。
 
 5. **Review and export.** Open 核对与导出 to review counts, excluded entries, possible duplicates and resource errors. Fix blocking errors, then confirm and download EPUB or TXT. Changes invalidate confirmation. A `.epubstudio` backup restores as a separate project and includes the source material, template, covers and current edits. Keep it private. Undo history, collection jobs and Agent settings stay on the server.
 
@@ -62,9 +62,9 @@ The gateway receives your request, the scoped outline, style settings, candidate
 | Chapter / 当前章节 | 把行距调整为 2.4；找出并删除本章的站点广告 |
 | Selection / 选中文字 | 从选中文字的开头分章 |
 
-Send one instruction at a time. Use **+** to select a chapter, sample or template as the formatting source, or supply a cover. The Agent can also arrange the outline, use book details you type, and open the export review. Press Enter to send, Shift+Enter for a line break. Inspect the before and after values and check individual changes before applying. You can discard or undo them. Proposals expire after 30 minutes or a project change.
+Send one instruction at a time. Use **+** to select a chapter, sample or template as the formatting source, or supply a cover. The Agent can also arrange the outline, use book details you type, and open the export review. Press Enter to send, Shift+Enter for a line break. Inspect the before and after values and check individual changes before applying. You can discard or undo them. Proposals expire after 30 minutes or a project change. A request for line spacing alone filters out other formatting fields. Cancel a pending request or switch chapters to ignore a late reply.
 
-每次发送一条指令。用 **+** 选择章节、样本或模板作为排版来源，或上传备用封面。Agent 还可安排目录层级和顺序、使用你提供的书籍资料、打开导出核对。按 Enter 发送，Shift+Enter 换行。核对修改前后差异，逐项勾选后应用，也可放弃或撤销。提案在 30 分钟后或项目修改后失效。
+每次发送一条指令。用 **+** 选择章节、样本或模板作为排版来源，或上传备用封面。Agent 还可安排目录层级和顺序、使用你提供的书籍资料、打开导出核对。按 Enter 发送，Shift+Enter 换行。核对修改前后差异，逐项勾选后应用，也可放弃或撤销。提案在 30 分钟后或项目修改后失效。单独要求调整行距时会过滤其他排版字段。取消请求或切换章节后，迟到的回复会被忽略。
 
 The server accepts only supported production operations. It checks source positions and the saved revision. Automatic removal is limited to recognizable standalone site notices. Adjacent leaf chapters from the same source can be merged. The Agent cannot write new prose or supply replacement text, custom CSS, executable commands or arbitrary deletions. Manual editing is always available.
 
@@ -170,4 +170,4 @@ Publishing checks for a clean checkout at the current remote main commit, rebuil
 
 发布时检查本地工作区干净且与远端 main 提交一致，重新生成安装包并比较校验值。遇到冲突标签或草稿时停止。对同一已发布提交重试会复核现有版本与下载文件。运行包只含运行所需文件和说明，开发工具与测试在源码仓库中。
 
-[MIT license](LICENSE) · [MIT 许可证](LICENSE)
+[MIT license](LICENSE) · [MIT 许可证](LICENSE) · [Lucide and Feather notices / 图标许可与署名](THIRD_PARTY_NOTICES.md)
