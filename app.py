@@ -211,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             media = "text/javascript; charset=utf-8" if name.endswith('.js') else {
                 "index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
                 "favicon.svg": "image/svg+xml"}[name]
-            content = (HERE / "static" / name).read_bytes()
+            content = (HERE / "web" / "static" / name).read_bytes()
             if name == "index.html":
                 content = content.replace(b"__STUDIO_BASE__", html.escape(prefix, quote=True).encode())
             self.reply(content, media=media)
