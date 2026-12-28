@@ -164,6 +164,8 @@ TERMINAL_NOISE_RE = re.compile(
     r"User-generated content only\.|"
     r"若发现本帖涉嫌未成年|"
     r"所有跟帖[：:]|"
+    r"楼主本月热帖推荐[：:]?|"
+    r">>>查看更多帖主社区动态|"
     r"\[\s*广告服务\s*\]"
     r")",
     re.IGNORECASE,
@@ -175,8 +177,11 @@ DROP_LINE_RE = re.compile(
     r"[＊*]{8,}|"
     r"评分完成[：:].{1,200}|"
     r"原创[：:].{0,160}?\d{4}[-_/]\d{1,2}[-_/]\d{1,2}.{0,160}?首发[：:].{1,160}|"
-    r"送交者\s*:.+?已读\d+次.*|"
-    r"回复\s*:.{1,300}|"
+    r"送交者\s*[:：].{1,200}|"
+    r"已读\s*\d+\s*次(?:\s+\d+\s*赞)?.*|"
+    r"(?:大字阅读|正常字体)\s+繁体.*|"
+    r"网友标记AI比例\s*[:：]\s*\d+%.*|"
+    r"回复\s*[:：].{1,300}|"
     r"\[\s*(?:手机扫描浏览分享|返回主帖|返回.+?首页|联系我们|Contact us)\s*\]|"
     r"(?:上一[章页]\s*[|｜/]\s*下一[章页]|"
     r"上一[章页]|下一[章页]|返回目录|打印|收藏|回复|举报|分享)"
@@ -207,11 +212,12 @@ FORUM_ARTICLE_METADATA_LINE_RE = re.compile(
     r"(?:"
     r"(?:作者|原作)\s*[：:]\s*\S.{0,100}|"
     r"\d{4}[/_-]\d{1,2}[/_-]\d{1,2}\s*发表于\s*[：:].{0,160}|"
-    r"字数\s*[：:]\s*\d{1,12}"
+    r"字数\s*[：:]\s*[0-9,，]+(?:\s*字)?|"
+    r"标签\s*[：:]\s*\S.{0,160}"
     r")"
 )
 PARAGRAPH_END_RE = re.compile(
-    r"(?:(?:[。！？!?]|……|[…]{2,})[」』）)”’]?|[」』）)”’])$"
+    r"(?:(?:[。！？!?]|……|[…]{2,})[」』）)”’】\]》]?|[」』）)”’])$"
 )
 SOFT_LINE_END_RE = re.compile(r"[，、；;：:,]$")
 SKIP_TAGS = {"script", "style", "noscript", "svg", "canvas", "form", "button", "iframe"}
@@ -274,13 +280,15 @@ FORUM_INSTALLMENT_RE = re.compile(
     r"[（(]\s*(?P<token>[^）)]{1,60})\s*[）)](?P<suffix>.*)$"
 )
 INSTALLMENT_NUMBER_RE = re.compile(
-    r"^(?P<start>[0-9]+(?:\.[0-9]+)*)"
+    r"^(?:第\s*)?(?P<start>[0-9]+(?:\.[0-9]+)*)"
     r"(?P<start_phase>[上中下前后续]*)(?P<start_variant>[a-z]?)"
     r"(?:\s*(?:part|pt)\.?\s*(?P<start_part>[0-9]+))?"
     r"(?:\s*[-—~～至到]\s*(?P<end>[0-9]+(?:\.[0-9]+)*)"
     r"(?P<end_phase>[上中下前后续]*)(?P<end_variant>[a-z]?)"
     r"(?:\s*(?:part|pt)\.?\s*(?P<end_part>[0-9]+))?)?"
-    r"(?P<finish>完)?$",
+    r"(?:\s*[章节回话])?"
+    r"(?:\s*(?P<finish>完结|全文完|全本|大结局|完|全|终))?"
+    r"(?:\s*(?:待续|未完))?$",
     re.IGNORECASE,
 )
 INSTALLMENT_BRANCH_TOKEN_RE = re.compile(
@@ -457,7 +465,7 @@ class PageParser(HTMLParser):
         marker = " ".join((attrs.get("id", ""), attrs.get("class", "")))
         return bool(
             re.search(
-                r"(?:^|\s)(?:j_readContent|read-content|contson)(?:\s|$)",
+                r"(?:^|\s)(?:j_readContent|read-content|contson|content-section)(?:\s|$)",
                 marker,
                 re.IGNORECASE,
             )
@@ -473,9 +481,9 @@ class PageParser(HTMLParser):
                     self._ambiguous_post = True
                 self._post_parts = []
             elif self._pre_depth and self._post_parts is not None:
-                if tag == "br":
+                if tag in {"br", "p"}:
                     self._post_parts.append("\n")
-                else:
+                elif tag not in {"b", "strong", "i", "em", "u", "font", "span"}:
                     # Links, forms and other markup need normal directory discovery.
                     self._ambiguous_post = True
         if tag in SKIP_TAGS:
@@ -650,10 +658,15 @@ def ensure_not_verification_page(html_text: str, url: str) -> None:
         )
 
 
+def is_cool18_url(url: str) -> bool:
+    """Return True when the URL targets Cool18 or one of its subdomains."""
+    hostname = (urlsplit(url).hostname or "").lower()
+    return hostname == "cool18.com" or hostname.endswith(".cool18.com")
+
+
 def fetch(url: str, timeout: int, retries: int) -> str:
     last_error: Exception | None = None
-    hostname = (urlsplit(url).hostname or "").lower()
-    prefer_curl = hostname == "cool18.com" or hostname.endswith(".cool18.com")
+    prefer_curl = is_cool18_url(url)
     for attempt in range(retries + 1):
         # cool18 is intermittently incompatible with Python 3.9's TLS/read
         # stack on macOS. Use the system curl client first for this host.
@@ -1067,11 +1080,16 @@ def reply_links_from_items(
             content_size = int(item.get("size", 0))
         except (TypeError, ValueError):
             content_size = 0
-        same_root = str(item.get("rootid", "")) == root_tid
+        same_root = (
+            str(item.get("rootid", "")) == root_tid
+            or str(item.get("uptid", "")) == root_tid
+        )
         same_author = (author_uid and item_uid == author_uid) or (
             author_name and item_name == author_name
         )
         if not tid.isdigit() or tid == root_tid or not same_root or not same_author or content_size < 100:
+            continue
+        if BAD_LINK_TEXT.fullmatch(subject):
             continue
         absolute = canonical_url(
             urljoin(base_url, f"index.php?app=forum&act=threadview&tid={tid}")
@@ -1081,7 +1099,11 @@ def reply_links_from_items(
         matches = (
             bool(custom.search(candidate))
             if custom
-            else bool(metadata or REPLY_CHAPTER_RE.search(subject))
+            else bool(
+                metadata
+                or REPLY_CHAPTER_RE.search(subject)
+                or CHAPTER_RANGE_RE.search(subject)
+            )
         )
         related_work = custom is not None or forum_work_titles_related(root_subject, subject)
         if not matches or not related_work or absolute in seen:
@@ -1099,8 +1121,7 @@ def discover_reply_links(
     retries: int,
 ) -> list[Link]:
     """Load cool18's dynamic reply tree and extract continuation posts."""
-    host = (urlsplit(base_url).hostname or "").lower()
-    if host != "cool18.com" and not host.endswith(".cool18.com"):
+    if not is_cool18_url(base_url):
         return []
     thread_info = extract_thread_info(html_text)
     if not thread_info or not str(thread_info.get("tid", "")).isdigit():
@@ -1250,12 +1271,14 @@ def analyze_clean_text(
     text: str,
     *,
     preserve_cleanup_markers: bool,
+    deduplicate_adjacent_lines: bool = True,
 ) -> CleanTextAudit:
     """Clean prose while optionally retaining reversible deletion markers."""
     lines: list[str] = []
     candidates: dict[str, CleanupCandidate] = {}
     last = ""
     source_nonempty_position = 0
+    in_opening_metadata = True
 
     def record_cleanup(value: str, reason: str, *, inline: bool = False) -> None:
         candidate = make_cleanup_candidate(value, reason)
@@ -1271,6 +1294,7 @@ def analyze_clean_text(
     for raw_line in text.splitlines():
         # Keep each timestamp intact until we know where its chapter ends.
         if is_forum_edit(raw_line):
+            in_opening_metadata = False
             last = raw_line.strip()
             lines.append(last)
             source_nonempty_position += 1
@@ -1288,14 +1312,14 @@ def analyze_clean_text(
         if not line:
             continue
         source_nonempty_position += 1
-        if line == last:
+        if deduplicate_adjacent_lines and line == last:
             record_cleanup(html.unescape(raw_line).strip(), "相邻重复行")
             continue
         # Cool18 repeats upload metadata before the story. Restrict these
-        # deliberately narrow rules to the opening region so a similarly
-        # worded line in the novel remains untouched. Every removal stays in
-        # the reviewable cleanup list and can be changed to “保留”.
-        if source_nonempty_position <= 16 and (
+        # deliberately narrow rules to the opening metadata block so a
+        # similarly worded line in the novel remains untouched. Every removal
+        # stays in the reviewable cleanup list and can be changed to “保留”.
+        if in_opening_metadata and source_nonempty_position <= 16 and (
             FORUM_ARTICLE_TITLE_LINE_RE.fullmatch(line)
             or FORUM_ARTICLE_METADATA_LINE_RE.fullmatch(line)
         ):
@@ -1303,6 +1327,7 @@ def analyze_clean_text(
             last = line
             continue
         if AUTHOR_NOTE_RE.match(line):
+            in_opening_metadata = False
             lines.append(AUTHOR_NOTE_RAW_PREFIX + line)
             last = line
             continue
@@ -1311,7 +1336,7 @@ def analyze_clean_text(
         terminal = TERMINAL_NOISE_RE.search(line)
         if terminal:
             prefix = line[:terminal.start()].strip()
-            if prefix and prefix != last:
+            if prefix and (not deduplicate_adjacent_lines or prefix != last):
                 lines.append(prefix)
             removed = line[terminal.start():].strip()
             if removed:
@@ -1339,16 +1364,18 @@ def analyze_clean_text(
         if DROP_LINE_RE.fullmatch(line) or ALICESW_INFO_LINE_RE.fullmatch(line):
             record_cleanup(html.unescape(raw_line).strip(), cleanup_reason(line))
             continue
+        in_opening_metadata = False
         lines.append(line)
         last = line
     cleaned = "\n\n".join(reflow_broken_lines(lines)).strip()
     return CleanTextAudit(cleaned, tuple(candidates.values()))
 
 
-def clean_text(text: str) -> str:
+def clean_text(text: str, *, deduplicate_adjacent_lines: bool = True) -> str:
     return analyze_clean_text(
         text,
         preserve_cleanup_markers=False,
+        deduplicate_adjacent_lines=deduplicate_adjacent_lines,
     ).text
 
 
@@ -1405,28 +1432,50 @@ def extract_alicesw_metadata(
     return book_title, author
 
 
-def preferred_book_title(raw_title: str, cleaned_text: str) -> str:
+def preferred_book_title(raw_title: str, raw_text: str) -> str:
     """Repair a truncated forum subject from a closely matching body title."""
     title = clean_book_title(raw_title)
-    candidates = re.findall(r"【(?P<title>[^】]{2,160})】", "\n".join(cleaned_text.splitlines()[:40]))
+    opening_lines = [line.strip() for line in raw_text.splitlines() if line.strip()][:20]
+    opening = "\n".join(opening_lines)
+    candidates = re.findall(r"【(?P<title>[^】]{2,160})】", opening)
+    for line in opening_lines:
+        labeled = re.match(r"^(?:书名|作品|标题)\s*[：:]\s*(?P<title>.{2,160})$", line)
+        if labeled:
+            candidates.append(labeled.group("title"))
+    truncated = title.rstrip().endswith(("…", "...")) or bool(
+        re.search(r"【[^】]*(?:…|\.\.\.)\s*】", raw_title)
+    )
+    if not candidates and truncated and opening_lines:
+        plain = re.sub(
+            r"\s*[（(][^）)]{1,40}[）)]\s*(?:作者|原作)?.*$",
+            "",
+            opening_lines[0],
+        ).strip()
+        if plain:
+            candidates.append(plain)
     title_key = re.sub(r"[^0-9a-z\u3400-\u9fff]+", "", title.lower())
     for candidate in candidates:
         candidate = re.sub(r"\s+", " ", candidate).strip()
         candidate_key = re.sub(
             r"[^0-9a-z\u3400-\u9fff]+", "", candidate.lower()
         )
-        if (
-            len(candidate_key) > len(title_key)
-            and SequenceMatcher(None, title_key, candidate_key).ratio() >= 0.80
+        prefix_match = (
+            truncated
+            and len(title_key) >= 4
+            and candidate_key.startswith(title_key)
+        )
+        if len(candidate_key) > len(title_key) and (
+            prefix_match
+            or SequenceMatcher(None, title_key, candidate_key).ratio() >= 0.80
         ):
             title = candidate
             title_key = candidate_key
     return title
 
 
-def extract_book_author(raw_title: str, cleaned_text: str) -> str:
+def extract_book_author(raw_title: str, raw_text: str) -> str:
     """Read an explicitly credited author without using the forum account."""
-    candidates = [raw_title, *cleaned_text.splitlines()[:40]]
+    candidates = [raw_title, *raw_text.splitlines()[:40]]
     for candidate in candidates:
         match = re.search(
             r"(?:作\s*者|原作)\s*[：:]\s*(?P<author>[^\n【】]{1,100})",
@@ -1436,7 +1485,7 @@ def extract_book_author(raw_title: str, cleaned_text: str) -> str:
         if not match:
             continue
         author = re.split(
-            r"\s*(?:首发|发表于|发布于|更新于|第\s*[0-9一二三四五六七八九十]+章)\b",
+            r"\s*(?:首发|发表于|发布于|更新于|字数\s*[：:]|标签\s*[：:]|日期\s*[：:]|时间\s*[：:]|第\s*[0-9一二三四五六七八九十]+章)\b",
             match.group("author"),
             maxsplit=1,
         )[0]
@@ -1506,21 +1555,23 @@ def extract_book_metadata(
     source_url: str,
     title_override: str | None = None,
     html_text: str = "",
+    raw_text: str = "",
 ) -> BookMetadata:
     site_title, site_author = extract_alicesw_metadata(html_text, source_url)
     if classical_catalog(source_url):
         author = re.search(r'<div class="book-tag">\s*<span>([^<>]{1,100})</span>', html_text)
         if author:
             site_author = html.unescape(author[1]).strip()
+    metadata_source = raw_text or cleaned_text
     return BookMetadata(
         title=re.sub(
             r"\s+",
             " ",
             title_override.strip()
             if title_override
-            else site_title or preferred_book_title(raw_title, cleaned_text),
+            else site_title or preferred_book_title(raw_title, metadata_source),
         ).strip(),
-        author=site_author or extract_book_author(raw_title, cleaned_text),
+        author=site_author or extract_book_author(raw_title, metadata_source),
         description=extract_book_description(cleaned_text),
         source_url=source_url.strip(),
     )
@@ -2726,7 +2777,7 @@ def strip_article_preamble(content: str) -> str:
             continue
         if (
             re.fullmatch(r"【[^】]{1,200}】.*", line)
-            or re.match(r"^(?:作者|原作)\s*[：:]", line)
+            or re.match(r"^(?:作者|原作|标签)\s*[：:]", line)
             or re.match(r"^字数\s*[：:]\s*[0-9,，]+", line)
             or re.match(r"^(?:送交者|回复)\s*[：:]", line)
         ):
@@ -5690,6 +5741,43 @@ def author_note_preview_lines(chapters: list[tuple[str, str]]) -> list[str]:
     return notes
 
 
+def sequential_chapter_subparts(duplicates: list[tuple[int, str]]) -> bool:
+    """Return True when consecutive same-number items are ordered subparts such as (一)..(六)."""
+    if len(duplicates) < 2:
+        return False
+    indices = [index for index, _ in duplicates]
+    if indices != list(range(indices[0], indices[0] + len(indices))):
+        return False
+    numeric_parts: list[tuple[str, int]] = []
+    phase_parts: list[tuple[str, int]] = []
+    for _, title in duplicates:
+        numeric_match = re.search(
+            r"[（(]\s*(?P<num>[0-9０-９一二三四五六七八九十百千两〇零]+)\s*[）)]",
+            title,
+        )
+        if numeric_match:
+            base = re.sub(r"\s+", "", title[:numeric_match.start()])
+            number = number_token_value(normalize_digits(numeric_match.group("num")))
+            numeric_parts.append((base, number))
+            continue
+        phase_match = re.search(r"[（(]\s*(?P<phase>上|中|下)\s*[）)]", title)
+        if phase_match:
+            base = re.sub(r"\s+", "", title[:phase_match.start()])
+            phase = {"上": 1, "中": 2, "下": 3}[phase_match.group("phase")]
+            phase_parts.append((base, phase))
+            continue
+        return False
+    if len(numeric_parts) == len(duplicates):
+        bases = {base for base, _ in numeric_parts}
+        numbers = [num for _, num in numeric_parts]
+        return len(bases) == 1 and numbers == list(range(1, len(numbers) + 1))
+    if len(phase_parts) == len(duplicates):
+        bases = {base for base, _ in phase_parts}
+        phases = [phase for _, phase in phase_parts]
+        return len(bases) == 1 and (phases == [1, 3] or phases == list(range(1, len(phases) + 1)))
+    return False
+
+
 def chapter_gap_reports(chapters: list[tuple[str, str]]) -> list[str]:
     """Report gaps, duplicate numbers and reversed order without silent repairs."""
     groups: dict[tuple[tuple[str, ...], str], list[tuple[int, int, str]]] = {}
@@ -5718,7 +5806,7 @@ def chapter_gap_reports(chapters: list[tuple[str, str]]) -> list[str]:
         for index, number, title in items:
             by_number.setdefault(number, []).append((index, title))
         for number, duplicates in by_number.items():
-            if len(duplicates) < 2:
+            if len(duplicates) < 2 or sequential_chapter_subparts(duplicates):
                 continue
             positions = "、".join(f"第{index:03d}项" for index, _ in duplicates)
             reports.append(
@@ -6615,13 +6703,18 @@ def read_directory(url, timeout, retries, title=None, pattern=None, external=Fal
     index_html = fetch(url, timeout, retries)
     index = PageParser()
     index.feed(index_html)
-    index_content = clean_text(index.readable_text)
+    raw_readable = index.readable_text
+    index_content = clean_text(
+        raw_readable,
+        deduplicate_adjacent_lines=not is_cool18_url(url),
+    )
     metadata = extract_book_metadata(
         index.title or "未命名小说",
         index_content,
         url,
         title,
         index_html,
+        raw_readable,
     )
     inline_links = discover_links(
         index_html,
@@ -6805,6 +6898,7 @@ def main(selected=None) -> int:
             cleaned_page = analyze_clean_text(
                 page.readable_text,
                 preserve_cleanup_markers=True,
+                deduplicate_adjacent_lines=not is_cool18_url(link.url),
             )
             content = cleaned_page.text
             merge_cleanup_candidates(

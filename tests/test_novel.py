@@ -674,3 +674,183 @@ class UrlNormalizationTests(unittest.TestCase):
                     created = jobs.create({'url': raw, 'selected': ['f' * 64]})
                 self.assertEqual(created['url'], expected)
                 check.assert_called_once_with(expected)
+
+
+class Cool18AdaptationTests(unittest.TestCase):
+    root_url = 'https://cool18.com/bbs4/index.php?app=forum&act=threadview&tid=90001'
+    reply_url = 'https://cool18.com/bbs4/index.php?act=threadview&app=forum&tid=90002'
+    child_api = 'https://cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=90001'
+
+    @staticmethod
+    def _cool18_html(tid, subject, body_lines, *, parent_tid=None):
+        thread_info = json.dumps({
+            'tid': tid,
+            'dbname': 'bbs4',
+            'sitename': '禁忌书屋',
+            'uid': '52600001',
+            'username': '搬运账号',
+            'subject': subject,
+        }, ensure_ascii=False)
+        reply_header = (
+            f'<div class="subtitle-line"><span class="reply-info">回复: '
+            f'<a href="index.php?app=forum&act=threadview&tid={parent_tid}">主帖</a></span></div>'
+            if parent_tid else ''
+        )
+        pre_body = '<p></p>'.join(body_lines)
+        return (
+            f'<html><head><title>{subject} - 禁忌书屋 cool18 酷18</title>'
+            f'<script>const threadInfo = {thread_info};</script></head>'
+            f'<body><div class="main-content"><div class="title-section">'
+            f'<h1 class="main-title">{subject}</h1>'
+            f'<div class="subtitle-container"><div class="subtitle-line">'
+            f'<span class="sender">送交者: 搬运账号 于 2026-02-06 8:55</span>'
+            f'<span class="views">已读1000次 2赞</span>'
+            f'</div>{reply_header}</div></div>'
+            f'<div class="post-content"><div class="content-section" id="content-section">'
+            f'<pre>{pre_body}</pre>'
+            f'<div class="ai-detection-feedback"><p id="aivote">请标记您是否认为本帖内容由AI生成？</p></div>'
+            f'<div class="vote-section"><p>所有跟帖：</p></div>'
+            f'</div></div></div></body></html>'
+        )
+
+    def test_cool18_full_title_author_reply_chain_and_prose_preservation(self):
+        short_subject = '【长夜尽头的星光与远方…】（1-2）作者：星辰旅人'
+        reply_subject = '【长夜尽头的星光与远方…】（3-4 完）作者：星辰旅人'
+        page1 = self._cool18_html(
+            90001,
+            short_subject,
+            [
+                '【长夜尽头的星光与远方归途】（1-2）',
+                '作者：星辰旅人',
+                '字数：12345',
+                '标签：科幻,短篇,群像',
+                '第一章：启程之夜',
+                '夜风吹过长街，灯火在玻璃窗上投下细碎的影子。' * 2,
+                '【虚拟线】',
+                '“滴答。”',
+                '“滴答。”',
+                '两声几乎同步的信号音在控制室里回荡，没有任何杂音。' * 2,
+                '第二章：主人的坐标（一）星图起点',
+                '第一段星图数据在终端屏幕前展开，记录了完整的航线信息。' * 2,
+                '第二章：主人的坐标（二）折跃节点',
+                '第二段坐标穿过小行星带，继续向前方的星域延伸下去。' * 2,
+                '贴主:搬运账号于2026_02_06 8:55:31编辑',
+            ],
+        )
+        page2 = self._cool18_html(
+            90002,
+            reply_subject,
+            [
+                '【长夜尽头的星光与远方归途】（3-4 完）',
+                '作者：星辰旅人',
+                '字数：8800',
+                '第三章：归航（一）',
+                '她在心里默念：【快醒来！不要沉溺在虚假的信号里！】',
+                '但是屏幕上的倒计时依然安静地向前推进着，没有停下。' * 2,
+                '第三章：归航（二）',
+                '主引擎重新点火，淡蓝色的尾焰照亮了整片寂静的太空。' * 2,
+                '第四章：拂晓',
+                '黎明终于降临，远处的空间站轮廓在晨光中渐渐清晰起来。' * 2,
+                '（全文完）',
+            ],
+            parent_tid=90001,
+        )
+        children = json.dumps([
+            {
+                'tid': '90002',
+                'rootid': '90001',
+                'uptid': '90001',
+                'uid': '52600001',
+                'username': '搬运账号',
+                'subject': reply_subject,
+                'size': '12000',
+            },
+            {
+                'tid': '90003',
+                'rootid': '90001',
+                'uptid': '90001',
+                'uid': '99999999',
+                'username': '路人甲',
+                'subject': '【长夜尽头的星光与远方…】（3-4 完）作者：星辰旅人',
+                'size': '12000',
+            },
+        ], ensure_ascii=False)
+        pages = {
+            self.root_url: page1,
+            self.child_api: children,
+            self.reply_url: page2,
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: pages[url]):
+            root = Path(tmp)
+            catalog = NovelJobs(root / 'jobs').catalog('cool18.com/bbs4/index.php?app=forum&act=threadview&tid=90001')
+            self.assertEqual(catalog['title'], '长夜尽头的星光与远方归途')
+            self.assertEqual(catalog['author'], '星辰旅人')
+            self.assertEqual(len(catalog['chapters']), 2)
+            self.assertEqual([c['title'] for c in catalog['chapters']], [short_subject, reply_subject])
+
+            atomic_json(root / 'request.json', {
+                'mode': 'download',
+                'url': self.root_url,
+                'selected': [c['id'] for c in catalog['chapters']],
+            })
+            execute(root)
+            result = json.loads((root / 'result.json').read_bytes())
+            self.assertEqual(result['metadata']['title'], '长夜尽头的星光与远方归途')
+            self.assertEqual(result['metadata']['author'], '星辰旅人')
+            self.assertEqual(result['reports'], [])
+            self.assertEqual(result['blockers'], [])
+            self.assertEqual(
+                [title for title, _ in result['chapters']],
+                [
+                    '第1章 启程之夜',
+                    '第2章 主人的坐标（一）星图起点',
+                    '第2章 主人的坐标（二）折跃节点',
+                    '第3章 归航（一）',
+                    '第3章 归航（二）',
+                    '第4章 拂晓',
+                ],
+            )
+            ch1_body = result['chapters'][0][1]
+            self.assertIn('【虚拟线】', ch1_body)
+            self.assertEqual(ch1_body.count('“滴答。”'), 2)
+            self.assertNotIn('标签：', ch1_body)
+            self.assertNotIn('送交者', ch1_body)
+            self.assertNotIn('贴主:', ch1_body)
+
+            ch3_lines = result['chapters'][3][1].splitlines()
+            self.assertEqual(ch3_lines[0], '她在心里默念：【快醒来！不要沉溺在虚假的信号里！】')
+            self.assertTrue(ch3_lines[1].startswith('但是屏幕上的倒计时依然安静地向前推进着'))
+
+            cleanup_texts = {item['text'] for item in result['cleanup']}
+            self.assertIn('标签：科幻,短篇,群像', cleanup_texts)
+            self.assertIn('贴主:搬运账号于2026_02_06 8:55:31编辑', cleanup_texts)
+            self.assertNotIn('“滴答。”', cleanup_texts)
+
+    def test_installment_finish_variants_and_single_post_pre_with_p_tags(self):
+        core = load_core()
+        for label in ('【测试书】（11-17 完）', '【测试书】（11-17 完结）', '【测试书】（11-17 全）', '【测试书】（11-17 待续）'):
+            meta = core.parse_installment_link(label)
+            self.assertIsNotNone(meta, label)
+            self.assertEqual((meta.numeric_start, meta.numeric_end), (11, 17))
+
+        # True duplicate chapters without sequential subparts still trigger warning.
+        warnings = core.chapter_gap_reports([
+            ('第1章 甲', '正文' * 30),
+            ('第2章 乙', '正文' * 30),
+            ('第2章 丙', '正文' * 30),
+        ])
+        self.assertTrue(any('重复编号“第2章”' in w for w in warnings))
+
+        # Single-post Cool18 thread using <p></p> inside <pre> is preserved.
+        single_html = self._cool18_html(
+            90009,
+            '【孤篇短文】',
+            ['第一段海风吹过灯塔。' * 8, '第二段灯光亮起。' * 8],
+        )
+        parser = core.PageParser()
+        parser.feed(single_html)
+        self.assertIn('第一段海风吹过灯塔', parser.standalone_post())
+        self.assertIn('第二段灯光亮起', parser.standalone_post())
+
