@@ -4,6 +4,10 @@ Upgrade by replacing the program and keeping each user’s existing shelf, Agent
 
 升级时替换程序，沿用每位用户原有的私有数据目录，保留书架、Agent 设置、草稿和采集记录。
 
+On Mac, the sidebar keeps your chosen width when you reopen the app or show the sidebar again.
+
+在 Mac 上，重新打开应用或再次显示侧栏时，侧栏会保留你设置的宽度。
+
 Mac and Web save the last selected chapter with each project. Earlier versions kept this position in the open tab. If a save loses its reply, retry the same edit in the open editor. The shelf can still open when a collection record is damaged. For a Web upgrade, save in every tab, stop the instance and open the new program with the same private data directory for each user.
 
 Mac 与 Web 会在各项目下保存上次选择的章节。旧版仅在当前标签页记住位置。保存响应丢失时，请在原编辑器中重试同一修改。个别采集记录损坏时仍可打开书架。Web 换版前请保存各标签页的修改，停止实例，再用新版程序分别打开每位用户原来的私有数据目录。

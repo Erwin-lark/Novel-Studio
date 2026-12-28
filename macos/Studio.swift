@@ -105,13 +105,14 @@ private struct Snapshot: Decodable {
     // restored. Apply its saved width after AppKit has laid out the real frame.
     func restoreSidebar() {
         let width = UserDefaults.standard.double(forKey: "sidebarWidth")
-        guard width > 0, !left.isCollapsed else { return }
+        guard width > 0, !compact, !left.isCollapsed else { return }
         splitView.setPosition(width, ofDividerAt: 0)
     }
 
     func rememberSidebar() {
-        guard !compact, !left.isCollapsed else { return }
-        UserDefaults.standard.set(sidebar.view.frame.width, forKey: "sidebarWidth")
+        guard !compact, !left.isCollapsed, let pane = splitView.arrangedSubviews.first else { return }
+        // AppKit can inset the sidebar content. Save the divider in the coordinates setPosition uses.
+        UserDefaults.standard.set(pane.frame.maxX, forKey: "sidebarWidth")
     }
 
     override func viewDidLayout() {
@@ -326,8 +327,12 @@ private struct Snapshot: Decodable {
             rememberSidebar()
             left.isCollapsed.toggle()
             if !compact { preferredSidebar = !left.isCollapsed }
+            restoreSidebar()
         case "find":
-            left.isCollapsed = false
+            if left.isCollapsed {
+                left.isCollapsed = false
+                restoreSidebar()
+            }
             view.window?.makeFirstResponder(sidebar.search)
             sidebar.search.selectText(nil)
         case "import": browse()
