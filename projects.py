@@ -338,13 +338,15 @@ class Projects:
 
     def apply_op(self, state, op):
         kind = op.get("op")
-        if kind in {"rename", "move", "include", "ungroup", "paragraphs", "split", "merge", "volume", "chapter_style"}:
+        if kind in {"rename", "move", "include", "ungroup", "paragraphs", "format", "split", "merge", "volume", "chapter_style"}:
             found = locate(state["tree"], op.get("id"))
             if not found:
                 raise BookError("目标目录节点不存在。")
             siblings, index, n = found
         if kind == "paragraphs":
             editing.edit_blocks(Renderer(self.directory(state['id']), state), state, n, op['changes'])
+        elif kind == "format":
+            editing.format_blocks(Renderer(self.directory(state['id']), state), state, n, op)
         elif kind == "split":
             return editing.split(Renderer(self.directory(state['id']), state), state, siblings, index,
                                  op['line'], op.get('offset', 0))
