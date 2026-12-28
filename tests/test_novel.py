@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import ssl
 import tempfile
 import threading
 import time
@@ -17,7 +18,7 @@ import zipfile
 
 from books import BookError, atomic_json
 from novel_jobs import NovelJobs
-from novel_network import public_target, PublicFetcher
+from novel_network import DNS_HOST, DNS_IP, DNS_LIMIT, public_target, PublicFetcher
 from novel_worker import execute, load_core
 
 INDEX = '<html><head><title>山间来信</title></head><body><a href="/one">第1章 初见</a><a href="/two">第2章 归途</a></body></html>'
@@ -111,6 +112,31 @@ class NovelTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, '目录已变化'):
                 execute(tmp)
 
+    def test_single_post_without_chapter_label_preserves_paragraphs(self):
+        url = 'https://reader.example.org/view?section=novels&mode=post&id=9'
+        lines = ['河对岸的灯亮了。' * 8, '听，这是 回声。', '听，这是 回声。', '他沿着石阶回到桥上。' * 6]
+        page = ('<h1>桥上的来信</h1><div class="post-content"><div><pre>' + '<br/>'.join(lines)
+                + '</pre></div><aside>推广信息</aside></div><footer>其他评论</footer>')
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', return_value=page) as fetch:
+            catalog = NovelJobs(Path(tmp) / 'jobs').catalog(url)
+            chapter, = catalog['chapters']
+            self.assertEqual(chapter['title'], '桥上的来信')
+            atomic_json(Path(tmp) / 'request.json', dict(mode='download', url=url, selected=[chapter['id']]))
+            execute(tmp)
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [url, url])
+            result = json.loads((Path(tmp) / 'result.json').read_bytes())
+            self.assertEqual(result['chapters'], [['桥上的来信', '\n'.join(lines)]])
+
+            for blocked in (page.replace('post-content', 'menu'), page.replace('河对岸', '请先登录'),
+                            page.replace('</pre>', '</pre><pre>别人的回帖</pre>'),
+                            page.replace('</pre>', '<a href="/login">登录</a></pre>')):
+                fetch.return_value = blocked
+                with self.assertRaisesRegex(BookError, '未发现可读章节'):
+                    NovelJobs(Path(tmp) / 'jobs').catalog(url)
+            fetch.return_value = page + INDEX
+            self.assertEqual(len(NovelJobs(Path(tmp) / 'jobs').catalog(url)['chapters']), 2)
+
     def test_original_parser_preserves_text_and_edited_plan_changes_reading_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -178,5 +204,114 @@ class NovelTests(unittest.TestCase):
         rows=[(socket.AF_INET,socket.SOCK_STREAM,0,"",("93.184.216.34",80))]
         with mock.patch.dict(os.environ,{},clear=True), mock.patch("novel_network.resolve_public",side_effect=[rows,[(socket.AF_INET,socket.SOCK_STREAM,0,"",("127.0.0.1",80))]]), \
                 mock.patch("novel_network.socket.socket") as sock, mock.patch("novel_network.http.client.HTTPConnection",return_value=connection):
+            sock.return_value.getpeername.return_value = ('93.184.216.34', 80)
             with self.assertRaises(RuntimeError): PublicFetcher(core).fetch("http://example.test/",1,0)
             self.assertEqual(sock.return_value.connect.call_count,1)
+            connection.getresponse.assert_called_once()
+
+
+class VirtualAddressTests(unittest.TestCase):
+    host = 'reader.example.org'
+    url = 'https://reader.example.org/index?section=text&mode=read&id=9'
+    virtual = (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('198.18.0.3', 443))
+    public = (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('93.184.216.34', 443))
+
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.dict(os.environ, {}, clear=True))
+        self.resolve = stack.enter_context(mock.patch('novel_network.resolve_public', return_value=[self.virtual]))
+        self.raw = stack.enter_context(mock.patch('novel_network.socket.socket')).return_value
+        self.raw.getpeername.return_value = (DNS_IP, 443)
+        self.tls = stack.enter_context(mock.patch('novel_network.ssl.create_default_context')).return_value
+        self.conn = stack.enter_context(mock.patch('novel_network.http.client.HTTPConnection')).return_value
+
+    def response(self, kind, *addresses):
+        question = dict(name=self.host + '.', type=kind)
+        response = mock.Mock(status=200)
+        response.read.return_value = json.dumps(dict(Status=0, TC=False, Question=[question],
+            Answer=[dict(question, data=ip) for ip in addresses])).encode()
+        return response
+
+    def test_verified_public_answer_pinned_without_disclosing_path(self):
+        page = mock.Mock(status=200)
+        page.getheader.side_effect = lambda name, default='': default
+        page.read.side_effect = [ONE.encode(), b'']
+        self.conn.getresponse.side_effect = [self.response(1, self.public[4][0]), self.response(28), page]
+        self.raw.getpeername.side_effect = [(DNS_IP, 443), (DNS_IP, 443), self.public[4]]
+        self.assertEqual(PublicFetcher(load_core()).fetch(self.url, 2, 0), ONE)
+        self.resolve.assert_called_once_with(self.host, 443)
+        self.assertEqual([c.args[0] for c in self.raw.connect.call_args_list],
+                         [(DNS_IP, 443), (DNS_IP, 443), self.public[4]])
+        self.assertEqual([c.kwargs['server_hostname'] for c in self.tls.wrap_socket.call_args_list],
+                         [DNS_HOST, DNS_HOST, self.host])
+        self.assertEqual([c.args[1] for c in self.conn.request.call_args_list], [
+            '/dns-query?name=reader.example.org&type=A', '/dns-query?name=reader.example.org&type=AAAA',
+            '/index?section=text&mode=read&id=9'])
+
+    def test_no_fallback_for_literals_mixed_private_local_http_or_proxy(self):
+        for url in ('https://198.18.0.3', 'https://printer.local', 'https://localhost',
+                    'https://intranet', 'http://reader.example.org', 'https://reader.example.org:80'):
+            with self.assertRaises(RuntimeError):
+                public_target(url)
+        for ip in ('127.0.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '::1', 'fe80::1',
+                   'fd00::1', '::ffff:93.184.216.34', '224.0.0.1', '2001:db8::1', '93.184.216.34'):
+            self.resolve.return_value = [self.virtual, (*self.public[:4], (ip, 443))]
+            with self.assertRaises(RuntimeError):
+                public_target(self.url)
+        self.resolve.return_value = [self.virtual]
+        with mock.patch.dict(os.environ, {'NOVEL_HTTP_PROXY': 'http://proxy.example.org'}):
+            with self.assertRaises(RuntimeError):
+                public_target(self.url)
+        self.raw.connect.assert_not_called()
+
+    def test_ipv6_only_and_redirect_to_unverified_virtual_destination(self):
+        ipv6 = '2606:4700:4700::1111'
+        self.conn.getresponse.side_effect = [self.response(1), self.response(28, ipv6)]
+        rows = public_target(self.url)[3]
+        self.assertEqual([(row[0], row[4][0]) for row in rows], [(socket.AF_INET6, ipv6)])
+        redirect = mock.Mock(status=307)
+        redirect.getheader.return_value = self.url
+        self.resolve.side_effect = [[self.public], [self.virtual]]
+        self.raw.getpeername.side_effect = [self.public[4], (DNS_IP, 443), (DNS_IP, 443)]
+        self.conn.getresponse.side_effect = [redirect, self.response(1, self.public[4][0]), self.response(28, '::1')]
+        with self.assertRaisesRegex(RuntimeError, '非公网'):
+            PublicFetcher(load_core()).fetch('https://books.example.org/')
+        self.assertEqual([c.args[0] for c in self.raw.connect.call_args_list].count(self.public[4]), 1)
+
+    def test_does_not_use_partial_dns_results(self):
+        for failure in (socket.timeout(), mock.Mock(status=503)):
+            self.conn.getresponse.side_effect = [self.response(1, self.public[4][0]), failure]
+            with self.assertRaisesRegex(RuntimeError, '重试'):
+                public_target(self.url)
+        self.assertTrue(all(c.args[0] == (DNS_IP, 443) for c in self.raw.connect.call_args_list))
+
+    def test_resolver_failure_or_mixed_answer_fails_before_page_request(self):
+        for bad in ('fd00::1', '::1', '::ffff:127.0.0.1', 'fe80::1', '2001:db8::1'):
+            self.conn.getresponse.side_effect = [self.response(1, self.public[4][0]), self.response(28, bad)]
+            with self.assertRaisesRegex(RuntimeError, '非公网'):
+                public_target(self.url)
+        for bad in (self.response(1, '198.18.1.1'), self.response(1, '127.0.0.1'), mock.Mock(status=302),
+                    self.response(28), mock.Mock(status=200, **{'read.return_value': b'x' * (DNS_LIMIT+1)}),
+                    mock.Mock(status=200, **{'read.return_value': b'{}'}), socket.timeout()):
+            self.conn.getresponse.side_effect = [bad]
+            with self.assertRaises(RuntimeError):
+                public_target(self.url)
+        self.assertTrue(all(call.args[0] == (DNS_IP, 443) for call in self.raw.connect.call_args_list))
+
+    def test_mismatched_peer_and_bad_certificate_fail_closed(self):
+        self.resolve.return_value = [self.public]
+        for peer in (('10.0.0.1', 443), ('93.184.216.35', 443), ('93.184.216.34', 80)):
+            self.raw.getpeername.return_value = peer
+            with self.assertRaises(RuntimeError):
+                PublicFetcher(load_core()).fetch(self.url)
+        self.tls.wrap_socket.assert_not_called()
+        self.raw.getpeername.return_value = self.public[4]
+        self.tls.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        with self.assertRaisesRegex(RuntimeError, '证书'):
+            PublicFetcher(load_core()).fetch(self.url)
+        self.resolve.return_value = [self.virtual]
+        self.raw.getpeername.return_value = (DNS_IP, 443)
+        with self.assertRaisesRegex(RuntimeError, '重试'):
+            public_target(self.url)
+        self.conn.request.assert_not_called()

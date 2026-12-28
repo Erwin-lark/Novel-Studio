@@ -334,6 +334,7 @@ class Link:
     text: str
     order: int
     kind: str = "inline"
+    post_body: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -435,6 +436,9 @@ class PageParser(HTMLParser):
         self.heading_parts: list[str] = []
         self._heading_depth = 0
         self._pre_depth = 0
+        self._post_depth = 0
+        self._post_parts: list[str] | None = None
+        self._ambiguous_post = False
 
     @staticmethod
     def _preferred(attrs: dict[str, str]) -> bool:
@@ -455,6 +459,19 @@ class PageParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
         attrs = {k.lower(): (v or "") for k, v in attrs_list}
+        if tag == "div" and (self._post_depth or "post-content" in attrs.get("class", "").split()):
+            self._post_depth += 1
+        if self._post_depth and not self._skip_depth:
+            if tag == "pre":
+                if self._post_parts is not None:
+                    self._ambiguous_post = True
+                self._post_parts = []
+            elif self._pre_depth and self._post_parts is not None:
+                if tag == "br":
+                    self._post_parts.append("\n")
+                else:
+                    # Links, forms and other markup need normal directory discovery.
+                    self._ambiguous_post = True
         if tag in SKIP_TAGS:
             self._skip_depth += 1
         preferred = self._preferred(attrs) or tag in {"article", "main"}
@@ -477,6 +494,8 @@ class PageParser(HTMLParser):
             self._break()
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "div" and self._post_depth:
+            self._post_depth -= 1
         if tag == "a" and self._anchor_href is not None:
             self.links.append(Link(self._anchor_href, " ".join(self._anchor_parts).strip(), self._order))
             self._order += 1
@@ -500,6 +519,8 @@ class PageParser(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if self._pre_depth and not self._skip_depth:
+            if self._post_depth and self._post_parts is not None:
+                self._post_parts.append(data)
             for raw_line in data.splitlines():
                 normalized_line = re.sub(r"[ \t\f\v]+", " ", raw_line).strip()
                 if normalized_line:
@@ -546,6 +567,18 @@ class PageParser(HTMLParser):
     @property
     def title(self) -> str:
         return " ".join(self.heading_parts).strip() or " ".join(self.title_parts).strip()
+
+    def standalone_post(self) -> str:
+        """Accept a single, explicitly delimited prose block without guessing from page chrome."""
+        if not self.heading_parts or not self._post_parts or self._ambiguous_post or self._pre_depth:
+            return ""
+        lines = [line.strip() for line in "".join(self._post_parts).splitlines() if line.strip()]
+        body = "\n".join(lines)
+        if len(lines) < 2 or len(body) < 100:
+            return ""
+        if re.search(r"(?:请先登录|登录后(?:可见|查看|阅读)|需要登录|权限不足|sign in to (?:read|view))", body, re.I):
+            return ""
+        return body
 
     @property
     def readable_text(self) -> str:
@@ -6528,6 +6561,10 @@ def read_directory(url, timeout, retries, title=None, pattern=None, external=Fal
         if link.url not in seen_links:
             links.append(link)
             seen_links.add(link.url)
+    if not links and not pattern and not classical_catalog(url):
+        body = index.standalone_post()
+        if body:
+            links.append(Link(url, index.title, -1, "base", post_body=body))
     if not classical_catalog(url):
         links = sort_links(links)
     return index_html, metadata, links, reply_links
@@ -6677,6 +6714,10 @@ def main(selected=None) -> int:
     for position, link in enumerate(links, 1):
         print(f"[{position}/{len(links)}] {link.text}")
         try:
+            if link.post_body:
+                # This run just re-read the page. Preserve its explicit breaks and repeated lines.
+                downloaded_pages.append(DownloadedPage(link.text, link.text, None, [(link.text, link.post_body)]))
+                continue
             page_html = fetch(link.url, args.timeout, args.retries)
             page = PageParser()
             page.feed(page_html)
