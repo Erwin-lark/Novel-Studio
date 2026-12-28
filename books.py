@@ -12,8 +12,10 @@ import html.entities
 import io
 import json
 import mimetypes
+import os
 import posixpath
 import re
+import tempfile
 import uuid
 import zipfile
 import zlib
@@ -125,9 +127,17 @@ def checked_zip(data):
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    # Keep the last committed file readable until its private replacement is complete.
+    handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False)
+    try:
+        with handle:
+            handle.write(json.dumps(value, ensure_ascii=False, indent=2))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(handle.name, path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
 
 
 def node(title, source_id=None, segments=None, children=None):

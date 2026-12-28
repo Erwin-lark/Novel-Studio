@@ -123,6 +123,12 @@ def plain_text(body):
     return text_of(body).strip()
 
 
+def runs_after_insertion(runs, at, size):
+    before = [(lo, min(hi, at), marks) for lo, hi, marks in runs if lo < at]
+    after = [(max(lo, at) + size, hi + size, marks) for lo, hi, marks in runs if hi > at]
+    return before + after
+
+
 def restore_runs(body):
     for el in blocks(body):
         if _RUNS not in el.attrib:
@@ -136,9 +142,7 @@ def restore_runs(body):
             size = len(text) - len(original)
             if size <= 0 or text[at + size:] != original[at:]:
                 raise BookError('无法确认格式位置，请重新选择段落。')
-            before = [(lo, min(hi, at), marks) for lo, hi, marks in runs if lo < at]
-            after = [(max(lo, at) + size, hi + size, marks) for lo, hi, marks in runs if hi > at]
-            runs = before + after
+            runs = runs_after_insertion(runs, at, size)
         write_runs(el, text, runs)
 
 
@@ -349,6 +353,10 @@ def restore_text(renderer, state, entry, cid, changes):
                     or local(anchor.tag) != 'p'):
                 raise BookError('请选择普通正文段落内的插入位置。')
             anchor.text = value[:offset] + text + value[offset:]
+            if _RUNS in anchor.attrib:
+                # A repeated prefix makes the insertion point ambiguous after the edit.
+                runs = runs_after_insertion(anchor.attrib[_RUNS][1], offset, len(text))
+                anchor.attrib[_RUNS] = (anchor.text, runs)
             continue
         parent = parents[anchor]
         sample = next((el for el in parent if el.get('class') == 'body-text'), None)

@@ -131,7 +131,11 @@ class Workspace:
             return
         body = read_body()
         if action == "edit":
-            reply(projects.edit(project_id, body.get("revision"), body.get("operations"), description=body.get("description", "手动调整"), guards=body.get("guards")))
+            reply(projects.edit(project_id, body.get("revision"), body.get("operations"),
+                                description=body.get("description", "手动调整"), guards=body.get("guards"),
+                                request_id=body.get('request_id')))
+        elif action == 'bookmark':
+            reply(projects.bookmark(project_id, body.get('node')))
         elif action in ('undo', 'redo'):
             reply(projects.undo(project_id, body['revision'], action == 'redo'))
         elif action == 'confirm':

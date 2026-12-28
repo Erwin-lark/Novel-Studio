@@ -1,5 +1,13 @@
 ## Novel-Studio · 合页
 
+Upgrade by replacing the program and keeping each user’s existing shelf, Agent settings, drafts and collection history in the same private data directory.
+
+升级时替换程序，沿用每位用户原有的私有数据目录，保留书架、Agent 设置、草稿和采集记录。
+
+Mac and Web save the last selected chapter with each project. Earlier versions kept this position in the open tab. If a save loses its reply, retry the same edit in the open editor. The shelf can still open when a collection record is damaged. For a Web upgrade, save in every tab, stop the instance and open the new program with the same private data directory for each user.
+
+Mac 与 Web 会在各项目下保存上次选择的章节。旧版仅在当前标签页记住位置。保存响应丢失时，请在原编辑器中重试同一修改。个别采集记录损坏时仍可打开书架。Web 换版前请保存各标签页的修改，停止实例，再用新版程序分别打开每位用户原来的私有数据目录。
+
 The Mac toolbar uses evenly spaced controls. Look for **Agent** with the sparkle icon on Mac and Web. Collection cleanup history stays local when exporting EPUB, TXT or a project backup.
 
 Mac 工具栏按钮等距排列，Mac 和网页版均可通过星芒图标旁的 **Agent** 打开对话。采集去噪明细仅保存在本地，导出 EPUB、TXT 或项目备份时会排除明细。
@@ -30,9 +38,9 @@ For v1.2.2, v1.2.3 or another manual build, save your work and quit. Verify the 
 
 从 v1.2.2、v1.2.3 等手动版升级，先保存并退出，核对下载镜像的 SHA-256，将 Novel-Studio.app 拖入「应用程序」替换旧版。推出镜像，从安装位置打开，核对书架、草稿和设置。若程序坞仍指向旧名称，请更新快捷方式。首次打开受阻时，请按 Apple 的可信下载指引操作。
 
-After that one installation, use Novel-Studio → 检查更新… to compare versions and read the notes. Confirm the download, then install and restart. You can cancel or retry. A pending save or an open task can delay restart. Finish it and check again.
+From v1.3.0 or v1.3.1, save your work and use Novel-Studio → 检查更新… to compare versions and read the notes. Confirm the download, then install and restart. You can cancel or retry. A pending save or an open task can delay restart. Finish it and check again.
 
-仅需手动换装一次。此后从 Novel-Studio → 检查更新… 查看版本和说明，确认下载后点「安装并重启应用」。可取消或重试。若保存失败或操作尚未完成，请先处理，再检查更新。
+使用 v1.3.0 或 v1.3.1 时，请先保存，再从 Novel-Studio → 检查更新… 查看版本和说明，确认下载后点「安装并重启应用」。可取消或重试。若保存失败或操作尚未完成，请先处理，再检查更新。
 
 ### Bookshelf and editor · 书架与编辑器
 
@@ -70,9 +78,9 @@ The bookshelf now separates importing from web collection. The editor keeps the 
 
 ### Web edition · 网页版
 
-Download the versioned Novel-Studio ZIP below and extract the whole folder. Install Python 3.9 or newer. Run `python3 app.py` on macOS or Linux, or `py -3 app.py` on Windows. The default browser opens automatically. The ZIP also includes `Start.command` and `Start.bat`. See the [README](https://github.com/Erwin-lark/Novel-Studio#readme) for data locations, authenticated HTTPS deployment, API configuration and limitations.
+Save and stop the previous instance. Back up the data directory, extract the new ZIP to a separate folder and keep the same account and data path (including --data-dir or EPUB_STUDIO_DATA if configured). Install Python 3.9 or newer. Run `python3 app.py` on macOS or Linux, or `py -3 app.py` on Windows. The default browser opens automatically. The ZIP also includes `Start.command` and `Start.bat`. See the [README](https://github.com/Erwin-lark/Novel-Studio#readme) for data locations, authenticated HTTPS deployment, API configuration and limitations.
 
-下载下方带版本号的 Novel-Studio ZIP 并完整解压。安装 Python 3.9 或更高版本。在 macOS 或 Linux 运行 `python3 app.py`，在 Windows 运行 `py -3 app.py`，程序自动打开默认浏览器。压缩包另附 `Start.command` 和 `Start.bat`。数据目录、HTTPS 身份认证部署、API 配置和限制详见 [README](https://github.com/Erwin-lark/Novel-Studio#readme)。
+保存并停止旧实例。备份数据目录，将新版 ZIP 完整解压到新文件夹，沿用原账号和数据路径（包括已配置的 --data-dir 或 EPUB_STUDIO_DATA）。安装 Python 3.9 或更高版本。在 macOS 或 Linux 运行 `python3 app.py`，在 Windows 运行 `py -3 app.py`，程序自动打开默认浏览器。压缩包另附 `Start.command` 和 `Start.bat`。数据目录、HTTPS 身份认证部署、API 配置和限制详见 [README](https://github.com/Erwin-lark/Novel-Studio#readme)。
 
 Verified on macOS with Chrome at desktop, tablet and mobile widths, synthetic books, a simulated website, a mock model gateway and an isolated HTTPS reverse proxy. Native Windows and Linux runs and live model behavior remain unverified.
 

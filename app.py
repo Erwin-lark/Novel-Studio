@@ -36,7 +36,8 @@ def data_home():
 
 
 class Studio(ThreadingHTTPServer):
-    daemon_threads = True
+    # Finish accepted writes before closing the workspace and releasing instance.lock.
+    daemon_threads = False
     label = "Novel Studio"
 
     def __init__(self, address, root, *, base_path="", public_origin=None, proxy_token=None, handler_class=None):
@@ -65,12 +66,14 @@ class Studio(ThreadingHTTPServer):
         self.base_url = "http://127.0.0.1:" + str(self.server_port) + base_path
 
     def server_close(self):
-        self.workspace.close()
         super().server_close()
+        if hasattr(self, 'workspace'):
+            self.workspace.close()
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "EPUBStudio/1.0"
+    timeout = 15  # Bound idle browser preconnections during shutdown.
 
     def log_message(self, fmt, *args):
         # Request paths may contain the one-time browser bootstrap token.

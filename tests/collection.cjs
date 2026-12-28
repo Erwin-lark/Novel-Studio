@@ -8,6 +8,49 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
 
+async function saveAndReopen(page) {
+  const book = await page.evaluate(async () => {
+    const file = new File(['第一章 开头\n起点。\n第二章 结尾\n终点。'], '同名书.txt');
+    const item = await api('/import?name=sample.txt', file);
+    await open(item);
+    await go(item.tree[1].id);
+    return item;
+  });
+  const edit = '**/api/projects/' + book.id + '/edit';
+  const text = page.locator('#page [contenteditable]').last();
+  await text.fill('待保存的结尾。');
+  await page.route(edit, async route => {
+    const result = await route.fetch();
+    assert.equal(result.status(), 200);
+    await route.abort(); // The engine committed the edit but the editor lost its reply.
+  }, { times: 1 });
+  await page.locator('#saved').click();
+  await page.waitForSelector('#saveError');
+  assert.equal(await text.innerText(), '待保存的结尾。');
+  await page.evaluate(() => save());
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await page.waitForSelector('#libraryTitle');
+  const loaded = await page.evaluate(async id => {
+    await open(await api('/projects/' + id));
+    return { current, revision: state.revision };
+  }, book.id);
+  assert.deepEqual(loaded, { current: book.tree[1].id, revision: book.revision + 1 });
+  assert.equal(await text.innerText(), '待保存的结尾。');
+  await page.evaluate(() => home());
+  // v1.3.1 stores its position only in the current tab. Adopt it on first reopen.
+  const restored = await page.evaluate(async () => {
+    const file = new File(['第一章 旧书\n起点。\n第二章 来信\n信件。'], '同名书.txt');
+    const legacy = await api('/import?name=sample.txt', file);
+    bookmark(legacy.id, legacy.tree[1].id);
+    await open(legacy);
+    return { expected: legacy.tree[1].id, selected: current, saved: (await api('/projects/' + legacy.id)).bookmark };
+  });
+  assert.equal(restored.selected, restored.expected);
+  assert.equal(restored.saved, restored.expected);
+  await page.evaluate(() => home());
+}
+
 async function test(page) {
   const address = 'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1';
   const body = { title: '样本', chapters: [{ title: '第一章', id: 'f'.repeat(64) }] };
@@ -51,6 +94,13 @@ async function test(page) {
   for (let attempt = 0; attempt < 2; attempt++) {
     assert.equal(await page.inputValue('#extraURL'), address);
     await click('extra');
+    await page.waitForSelector('#catalogPages input:checked');
+    assert.equal(await page.locator('#catalogPages input').count(), 1);
+    assert.equal(requests.length, attempt);
+    await page.uncheck('#allPages');
+    assert.ok(await page.isDisabled('[data-do=collectPages]'));
+    await page.check('#allPages');
+    assert.equal(await page.textContent('[data-do=collectPages]'), '采集所选 1 页');
     await page.locator('[data-do=collectPages]').evaluate(button => { button.click(); button.click(); });
     await page.waitForSelector(attempt ? '[data-do=job]' : '#extraURL');
   }
@@ -163,10 +213,11 @@ async function main() {
     page.setDefaultTimeout(6000);
     await page.goto(url + '/?key=' + key);
     await page.waitForSelector('#libraryTitle');
+    await saveAndReopen(page);
     await test(page);
     await previewCounts(page);
     await cleanupSelection(page);
-    console.log('Append, retry, target isolation, preview counts and cleanup selection passed.');
+    console.log('Save retry, progress, append dialog, exact URL, polling, target isolation, preview counts and cleanup selection passed.');
   } finally {
     if (server.exitCode === null && server.kill()) await once(server, 'exit');
     if (browser) await browser.close();

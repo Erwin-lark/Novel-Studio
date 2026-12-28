@@ -84,6 +84,7 @@ let state,
   clock,
   toastTimer,
   writing,
+  draftRequest,
   books = [],
   shelfEditing = false,
   shelfSelection = new Set(),
@@ -515,8 +516,10 @@ async function open(next) {
   $("scope").value = "chapter";
   $("reference").value = "";
   reference(false);
-  const last = nodeById(bookmark(state.id));
-  await select(last?.enabled ? last.id : chapters()[0]?.id || flattened[0]?.id);
+  const inTab = bookmark(state.id);
+  const last = chapters().find(n => n.id === inTab) || chapters().find(n => n.id === state.bookmark);
+  await select(last?.id || chapters()[0]?.id || flattened[0]?.id);
+  if (last && !state.bookmark) await rememberChapter();
   welcome();
   await loadSettings();
 }
@@ -641,7 +644,12 @@ async function select(id, keep = false) {
     (preview ? $("preview") : $("page")).focus({ preventScroll: true });
 }
 
+function requestId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
 function markDraft(body) {
+  draftRequest = null;
   if (body) {
     dirty = true;
     clearSelection();
@@ -732,7 +740,9 @@ async function save() {
   $("page").inert = $("details").inert = true;
   writing = (async () => {
     try {
+      draftRequest ??= requestId();
       const result = await api(project("edit"), {
+        request_id: draftRequest,
         revision: state.revision,
         operations: ops,
         description: "保存书稿与设置",
@@ -1413,9 +1423,7 @@ async function collectPages() {
   // A lost POST reply may hide a job that is already running. Retry it by ID.
   let request = pendingCollections.get(target);
   if (!request || request.url !== url || request.selected.join() !== selected.join()) {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const request_id = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-    request = { task: "create", url, selected, request_id };
+    request = { task: "create", url, selected, request_id: requestId() };
     pendingCollections.set(target, request);
   }
   const token = modal("采页 · 采集小说", "正在建立采集任务…");
@@ -1766,6 +1774,14 @@ async function shift(by) {
   );
 }
 
+async function rememberChapter() {
+  if (!node()?.enabled || !node().segments.length) return;
+  try {
+    await api(project("bookmark"), { node: current });
+  } catch {
+    notify("未能保存阅读位置，下次打开时请从目录选章。");
+  }
+}
 async function go(id) {
   if (!id) return;
   await save();
@@ -1776,6 +1792,7 @@ async function go(id) {
     $("scope").value = "chapter";
   }
   await select(id);
+  await rememberChapter();
 }
 async function setPreview(value) {
   if (value === preview) return;

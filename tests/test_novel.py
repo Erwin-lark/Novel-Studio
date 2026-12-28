@@ -387,6 +387,38 @@ class CleanupHistoryTests(unittest.TestCase):
         self.projects.restore_cleanup(self.pid, 7, self.jobs, [footer], dict(line=1, offset=2))
         self.assertTrue(self.text(self.second).endswith('用户' + self.footer + '修改。'))
 
+    def test_place_pending_cleanup_before_matching_formatted_text(self):
+        a, b = self.history()
+        stamp, footer = a['items'][1]['id'], b['items'][0]['id']
+        text = '原文所有跟帖新内容'
+        edits = [dict(op='paragraphs', id=self.second, changes=[dict(line=1, text=text)]),
+                 dict(op='format', id=self.second, first=1, last=1, start=0, end=len(text), mark='bold', value=True)]
+        for _ in range(2):
+            saved = self.projects.edit(self.pid, 1, edits, request_id='a' * 32)
+            self.assertEqual(saved['revision'], 2)
+        for _ in range(2):
+            batch = self.projects.restore_cleanup(self.pid, 2, self.jobs, [stamp, footer])
+            self.assertEqual(batch['pending'], [footer])
+        self.projects.restore_cleanup(self.pid, 3, self.jobs, [footer], dict(line=1, offset=2))
+        row = self.projects.read_chapter(self.pid, self.second)['rows'][1]
+        self.assertEqual(row['text'], text[:2] + self.footer + text[2:])
+        self.assertEqual(row['runs'], [[0, 2, ['bold']], [2 + len(self.footer), len(row['text']), ['bold']]])
+        self.projects.undo(self.pid, 4)
+        self.assertEqual(self.projects.read_chapter(self.pid, self.second)['rows'][1]['runs'], [[0, len(text), ['bold']]])
+        self.projects.undo(self.pid, 5, redo=True)
+        self.assertEqual(self.projects.read_chapter(self.pid, self.second)['rows'][1], row)
+        self.projects.confirm(self.pid, 6)
+        txt, _ = self.projects.export_text(self.pid, 6)
+        epub, _ = self.projects.export(self.pid, 6)
+        self.assertIn(row['text'].encode(), txt)
+        with zipfile.ZipFile(io.BytesIO(epub)) as archive:
+            content = b'\n'.join(archive.read(name) for name in archive.namelist())
+        self.assertIn(b'font-weight: bold', content)
+        self.assertIn(self.footer.encode(), content)
+        for private in (stamp, footer, 'restored_cleanup', 'data-ns-'):
+            self.assertNotIn(private.encode(), content)
+            self.assertNotIn(private.encode(), txt)
+
     def test_uncertain_position_rechecks_revision_and_keeps_other_edits(self):
         record = self.history()[0]['items'][1]['id']
         self.projects.edit(self.pid, 1, [dict(op='paragraphs', id=self.first,
