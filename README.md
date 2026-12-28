@@ -189,6 +189,14 @@ Open **Agent → 设置**. Enter a compatible HTTPS API base address such as `ht
 
 打开 **Agent → 设置**，输入兼容 OpenAI Chat Completions 的 HTTPS API 地址，例如 `https://api.example.org/v1` 或完整的 `/chat/completions` 端点，填写模型名及服务所需的密钥。仅服务器的本机回环网关允许 HTTP。「保存并测试」会保存设置并发送简短连接测试。可填写新密钥替换，也可选择「移除密钥」或「清空设置」。更换地址不会沿用旧密钥。
 
+**保存并测试** keeps the result in the settings dialog until you close it or change an input. If the connection fails after saving, check the message, correct the settings and retry. Close the dialog to return to your book or shelf.
+
+**保存并测试** 会在设置窗口内显示结果，直到关闭窗口或修改输入。保存成功但连接失败时，可按提示调整设置后重试。关闭窗口即可回到原来的书稿或书架。
+
+Ask a question about the current scope or request an edit. Replies are read-only. For follow-ups the editor keeps up to three question-and-answer pairs in memory and sends them with the next message. **新对话**, switching books or chapters, changing scope or editing the manuscript clears that context. Edit proposals still require your review.
+
+可以针对当前范围提问，也可以发送修改指令。问答只读。编辑器在内存中保留最近三轮问答，随下一条消息一起发送。点击 **新对话**、切换书籍或章节、更改范围或编辑书稿都会清除上下文。修改提案仍需核对并确认。
+
 The gateway receives your request, the scoped outline, style settings, candidate headings and site notices, and any explicitly selected passage. Review its data policy before sending. Keys are held in a private plaintext `settings.json` on the server. The UI reads only the address, model and whether a key exists. Use one private instance and data directory per user.
 
 网关会收到指令、范围内的目录、排版设置、候选标题和站点提示，以及明确选中的文字。发送前请了解服务商的数据处理方式。密钥以明文保存在服务器私有的 `settings.json` 中，页面读取设置时只能获得地址、模型和密钥是否存在。请为每位用户分配独立实例与数据目录。

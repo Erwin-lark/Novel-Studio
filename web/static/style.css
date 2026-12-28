@@ -1058,6 +1058,11 @@ footer button {
   line-height: 1.8;
   margin-bottom: 20px;
 }
+#thread .reply {
+  white-space: pre-wrap;
+  color: var(--ink);
+  margin-top: 10px;
+}
 .example {
   width: 100%;
   text-align: left;
@@ -1234,14 +1239,24 @@ dialog::backdrop {
 #dialogbody p {
   font-size: 14px;
 }
+#settingsStatus,
 #warning,
 #toast {
   overflow-wrap: anywhere;
   flex-shrink: 0;
   font-size: 14px;
 }
+#settingsStatus:empty,
 #warning:empty {
   display: none;
+}
+#settingsStatus {
+  padding: 12px 20px;
+  color: var(--ink);
+  background: var(--tint);
+}
+#settingsStatus.success {
+  color: var(--positive);
 }
 #warning {
   padding: 12px 20px;

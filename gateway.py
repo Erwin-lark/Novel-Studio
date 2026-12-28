@@ -2,6 +2,7 @@
 import http.client
 import json
 from pathlib import Path
+import secrets
 import threading
 from urllib.parse import urlsplit
 
@@ -12,6 +13,8 @@ class Gateway:
     def __init__(self, root):
         self.path = Path(root) / 'settings.json'
         self.lock = threading.Lock()
+        # Bind in-memory follow-ups to one gateway, including across web tabs.
+        self.session = secrets.token_hex(16)
 
     def _read(self):
         return json.loads(self.path.read_text('utf-8')) if self.path.exists() else {}
@@ -25,6 +28,7 @@ class Gateway:
         with self.lock:
             if data.get('clear') is True:
                 self.path.unlink(missing_ok=True)
+                self.session = secrets.token_hex(16)
             else:
                 url, model = data['url'].strip().rstrip('/'), data['model'].strip()
                 old = self._read()
@@ -33,7 +37,10 @@ class Gateway:
                     key = old.get('key', '')
                 self.validate(url, model, key)
                 # Only edit known fields. A newer client may have saved other preferences.
-                atomic_json(self.path, dict(old, url=url, model=model, key=key))
+                updated = dict(old, url=url, model=model, key=key)
+                atomic_json(self.path, updated)
+                if updated != old:
+                    self.session = secrets.token_hex(16)
         return self.public()
 
     @staticmethod
@@ -52,8 +59,10 @@ class Gateway:
             raise BookError('请单独填写有效的 API Key。')
         return parts
 
-    def complete(self, messages):
+    def complete(self, messages, *, session=None):
         with self.lock:
+            if session is not None and session != self.session:
+                raise BookError('Agent 设置已更改，请开始新对话。')
             config = self._read()
         if not config:
             raise BookError('请先打开 Agent 设置，填写 API 地址和模型名。')

@@ -77,6 +77,8 @@ let state,
   chapter,
   proposal,
   settings,
+  conversation = [],
+  chatSession,
   selection,
   selectedLine,
   job,
@@ -176,6 +178,7 @@ function modal(title, html, big = false) {
   }
   dialog.classList.toggle("big", big);
   $("caption").textContent = title;
+  $("settingsStatus").textContent = "";
   $("warning").textContent = "";
   $("dialogbody").innerHTML = html;
   if (!dialog.open) dialog.showModal();
@@ -368,6 +371,7 @@ async function home() {
   dismiss();
   state = null;
   proposal = null;
+  welcome();
   generation++;
   mode = null;
   $("home").hidden = false;
@@ -581,7 +585,7 @@ async function select(id, keep = false) {
   manuscript.close();
   const version = ++generation,
     scroll = $("paper").scrollTop;
-  if (turn || proposal) {
+  if (turn || proposal || conversation.length) {
     stopTurn();
     proposal = null;
     welcome("章节或版本已切换，请重新核对范围。");
@@ -655,7 +659,7 @@ function markDraft(body) {
     clearSelection();
   } else draft = true;
   $("saveError").hidden = true;
-  if (turn || proposal) {
+  if (turn || proposal || conversation.length) {
     stopTurn();
     proposal = null;
     welcome("书稿已修改，请保存后重新发送。");
@@ -1011,9 +1015,20 @@ function rename() {
     );
 }
 async function loadSettings() {
-  settings = await api("/settings");
+  showSettings(await api("/settings"));
+}
+function showSettings(next, replacedKey = false) {
+  if (settings && (replacedKey || settings.url !== next.url ||
+      settings.model !== next.model || settings.has_key !== next.has_key))
+    resetConversation();
+  settings = next;
   $("model").textContent = settings.model || "尚未配置模型";
   actionEl("settings", $("assistant")).innerHTML = icon("settings") + (settings.model ? "设置" : "配置模型…");
+}
+function keyHint() {
+  $("secret").placeholder = settings.has_key
+    ? "已保存 · 留空沿用，填写可更换"
+    : "可留空用于本机网关";
 }
 async function configure() {
   await loadSettings();
@@ -1021,23 +1036,28 @@ async function configure() {
     "Agent 设置",
     field("API 地址", "endpoint", settings.url, "url") +
       field("API Key", "secret", "", "password") +
-      `<small id="keyHint"></small>` +
       field("模型名", "modelName", settings.model) +
-      `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送请求时，模型会收到指令、范围内的目录及候选标题和站点提示。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>`,
+      `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送消息时，模型会收到指令、当前范围的目录、排版、候选标题、站点提示和最近三轮问答。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>`,
   );
   if (mode === "agent") origin = $("message");
   $("endpoint").placeholder = "https://api.example.org/v1";
   $("modelName").placeholder = "手动输入模型名";
   $("secret").autocomplete = "new-password";
-  $("secret").placeholder = settings.has_key
-    ? "已保存 · 留空沿用，填写可更换"
-    : "可留空用于本机网关";
+  keyHint();
+  for (const field of all("#dialogbody input")) {
+    field.addEventListener("input", () => {
+      $("settingsStatus").textContent = $("warning").textContent = "";
+    });
+  }
   $("endpoint").oninput = () => {
     $("secret").value = "";
     $("secret").placeholder = "请为新地址单独填写密钥";
   };
 }
 async function configureSave(test = false, clearKey = false) {
+  const version = dialogVersion;
+  const status = $("settingsStatus");
+  const fields = all("#dialogbody input");
   const body = {
     url: $("endpoint").value,
     model: $("modelName").value,
@@ -1045,14 +1065,42 @@ async function configureSave(test = false, clearKey = false) {
     clear_key: clearKey,
   };
   $("secret").value = "";
-  await api("/settings", body);
-  await loadSettings();
-  if (test) {
-    $("warning").textContent = "正在测试…";
-    await api("/settings/test", {});
+  for (const field of fields) field.readOnly = true;
+  status.classList.remove("success");
+  status.textContent = "正在保存…";
+  let saved = false;
+  try {
+    showSettings(await api("/settings", body), !!body.key);
+    if (version !== dialogVersion) return;
+    saved = true;
+    keyHint();
+    $("endpoint").value = settings.url;
+    $("modelName").value = settings.model;
+    if (test) {
+      status.textContent = "设置已保存，正在测试…";
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      $("modal").addEventListener("close", cancel);
+      try {
+        await api("/settings/test", {}, "json", controller.signal);
+      } finally {
+        $("modal").removeEventListener("close", cancel);
+      }
+      if (version !== dialogVersion) return;
+    } else if (state || location.protocol !== "studio:") {
+      dismiss();
+      notify("设置已保存");
+      return;
+    }
+    status.classList.add("success");
+    status.textContent = test ? "连接成功，设置已保存。" : "设置已保存。";
+  } catch (e) {
+    if (version !== dialogVersion) return;
+    status.textContent = "";
+    $("warning").textContent = (saved ? "设置已保存，测试失败。" : "保存失败。") + e.message;
+  } finally {
+    for (const field of fields) field.readOnly = false;
   }
-  dismiss();
-  notify(test ? "连接成功，设置已保存" : "设置已保存");
 }
 
 function capture() {
@@ -1158,6 +1206,8 @@ function thinking() {
 }
 
 function welcome(notice = "") {
+  conversation = [];
+  chatSession = undefined;
   $("proposalActions").replaceChildren();
   $("thread").innerHTML =
     (notice ? `<p class="note">${esc(notice)}</p>` : "") +
@@ -1187,12 +1237,30 @@ function revealProposal() {
 }
 new ResizeObserver(revealProposal).observe($("thread"));
 function resetContext() {
-  if (turn || proposal) {
+  if (turn || proposal || conversation.length) {
     stopTurn();
     proposal = null;
     welcome("作用范围或排版来源已更改，请重新发送。");
   }
   scopeText();
+}
+function resetConversation() {
+  if (!turn && !conversation.length) return;
+  stopTurn();
+  welcome();
+}
+function showConversation(errorMessage = "") {
+  const thread = $("thread");
+  const pairs = conversation.map(({ question, reply }) =>
+    `<div class="bubble">${esc(question)}</div><p class="reply">${esc(reply)}</p>`
+  );
+  if (errorMessage) pairs.push(
+    `<p role="alert" class="danger">${esc(errorMessage)}</p>${button("resend", "重新发送")}`
+  );
+  thread.innerHTML = pairs.map(pair => `<div>${pair}</div>`).join("");
+  thread.scrollTop = thread.lastElementChild.offsetTop - thread.firstElementChild.offsetTop;
+  if (conversation.length)
+    $("proposalActions").innerHTML = `<div class="actions">${button("newChat", "新对话")}</div>`;
 }
 function canSend() {
   $("chat").querySelector("[type=submit]").disabled =
@@ -1267,7 +1335,7 @@ async function sendMessage() {
     proposal = null;
     const result = await api(
       project("agent/message"),
-      { message, revision, id, scope, selection, source },
+      { message, revision, id, scope, selection, source, history: conversation, session: chatSession },
       "json",
       ticket.controller.signal,
     );
@@ -1280,6 +1348,15 @@ async function sendMessage() {
     )
       return;
     if ($("message").value.trim() === message) $("message").value = "";
+    if (result.reply) {
+      conversation.push({ question: message, reply: result.reply });
+      conversation = conversation.slice(-3);
+      chatSession = result.session;
+      showConversation();
+      return;
+    }
+    conversation = [];
+    chatSession = undefined;
     proposal = result.items.length ? result : null;
     $("thread").innerHTML =
       intro +
@@ -1293,9 +1370,7 @@ async function sendMessage() {
       revealProposal();
     }
   } catch (e) {
-    if (turn === ticket)
-      $("thread").innerHTML =
-        `<p role="alert" class="danger">${esc(e.message)}</p>${button("resend", "重新发送")}`;
+    if (turn === ticket) showConversation(e.message || "发送失败，请重试。");
   } finally {
     if (turn === ticket) {
       ticket.done?.();
@@ -1885,6 +1960,7 @@ const actions = {
       "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合页 · 合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
+  newChat: resetConversation,
   configure: () => configureSave(),
   test: () => configureSave(true),
   clearKey: () => configureSave(false, true),
