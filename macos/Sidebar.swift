@@ -76,7 +76,7 @@ final class Chapter: NSObject, Decodable {
         label.font = .systemFont(ofSize: 12, weight: .medium)
         label.textColor = .secondaryLabelColor
         tools.addArrangedSubview(label)
-        for (id, title, image) in [("web", "网页采集", "globe"), ("bind", "合页 · 合并书籍", "books.vertical"),
+        for (id, title, image) in [("web", "采页 · 采集小说", "globe"), ("bind", "合页 · 合并书籍", "books.vertical"),
                                    ("transfer", "排版迁移", "doc.on.doc"), ("settings", "设置", "gearshape")] {
             let button = id == "settings" ? settings : NSButton()
             button.title = title

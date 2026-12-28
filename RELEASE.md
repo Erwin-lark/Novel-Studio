@@ -1,5 +1,9 @@
 ## Novel-Studio · 合页
 
+The Mac client opens its local shelf directly. **采页 · 采集小说** reads a public index from its source, lets you select pages and preview the text, and saves an editable project after review. Merging, editing, layout and export work offline. If the engine is interrupted, keep the manuscript open, choose **重试** and save after checking your latest change.
+
+Mac 客户端直接打开本地书架。**采页 · 采集小说** 直连原站读取公开目录，可选择页面、预览正文，核对后加入本地书稿。合书、编辑、排版和导出可离线使用。引擎中断时保留书稿窗口，点 **重试**，核对最后一次修改后保存。
+
 ### In-app updates for the original Mac shelf · 原书架支持应用内升级
 
 On Apple silicon with macOS 13+, look for the DMG, matching .sha256 and mac-direct-arm64.xml together. The app uses an ad hoc code signature and has no Apple notarization. Sparkle verifies the signed release notes and disk image with a separate pinned key.

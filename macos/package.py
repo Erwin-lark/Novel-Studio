@@ -189,9 +189,13 @@ def prepare(directory, signing):
     studio = resources / 'studio'
     (studio / 'web/static').mkdir(parents=True)
     for name in FILES:
+        if name == 'app.py':
+            continue
         if name.endswith('.py') or name.startswith('web/') or name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
             shutil.copyfile(ROOT / name, studio / name)
-    shutil.copyfile(ROOT / 'macos/serve.py', studio / 'serve.py')
+    index = studio / 'web/static/index.html'
+    index.write_bytes(index.read_bytes().replace(b'__STUDIO_BASE__', b''))
+    shutil.copyfile(ROOT / 'macos/desktop.py', studio / 'desktop.py')
     for suffix, target in [('js', 'app.js'), ('css', 'style.css')]:
         with (studio / 'web/static' / target).open('ab') as output:
             output.write(b'\n' + (ROOT / 'macos' / ('studio.' + suffix)).read_bytes())
@@ -220,7 +224,6 @@ def metadata(tag, commit, signing, local):
                 CFBundleVersion=build_number(tag), CFBundleShortVersionString=tag[1:],
                 CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh-Hans', 'en'],
                 NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
-                NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
                 StudioCommit=commit)
     if signing.identifier == BUNDLE + '.Preview':
         info['CFBundleDisplayName'] = APP_NAME
@@ -235,6 +238,7 @@ def metadata(tag, commit, signing, local):
                                               UTTypeConformsTo=['public.data'],
                                               UTTypeTagSpecification={'public.filename-extension': ['epubstudio']})]
     if local and not signing.preview:
+        info['NSAppTransportSecurity'] = {'NSAllowsLocalNetworking': True}
         info['CandidateOrigin'] = local
         if not signing.direct:
             info['CFBundleName'] = 'Novel Studio Candidate'

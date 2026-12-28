@@ -8,9 +8,19 @@ The packager scales the transparent artwork in `macos/Studio.png` directly to st
 
 打包工具将透明原稿 `macos/Studio.png` 直接缩放为标准 1× 和 2× 图标，用 iconutil 合成为 `Studio.icns`。升级前后在访达和程序坞检查图标。书架空选、单选、多选及窄窗编辑器都要测试 **Agent 对话**。用隔离网关验证设置返回、作用范围、重试、核对提案、撤销与切书。
 
-AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. A private service runs on an ephemeral loopback port and exits when the app closes its pipe.
+AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. The editor loads bundled resources from `studio://app/`. Private stdin/stdout pipes connect it to the packaged Python engine. The shelf lock also protects the same data from older clients.
 
-AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。本地服务使用随机回环端口，应用关闭管道时服务退出。
+AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。编辑器通过 `studio://app/` 读取包内资源，使用应用专有的标准输入输出管道连接随包 Python 引擎。书架锁兼容旧客户端。
+
+## Desktop contract for macOS, Windows and Linux · 桌面客户端规范与验收
+
+Ship a local runtime, editor resources and a private data root outside the installation. Use in-process calls or inherited IPC, isolate each shelf with an exclusive lock, and reuse `workspace.py`. Opening the library and local production must work with no Web installation, server, browser, listener, authentication, external Python, NAS or network. Allow outbound connections only for requested features. Collection runs the bundled parser against public source pages with destination checks on every hop. Keep jobs, drafts, settings and backups local. Resume safely after interruption and verify each signed upgrade before replacement.
+
+随客户端分发运行环境和编辑资源，数据独立保存在安装目录之外。通过进程内调用或继承的私有 IPC 复用 `workspace.py`，每个书架独占写锁。启动与本地制书须独立于 Web 安装、服务、浏览器、监听端口、登录、外置 Python、NAS 和网络。仅按需联网，内置解析器直接采集公开书源，逐跳核验目标。采集记录、草稿、配置和备份保存在本地。中断后可恢复，升级替换前核验签名。
+
+Test a separately identified, isolated installation with synthetic data and a process-level network restriction. Check cold launch, second open, a competing lock, interrupted startup, interrupted edits and retry, alongside a separate Web instance. Record the executable, process ancestry, listeners and outbound destinations with personal data removed. With connectivity, preview and select authorized chapters, stop, retry, proofread and verify deduplication. Offline, combine the result with TXT and EPUB, change text and metadata, transfer layout, reopen and compare the outline, text, images, links and both exports. Run EPUBCheck. Test update cancellation, corrupt input, rollback protection, restart and shelf continuity. Keep foreground testing scoped to relevant UI changes.
+
+用独立标识、隔离安装目录、合成数据和进程级网络限制验收。检查冷启动、重复打开、书架锁冲突、启动及编辑中断后的重试、与独立 Web 并存。脱敏记录程序路径、进程关系、监听和请求目标。联网预览、选择并采集已获授权的章节，测试停止、重试、校对和去重。离线合并采集结果与 TXT、EPUB，修改正文和资料、迁移排版，重开比对目录、正文、图片、链接及两种导出，运行 EPUBCheck。验证升级取消、篡改、回退保护、重启和数据沿用。仅在相关界面变更时安排前台验收。
 
 ## Direct Sparkle updates · 现有书架的应用内更新
 
@@ -57,17 +67,17 @@ python3 -m macos.package v1.3.0 --direct --candidate-pair v1.3.1 --port 61787
 python3 -m macos.smoke serve dist/MacDirectRehearsal/v1.3.1
 ```
 
-1. In Finder open the first DMG, copy the app to a new `dist/Applications/` folder, eject and open the copy. On an empty shelf run the command below in another terminal. It exercises TXT and EPUB import, chapter editing, backup restore, trash recovery, full layout transfer, preview, EPUB export and a synthetic offline Agent configuration via the installed server.
+1. In Finder open the first DMG, copy the app to a new `dist/Applications/` folder, eject and keep the copy closed. Run the command below on an empty test shelf. It exercises TXT and EPUB import, chapter editing, backup restore, trash recovery, full layout transfer, preview, EPUB export and a synthetic offline Agent configuration through the installed engine’s private pipes.
 
-   用访达打开第一个 DMG，将应用复制到新建的 `dist/Applications/`，推出镜像并打开副本。在空书架上用另一终端执行以下命令，通过安装包内的服务验证 TXT 与 EPUB 导入、编辑、备份恢复、最近删除恢复、完整套用母版、预览、EPUB 导出及模拟离线 Agent 设置。
+   用访达打开第一个 DMG，将应用复制到新建的 `dist/Applications/`，推出镜像，保持副本关闭。用另一终端执行以下命令，在空白测试书架上通过包内引擎私有管道验证 TXT 与 EPUB 导入、编辑、备份恢复、最近删除恢复、完整套用母版、预览、EPUB 导出及模拟离线 Agent 设置。
 
    ```sh
    python3 -m macos.smoke seed dist/Applications/Novel-Studio.app dist/evidence
    ```
 
-2. Quit and reopen. Check **我的书架** for four books. Open **山海来信**, append **升级前的草稿** to the first paragraph and leave it unsaved. Choose **Novel-Studio → 检查更新…**. Close to defer or cancel during download and verify the draft survives. Check again, install, restart and confirm that the shelf reopens. Run the verification command and check both exported EPUBs with EPUBCheck.
+2. Open the copy. Check **我的书架** for four books. Open **山海来信**, append **升级前的草稿** to the first paragraph and leave it unsaved. Choose **Novel-Studio → 检查更新…**. Close to defer or cancel during download and verify the draft survives. Check again, install, restart and confirm that the shelf reopens. Quit the updated app, run the verification command and check both exported EPUBs with EPUBCheck.
 
-   退出重开，确认「我的书架」有四本书。打开《山海来信》，在正文第一段末尾追加「升级前的草稿」，保留待保存状态。选择「Novel-Studio → 检查更新…」。关窗延后或在下载中取消，确认草稿仍在。再次检查、安装、重启，确认回到书架。执行验证命令，再用 EPUBCheck 校验两份成书。
+   打开副本，确认「我的书架」有四本书。打开《山海来信》，在正文第一段末尾追加「升级前的草稿」，保留待保存状态。选择「Novel-Studio → 检查更新…」。关窗延后或在下载中取消，确认草稿仍在。再次检查、安装、重启，确认回到书架。退出新版，执行验证命令，再用 EPUBCheck 校验两份成书。
 
    ```sh
    python3 -m macos.smoke verify dist/Applications/Novel-Studio.app dist/evidence

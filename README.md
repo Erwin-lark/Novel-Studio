@@ -11,6 +11,16 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
+### Standalone Mac client · 独立 Mac 客户端
+
+Open the installed app to work directly on your Mac. It includes its own book engine and local editor. Import files, merge, edit and export offline. In **采页 · 采集小说**, paste an authorized public HTML index, choose **读取目录**, select chapters and start collection. Each selected page may contain multiple chapters. Expand titles for a text preview, adjust the plan, then choose **加入当前项目**. On the shelf this creates a local book. Within a book, **添加内容** appends to it. Use **采集记录** to stop or retry. Repeating the same import skips previously collected text. Collection contacts the source directly. Agent requests and updates use their own network connections when invoked.
+
+双击安装好的应用即可在本机工作。应用内置制书引擎和编辑器，离线可导入、合并、编辑及导出。书架点 **采页 · 采集小说**，粘贴获授权的公开 HTML 目录网址，点 **读取目录**，勾选要采集的页面。每页可能包含多章。展开章名预览正文，调整分章方案，核对后点 **加入当前项目**。从书架发起会新建本地书稿，在现有书内用 **添加内容** 可追加。通过 **采集记录** 停止或重试，再次加入时跳过已采集的相同正文。采集由本机直连原站，Agent 和检查更新仅在调用时访问各自的服务。
+
+If the engine stops, keep the editor open, click **重试**, verify the last edit and save. If another copy owns the shelf, return to that copy, save and quit before retrying. Keep the data directory and its lock intact.
+
+若本地引擎中断，请保留编辑窗口，点 **重试**，核对最后一次修改并保存。若书架被另一副本占用，请回到原窗口保存并退出后再试，保留数据目录和锁文件。
+
 ### In-app updates on Mac · Mac 应用内更新
 
 On Apple silicon with macOS 13+, choose a release containing **mac-direct-arm64.xml**. Download the matching `Novel-Studio-v<version>-arm64.dmg` and `.sha256`, then compare the SHA-256 digest. This edition bundles Python, uses ad hoc code signing and has no Apple notarization. Sparkle independently validates the signed feed and download with the app’s pinned public key. [Apple’s first launch guide](https://support.apple.com/en-us/102445)
@@ -264,7 +274,8 @@ Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded
 
 ```text
 app.py, agent.py, books.py, ...   Python application modules (kept at root for direct launch)
-web/static/                       Browser interface assets served by app.py
+workspace.py                      Shared book operations for desktop and Web
+web/static/                       Shared editor resources packaged locally on Mac
 macos/                            Native window, Sparkle updater, DMG build and rehearsal
 tests/                            Offline unittest suite
 release.py                        Deterministic ZIP preparation and publishing

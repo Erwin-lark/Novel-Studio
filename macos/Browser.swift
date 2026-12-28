@@ -1,25 +1,71 @@
 import AppKit
 import WebKit
 
-private final class Bridge: NSObject, WKScriptMessageHandler {
+@MainActor private final class Bridge: NSObject, WKScriptMessageHandler, WKURLSchemeHandler {
     weak var owner: Browser?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let owner, let origin = owner.runtime?.url,
-              message.frameInfo.securityOrigin.host == origin.host,
-              message.frameInfo.securityOrigin.protocol == origin.scheme,
-              message.frameInfo.securityOrigin.port == origin.port,
+        guard message.frameInfo.isMainFrame, let owner,
+              message.frameInfo.securityOrigin.host == "app",
+              message.frameInfo.securityOrigin.protocol == "studio",
               let json = message.body as? String else { return }
         owner.receive?(Data(json.utf8))
     }
+    private var tasks = [ObjectIdentifier: Task<Void, Never>]()
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        let key = ObjectIdentifier(task)
+        tasks[key] = Task {
+            defer { if !Task.isCancelled { tasks.removeValue(forKey: key) } }
+            guard !Task.isCancelled else { return }
+            do {
+                let request = task.request
+                guard let url = request.url, url.host == "app", let owner else { throw URLError(.badURL) }
+                let data: Data, media: String, status: Int
+                if url.path.hasPrefix("/api/") {
+                    let path = url.path + (url.query.map { "?" + $0 } ?? "")
+                    let method = request.httpMethod ?? "GET"
+                    guard method == "GET" || request.value(forHTTPHeaderField: "X-Studio-Request") == "1" else {
+                        throw URLError(.badURL)
+                    }
+                    let response = try await owner.engine.request(path, method: method, data: request.httpBody ?? Data())
+                    data = response.data
+                    media = response.header.media
+                    status = response.header.status
+                } else {
+                    let assets = ["/": "text/html; charset=utf-8", "/style.css": "text/css", "/app.js": "text/javascript",
+                                  "/binding.js": "text/javascript", "/transfer.js": "text/javascript", "/favicon.svg": "image/svg+xml"]
+                    guard let type = assets[url.path] else { throw URLError(.badURL) }
+                    let name = url.path == "/" ? "index.html" : url.lastPathComponent
+                    data = try Data(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("studio/web/static/" + name))
+                    media = type
+                    status = 200
+                }
+                var headers = ["Content-Type": media, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"]
+                if url.path == "/" {
+                    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+                }
+                guard !Task.isCancelled else { return }
+                task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!)
+                task.didReceive(data)
+                task.didFinish()
+            } catch {
+                if !Task.isCancelled { task.didFailWithError(error) }
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        tasks.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+    }
+
 }
 
-final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+@MainActor final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     let view: WKWebView
-    fileprivate var runtime: Service.Runtime?
+    let engine = Service()
     var receive: ((Data) -> Void)?
-    private let session = URLSession(configuration: .ephemeral)
     private(set) var workingDirectory: URL?
-    private var bootstrap: URL?
+    private let bootstrap = URL(string: "studio://app/")!
     private var destinations = [ObjectIdentifier: (temporary: URL, target: URL)]()
     private(set) var loaded = false
     var downloading: Bool { !destinations.isEmpty }
@@ -28,6 +74,7 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         let configuration = WKWebViewConfiguration()
         let bridge = Bridge()
         configuration.userContentController.add(bridge, name: "studio")
+        configuration.setURLSchemeHandler(bridge, forURLScheme: "studio")
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -37,13 +84,15 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         view.allowsBackForwardNavigationGestures = false
     }
 
-    func connect(_ runtime: Service.Runtime) {
-        self.runtime = runtime
-        var url = URLComponents(url: runtime.url, resolvingAgainstBaseURL: false)!
-        url.path = "/"
-        url.queryItems = [URLQueryItem(name: "key", value: runtime.key)]
-        bootstrap = url.url
-        view.load(URLRequest(url: bootstrap!))
+    func connect() {
+        if loaded {
+            view.evaluateJavaScript("""
+                if (!state) home().catch(error);
+                else notify('制书引擎已恢复，请确认书稿并保存。');
+                """)
+        } else {
+            view.load(URLRequest(url: bootstrap))
+        }
     }
 
     @MainActor func send(_ action: String, _ value: Any = "") async throws {
@@ -64,13 +113,10 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
     @MainActor func thumbnail(_ book: Book) async -> NSImage? {
         let key = "\(book.id)-\(book.revision)" as NSString
         if let image = covers.object(forKey: key) { return image }
-        guard let runtime, UUID(uuidString: book.id) != nil else { return nil }
-        let url = runtime.url.appendingPathComponent("api/projects/\(book.id)/cover")
-        var request = URLRequest(url: url)
-        request.setValue("epub_studio=" + runtime.key, forHTTPHeaderField: "Cookie")
-        guard let (data, response) = try? await session.data(for: request), !Task.isCancelled,
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard UUID(uuidString: book.id) != nil,
+              let response = try? await engine.request("/api/projects/\(book.id)/cover"),
+              response.header.status == 200, !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(response.data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceThumbnailMaxPixelSize: 96,
                                         kCGImageSourceCreateThumbnailFromImageAlways: true,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
@@ -83,25 +129,22 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
 
     func importFile(_ file: URL) async throws -> String {
         let ext = file.pathExtension.lowercased()
-        guard let runtime, file.isFileURL, ["txt", "epub", "epubstudio"].contains(ext),
+        guard file.isFileURL, ["txt", "epub", "epubstudio"].contains(ext),
               try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw StudioError(reason: "请选择 TXT、EPUB 或 .epubstudio 项目备份。")
         }
-        var url = URLComponents(url: runtime.url, resolvingAgainstBaseURL: false)!
+        var url = URLComponents()
         url.path = ext == "epubstudio" ? "/api/restore" : "/api/import"
         url.queryItems = [URLQueryItem(name: "name", value: file.lastPathComponent)]
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        var request = URLRequest(url: url.url!, timeoutInterval: 180)
-        request.httpMethod = "POST"
-        request.setValue("epub_studio=" + runtime.key, forHTTPHeaderField: "Cookie")
-        request.setValue("1", forHTTPHeaderField: "X-Studio-Request")
-        let (data, response) = try await session.upload(for: request, fromFile: file)
+        let data = try await Task.detached { try Data(contentsOf: file, options: .mappedIfSafe) }.value
+        let response = try await engine.request(url.string!, method: "POST", data: data)
         struct Result: Decodable {
             let id: String?
             let error: String?
         }
-        let result = try JSONDecoder().decode(Result.self, from: data)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, let id = result.id else {
+        let result = try JSONDecoder().decode(Result.self, from: response.data)
+        guard response.header.status == 200, let id = result.id else {
             throw StudioError(reason: result.error ?? "请检查文件格式。")
         }
         workingDirectory = file.deletingLastPathComponent()
@@ -126,16 +169,16 @@ final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDel
         alert.messageText = title
         alert.addButton(withTitle: "重新打开")
         alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn, let bootstrap {
+        if alert.runModal() == .alertFirstButtonReturn {
             view.load(URLRequest(url: bootstrap))
         }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let origin = runtime?.url, let url = action.request.url else { decisionHandler(.cancel); return }
-        let local = url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
-        let blob = url.absoluteString.hasPrefix("blob:" + origin.absoluteString + "/")
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        let local = url.scheme == "studio" && url.host == "app" && url.port == nil
+        let blob = url.scheme == "blob"
         if action.shouldPerformDownload && action.sourceFrame.isMainFrame && (local || blob) {
             decisionHandler(.download)
         } else if action.targetFrame?.isMainFrame == false {

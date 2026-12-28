@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import sys
 from dataclasses import asdict
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 from books import atomic_json
 from novel_network import PublicFetcher
 
@@ -45,7 +47,7 @@ def capture_review(core, run_dir, metadata, chapters, **kwargs):
                "reports": reports, "blockers": [r for r in reports if r.startswith("⛔")],
                "cleanup": [{**asdict(c), "action": decisions.get(c.key, "删除")} for c in candidates]}
     atomic_json(run_dir / "result.json", payload)
-    print("下载和分章已完成，请在网页核对后确认生成。", flush=True)
+    print("下载和分章已完成，请核对后确认加入书稿。", flush=True)
     return None
 
 
@@ -80,7 +82,7 @@ def execute(run_dir):
         if cache != "source.json":
             raise RuntimeError("请保留正文缓存字段为 source.json。")
         sys.argv += ["--import-plan", str(run_dir / "plan.txt")]
-    result = core.main()
+    result = core.main(selected=request.get("selected"))
     if result != 3 or not (run_dir / "result.json").is_file():
         raise RuntimeError("任务没有生成可校对结果。")
 

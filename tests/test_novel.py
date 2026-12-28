@@ -51,6 +51,33 @@ def seeded_jobs(root):
 
 
 class NovelTests(unittest.TestCase):
+    def test_catalog_selection_is_revalidated_against_current_source(self):
+        url = 'https://www.gushiwen.cn/guwen/book_1234.aspx'
+        index = ('<h1>山间来信</h1><div class="book-tag"><span>测试作者</span></div>'
+                 '<a href="/guwen/bookv_01.aspx">山路第一</a><a href="/other">推荐阅读</a>'
+                 '<a href="/guwen/bookv_02.aspx">归途第二</a>')
+        chapter = '<aside>推荐阅读</aside><div class="contson">' + '溪边的灯火。' * 12 + '</div>'
+        pages = {url: index, 'https://www.gushiwen.cn/guwen/bookv_02.aspx': chapter}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, link, *args: pages[link]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            info = jobs.catalog(url)
+            self.assertEqual((info['title'], info['author']), ('山间来信', '测试作者'))
+            self.assertEqual([entry['title'] for entry in info['chapters']], ['山路第一', '归途第二'])
+            key = info['chapters'][1]['id']
+            with self.assertRaises(BookError):
+                jobs.create(dict(url=url, selected=['https://example.org']))
+            request = dict(mode='download', url=url, selected=[key, key])
+            atomic_json(Path(tmp) / 'request.json', request)
+            execute(tmp)
+            result = json.loads((Path(tmp) / 'result.json').read_bytes())
+            self.assertEqual(len(result['chapters']), 1)
+            self.assertIn('溪边的灯火', result['chapters'][0][1])
+            self.assertNotIn('推荐阅读', result['chapters'][0][1])
+            pages[url] = index.replace('bookv_02', 'bookv_03')
+            with self.assertRaisesRegex(RuntimeError, '目录已变化'):
+                execute(tmp)
+
     def test_original_parser_preserves_text_and_edited_plan_changes_reading_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

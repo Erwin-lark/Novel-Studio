@@ -1,4 +1,4 @@
-"""Persistent jobs for the web wrapper; the original CLI remains independent."""
+"""Persistent, local collection jobs shared by desktop and Web."""
 from __future__ import annotations
 import copy
 import json
@@ -12,7 +12,7 @@ import time
 import uuid
 from books import BookError, atomic_json
 from novel_worker import load_core
-from novel_network import public_target
+from novel_network import PublicFetcher, public_target
 
 HERE = Path(__file__).resolve().parent
 
@@ -24,10 +24,11 @@ class NovelJobs:
         self.lock = threading.RLock()
         self.processes = {}
         self.core = load_core()
+        self.reading = threading.Lock()
         for path in self.root.glob("*/job.json"):
             job = json.loads(path.read_text("utf-8"))
             if job["status"] == "running":
-                job.update(status="interrupted", error="服务重启中断了任务，可以重新下载或重新校对。")
+                job.update(status="interrupted", error="上一次采集已中断，可以重新下载或重新校对。")
                 self.save(job)
 
     def directory(self, job_id):
@@ -57,9 +58,30 @@ class NovelJobs:
         with self.lock:
             return self.load(job_id)
 
+    def catalog(self, url):
+        if not self.reading.acquire(blocking=False):
+            raise BookError('正在读取另一份目录，请稍后重试。')
+        try:
+            core = load_core()
+            core.fetch = PublicFetcher(core).fetch
+            _, metadata, links, _ = core.read_directory(url, 12, 0)
+            if not links:
+                raise BookError('未发现可读章节，请检查网址或改用公开目录页。')
+            return dict(title=metadata.title, author=metadata.author,
+                        chapters=[dict(id=core.link_id(link), title=link.text) for link in links])
+        except (RuntimeError, OSError, ValueError, UnicodeError) as exc:
+            raise BookError(str(exc)) from exc
+        finally:
+            self.reading.release()
+
     def create(self, body, project_id=None):
         url = str(body.get("url", "")).strip()
         title = str(body.get("title", "")).strip()
+        selected = body.get('selected')
+        if selected is not None and (not isinstance(selected, list) or not 1 <= len(selected) <= 15000
+                                     or not all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key)
+                                                for key in selected)):
+            raise BookError('请选择要采集的目录章节。')
         if len(title) > 200:
             raise BookError("书名不能超过 200 字。")
         try:
@@ -72,7 +94,7 @@ class NovelJobs:
             if len(self.list()) >= 200:
                 raise BookError("已达到 200 个任务上限，请先备份并整理任务目录。")
             job = {"id": uuid.uuid4().hex, "title": title or "正在识别书名…", "url": url,
-                   "project_id": project_id, "requested_title": title, "external": body.get("external") is True,
+                   "project_id": project_id, "selected": selected, "requested_title": title, "external": body.get("external") is True,
                    "status": "new", "revision": 0, "run": None, "result_run": None,
                    "logs": [], "error": "", "chapters": [], "reports": [], "blockers": [], "exported": None}
             self.directory(job["id"]).mkdir(mode=0o700)
@@ -93,7 +115,8 @@ class NovelJobs:
             run_id = uuid.uuid4().hex
             run_dir = self.directory(job_id) / run_id
             run_dir.mkdir(mode=0o700)
-            request = {"mode": mode, "url": job["url"], "title": job["requested_title"], "external": job["external"]}
+            request = {"mode": mode, "url": job["url"], "title": job["requested_title"], "external": job["external"],
+                       "selected": job.get("selected")}
             if mode == "review":
                 request["previous_run"] = str(self.directory(job_id) / job["result_run"])
                 (run_dir / "plan.txt").write_text(plan, "utf-8")
@@ -101,7 +124,7 @@ class NovelJobs:
             job.update(run=run_id, revision=revision + 1, status="running", error="", exported=None, logs=[])
             self.save(job)
             try:
-                proc = subprocess.Popen([sys.executable, "-u", str(HERE / "novel_worker.py"), str(run_dir)],
+                proc = subprocess.Popen([sys.executable, "-I", "-S", "-B", "-u", str(HERE / "novel_worker.py"), str(run_dir)],
                     cwd=run_dir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             except OSError as exc:

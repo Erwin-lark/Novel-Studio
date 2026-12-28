@@ -6,7 +6,6 @@ import argparse
 import hmac
 import html
 import json
-import re
 import os
 import secrets
 import signal
@@ -20,11 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from books import BookError, MAX_ARCHIVE, atomic_json
-from agent import Agent
-from gateway import Gateway
-from novel_jobs import NovelJobs
-from projects import Projects
-from migration import LIMIT as TRANSFER_LIMIT, Migrations
+from workspace import Workspace
 
 HERE = Path(__file__).resolve().parent
 
@@ -62,18 +57,14 @@ class Studio(ThreadingHTTPServer):
             raise BookError("本机模式仅允许回环监听；对外监听需要配置受保护的 HTTPS 代理入口。")
         self.base_path, self.public_origin, self.proxy_token = base_path, public_origin, proxy_token
         super().__init__(address, handler_class or Handler)
-        self.root = Path(root).resolve()
-        self.projects = Projects(self.root / "projects")
-        self.migrations = Migrations(self.projects)
+        self.workspace = Workspace(root)
+        self.root = self.workspace.root
+        self.projects = self.workspace.projects
         self.web_token = secrets.token_urlsafe(32)
         self.base_url = "http://127.0.0.1:" + str(self.server_port) + base_path
-        self.gateway = Gateway(self.root)
-        self.assistant = Agent(self.projects, self.gateway)
-        self.jobs = NovelJobs(self.root / 'collections')
 
     def server_close(self):
-        self.migrations.close()
-        self.jobs.close()
+        self.workspace.close()
         super().server_close()
 
 
@@ -216,138 +207,7 @@ class Handler(BaseHTTPRequestHandler):
                 content = content.replace(b"__STUDIO_BASE__", html.escape(prefix, quote=True).encode())
             self.reply(content, media=media)
             return
-        if path == '/api/settings':
-            self.reply(self.server.gateway.public() if method == 'GET' else self.server.gateway.save(self.body()))
-            return
-        if path == '/api/settings/test' and method == 'POST':
-            self.reply(self.server.gateway.test())
-            return
-        if path.startswith('/api/migration/'):
-            op = path.split('/')[-1]
-            params = {k: v[0] for k, v in query.items()}
-            if (op in {'preview', 'download', 'archive', 'cover'}) != (method == 'GET'):
-                raise BookError('无效的迁移请求。')
-            payload = None
-            if method == 'POST':
-                payload = self.body(True, TRANSFER_LIMIT) if 'name' in params else self.body()
-            result = self.server.migrations.action(op, params, payload)
-            if op == 'preview':
-                self.reply(result, media='application/xhtml+xml; charset=utf-8')
-            elif op == 'cover':
-                self.reply(result[0], media=result[1])
-            elif op == 'download':
-                file, name = result
-                with file.open('rb') as stream:
-                    self.reply(stream, media='application/epub+zip', filename=name)
-            elif op == 'archive':
-                with result:
-                    self.reply(result, media='application/zip', filename='合页-排版迁移.zip')
-            else:
-                self.reply(result)
-            return
-        if path == '/api/import' and method == 'POST':
-            self.reply(self.server.projects.create_from_file(self.body(True), query.get('name', [''])[0]))
-            return
-        if path == '/api/collections' and method == 'GET':
-            active = {book['id'] for book in self.server.projects.list()}
-            self.reply([j for j in self.server.jobs.list() if not j.get('project_id') or j['project_id'] in active])
-            return
-        if path == '/api/trash' and method == 'GET':
-            self.reply(self.server.projects.list(deleted=True))
-            return
-        if path == "/api/projects":
-            if method == "GET":
-                self.reply(self.server.projects.list())
-            else:
-                self.reply(self.server.projects.create(self.body().get("title", "未命名作品")))
-            return
-        if path == "/api/txt-book" and method == "POST":
-            self.reply(self.server.projects.create_from_txt(self.body(True), query.get("name", [""])[0]))
-            return
-        if path == "/api/restore" and method == "POST":
-            self.reply(self.server.projects.restore(self.body(True)))
-            return
-        parts = path.strip("/").split("/")
-        if len(parts) < 3 or parts[:2] != ["api", "projects"]:
-            self.reply({"error": "地址不存在。"}, 404)
-            return
-        project_id = parts[2]
-        action = "/".join(parts[3:])
-        projects = self.server.projects
-        if action in {"remove", "restore"} and method == "POST":
-            body = self.body()
-            if action == "remove":
-                self.reply(projects.remove_to_trash(project_id, body.get('revision')))
-            else:
-                self.reply(projects.restore_from_trash(project_id))
-            return
-        if method == "GET":
-            if not action:
-                self.reply(projects.get(project_id))
-            elif action == "report":
-                self.reply(projects.report(project_id))
-            elif action == "preview":
-                self.reply(projects.preview(project_id, query.get("node", [""])[0]), media="application/xhtml+xml; charset=utf-8")
-            elif action == "bundle":
-                self.reply(projects.bundle(project_id), media="application/zip", filename="合并项目.epubstudio")
-            elif action == 'chapter':
-                self.reply(projects.read_chapter(project_id, query['node'][0]))
-            elif action == 'cover':
-                data, media = projects.cover_image(project_id)
-                self.reply(data, media=media)
-            elif action == 'collections':
-                projects.load(project_id)
-                self.reply([j for j in self.server.jobs.list() if j.get('project_id') == project_id])
-            elif action == 'collection':
-                jobs = self.server.jobs
-                job = jobs.get(query['job'][0])
-                if job.get('project_id') != project_id:
-                    raise BookError('采集记录不属于此项目。')
-                self.reply(dict(job, plan=jobs.plan(job['id'])))
-            else:
-                self.reply({"error": "地址不存在。"}, 404)
-            return
-        if action == "upload":
-            data = self.body(True)
-            result = projects.upload(project_id, data, query.get("name", [""])[0], query.get("mode", ["source"])[0],
-                                     int(query.get("revision", ["-1"])[0]), query.get("include", ["false"])[0] == "true")
-            self.reply(result)
-            return
-        body = self.body()
-        if action == "edit":
-            self.reply(projects.edit(project_id, body.get("revision"), body.get("operations"), description=body.get("description", "手动调整"), guards=body.get("guards")))
-        elif action in ('undo', 'redo'):
-            self.reply(projects.undo(project_id, body['revision'], action == 'redo'))
-        elif action == 'confirm':
-            self.reply(projects.confirm(project_id, body['revision']))
-        elif action in ('export', 'txt'):
-            save = projects.export if action == 'export' else projects.export_text
-            data, name = save(project_id, body['revision'])
-            self.reply(data, media='application/epub+zip' if action == 'export' else 'text/plain; charset=utf-8', filename=name)
-        elif action == 'agent/message':
-            self.reply(self.server.assistant.propose(project_id, body))
-        elif action == 'agent/decide':
-            self.reply(self.server.assistant.decide(project_id, body))
-        elif action == 'collection':
-            jobs = self.server.jobs
-            projects.load(project_id)
-            task = body['task']
-            if task == 'create':
-                self.reply(jobs.create(body, project_id))
-                return
-            jid, revision = body['job'], body['job_revision']
-            if jobs.get(jid).get('project_id') != project_id:
-                raise BookError('采集记录不属于此项目。')
-            if task == 'cancel':
-                self.reply(jobs.cancel(jid, revision))
-            elif task in ('download', 'review'):
-                self.reply(jobs.start(jid, revision, task, body.get('plan')))
-            elif task == 'apply':
-                self.reply(projects.collect(project_id, body['revision'], jobs, jid, revision))
-            else:
-                raise BookError('未知的采集操作。')
-        else:
-            self.reply({'error': '地址不存在。'}, 404)
+        self.server.workspace.perform(method, path, query, self.body, self.reply)
 
 
 def main(server_class=Studio):

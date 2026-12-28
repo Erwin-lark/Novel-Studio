@@ -393,7 +393,7 @@ private struct Snapshot: Decodable {
         "trash": ("最近删除", "trash"),
         "remove": ("移入最近删除…", "trash"), "restore": ("恢复所选书籍", "arrow.uturn.backward.circle"),
         "bind": ("合页 · 合并书籍…", "books.vertical"),
-        "transfer": ("排版迁移…", "doc.on.doc"), "web": ("网页采集…", "globe"), "jobs": ("采集记录…", "clock"),
+        "transfer": ("排版迁移…", "doc.on.doc"), "web": ("采页 · 采集小说…", "globe"), "jobs": ("采集记录…", "clock"),
         "preview": ("成书预览", "eye"), "review": ("核对与导出…", "square.and.arrow.up"),
         "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("Agent 对话", "bubble.left"),
         "structure": ("整理章节…", "list.bullet.indent"), "rename": ("修改章节标题…", "pencil"),
