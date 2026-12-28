@@ -67,6 +67,34 @@ class AgentTests(unittest.TestCase):
         state = self.store.load(self.pid)['state']
         return Renderer(self.store.directory(self.pid), state).build()[0]
 
+    def test_read_only_reply_follow_up_and_strict_message_shapes(self):
+        self.gateway.session = 'gateway-session'
+        request = dict(scope='chapter', id=self.ids[0], revision=self.book['revision'], message='当前章名？')
+        self.gateway.complete.return_value = json.dumps({'reply': '序章 起点'})
+        result = self.agent.propose(self.pid, request)
+        self.assertEqual(result, dict(items=[], reply='序章 起点', session='gateway-session'))
+        history = [dict(question=request['message'], reply=result['reply'])]
+        self.gateway.complete.return_value = json.dumps({'reply': '起点'})
+        follow = dict(request, history=history, session=result['session'], message='去掉序号呢？')
+        self.assertEqual(self.agent.propose(self.pid, follow)['reply'], '起点')
+        messages = self.gateway.complete.call_args.args[0]
+        self.assertEqual([m['role'] for m in messages], ['system', 'user', 'assistant', 'user'])
+        self.assertEqual(messages[1]['content'], request['message'])
+        self.assertEqual(json.loads(messages[2]['content']), {'reply': result['reply']})
+        self.assertEqual(json.loads(messages[-1]['content'])['request'], follow['message'])
+        self.assertNotIn('夜空中有一颗星', str(messages))
+        for invalid in [history * 4, [{'role': 'system', 'content': 'unsafe'}], [dict(question='', reply='')]]:
+            with self.assertRaises(BookError):
+                self.agent.propose(self.pid, dict(follow, history=invalid))
+        self.assertEqual(self.gateway.complete.call_count, 2)
+        for payload in [{'reply': ' '}, {'reply': 1}, {'reply': 'x' * 3001},
+                        {'reply': 'ok', 'operations': [{'op': 'clean'}]}]:
+            self.gateway.complete.return_value = json.dumps(payload)
+            with self.assertRaises(BookError):
+                self.agent.propose(self.pid, request)
+        self.assertFalse(self.agent.pending)
+        self.assertEqual(self.store.load(self.pid)['state']['revision'], request['revision'])
+
     def test_agent_merge_split_undo_reopen_export(self):
         before = documents(self.render())
         self.apply(self.ask(dict(op='merge', id=self.ids[0], next=self.ids[1])))
@@ -184,6 +212,12 @@ class AgentTests(unittest.TestCase):
             self.agent.propose(self.pid, dict(revision=self.book['revision'], scope='book', message='仅调整行距'))
         self.assertEqual(documents(self.render()), original)
 
+    def test_chapter_name_alignment_and_indent_are_both_requested(self):
+        op = dict(op='style', values=dict(indent=2, heading_align='center', line_height=2.5))
+        self.apply(self.ask(op, 'chapter', '仅调整当前章节的排版，正文首行缩进两字，章名居中。'))
+        self.assertEqual(self.book['tree'][0]['style'], {'indent': 2, 'heading_align': 'center'})
+        self.assertNotIn('style', self.book['tree'][1])
+
     def test_style_noop_inheritance_mixed_changes_and_reopen(self):
         self.apply(self.ask(dict(op='style', values=dict(line_height=2.1, indent=2))))
         initial = self.store.load(self.pid)
@@ -266,6 +300,30 @@ class AgentTests(unittest.TestCase):
 
 
 class GatewayTests(unittest.TestCase):
+    def test_http_is_limited_to_loopback(self):
+        for host in ['127.0.0.1', 'localhost', '[::1]']:
+            Gateway.validate('http://' + host + '/v1', 'sample', '')
+        for host in ['192.168.1.11', 'localhost.example.test', '127.0.0.1@example.test']:
+            with self.assertRaises(BookError):
+                Gateway.validate('http://' + host + '/v1', 'sample', '')
+
+    def test_history_cannot_cross_a_change_of_endpoint_model_key_or_instance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gateway = Gateway(tmp)
+            config = dict(url='https://example.test/v1', model='one', key='fake-placeholder')
+            gateway.save(config)
+            session = gateway.session
+            gateway.save(dict(config, key=''))
+            self.assertEqual(gateway.session, session)
+            self.assertNotEqual(Gateway(tmp).session, session)
+            for change in [dict(model='two'), dict(key='another-placeholder'),
+                           dict(url='https://example.test/other'), dict(clear=True)]:
+                config.update(change)
+                gateway.save(config)
+                with self.assertRaisesRegex(BookError, '新对话'):
+                    gateway.complete([], session=session)
+                session = gateway.session
+
     def test_mock_endpoint_credentials_and_private_storage(self):
         calls = []
         key = secrets.token_urlsafe(24)
