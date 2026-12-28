@@ -1,12 +1,17 @@
 """Release invariants shared by the command line packager and the native updater."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from macos.package import BUNDLE, FEED, NAMESPACE, Signing, build_number, dmg_name, feed, metadata, origin
+from macos.package import (BUNDLE, CHECKSUMS, FEED, NAMESPACE, Signing, build, build_number,
+                           dmg_name, feed, metadata, origin, verify_release)
+from release import digest
 
 
 class MacReleaseTests(unittest.TestCase):
@@ -21,7 +26,29 @@ class MacReleaseTests(unittest.TestCase):
         self.assertEqual(signing.identity, '-')
         self.assertNotIn('CandidateOrigin', info)
         self.assertFalse(any(key.startswith('SU') for key in info))
-        self.assertEqual(dmg_name('v1.2.0', preview=True), 'Novel-Studio-v1.2.0-Preview-arm64.dmg')
+        self.assertEqual(info['CFBundleName'], 'Novel Studio Preview')
+
+    def test_manual_assets_match_and_are_excluded_from_signed_publication(self):
+        def create_image(*args):
+            if args[:2] == ('hdiutil', 'create'):
+                args[-1].write_bytes(b'test image')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / 'Novel-Studio Preview.app'
+            (app / 'Contents').mkdir(parents=True)
+            dest = root / 'MacPreview' / 'v1.2.1'
+            with patch('macos.package.command', side_effect=create_image), patch('macos.package.verify_image'):
+                with redirect_stdout(StringIO()) as output:
+                    build(root, app, Signing(root, preview=True), 'v1.2.1', 'a' * 40, dest)
+            dmg = dest / 'Novel-Studio-v1.2.1-arm64.dmg'
+            checksum = dest / 'Novel-Studio-v1.2.1-arm64.sha256'
+            self.assertEqual(set(dest.iterdir()), {dmg, checksum})
+            for asset in (dmg, checksum):
+                self.assertIn(origin('v1.2.1') + '/' + asset.name, output.getvalue())
+            self.assertEqual(checksum.read_text(), f'{digest(dmg)}  {dmg.name}\n')
+            with self.assertRaisesRegex(SystemExit, 'Manual Mac'):
+                verify_release(dest, 'v1.2.1', 'a' * 40, digest(checksum))
 
     def test_feed_and_build(self):
         tag = 'v1.10.0'
@@ -48,18 +75,26 @@ func build(draft: Bool = false, pre: Bool = false, assets: [String]) -> Int? {
     Release(tag_name: "v1.10.0", prerelease: pre, draft: draft,
             assets: assets.map { Release.Asset(name: $0, state: "uploaded") }).eligibleBuild
 }
-let mac = CommandLine.arguments.dropFirst().map { String($0) }
-precondition(build(assets: mac) == 11000)
-precondition(build(assets: ["web.zip"]) == nil)
-precondition(build(assets: [mac[0]]) == nil)
-precondition(build(assets: [mac[1]]) == nil)
-precondition(build(assets: [mac[0], mac[2]]) == nil)
-precondition(build(draft: true, assets: mac) == nil)
-precondition(build(pre: true, assets: mac) == nil)
+let feed = CommandLine.arguments[1]
+let dmg = CommandLine.arguments[2]
+let production = [feed, dmg, CommandLine.arguments[3]]
+let manual = [dmg, "Novel-Studio-v1.10.0-arm64.sha256"]
+let legacy = ["Novel-Studio-v1.10.0-Preview-arm64.dmg", "Novel-Studio-v1.10.0-Preview-arm64.sha256"]
+precondition(build(assets: production) == 11000)
+precondition(build(assets: [feed, dmg]) == 11000)
+precondition(build(assets: ["Novel-Studio-v1.10.0.zip", "SHA256SUMS"]) == nil)
+precondition(build(assets: [feed]) == nil)
+precondition(build(assets: [dmg]) == nil)
+precondition(build(assets: manual) == nil)
+precondition(build(assets: manual + [feed]) == nil)
+precondition(build(assets: legacy) == nil)
+precondition(build(assets: legacy + [feed]) == nil)
+precondition(build(draft: true, assets: production) == nil)
+precondition(build(pre: true, assets: production) == nil)
 precondition(Release.build("1.10.0-rc") == nil)
 precondition(Release.build("1.010.0") == nil)
 ''')
             binary = Path(tmp) / 'filter'
             source = Path(__file__).resolve().parents[1] / 'macos/Release.swift'
             subprocess.run(['swiftc', source, main, '-o', binary], check=True)
-            subprocess.run([binary, FEED, dmg_name('v1.10.0'), dmg_name('v1.10.0', preview=True)], check=True)
+            subprocess.run([binary, FEED, dmg_name('v1.10.0'), CHECKSUMS], check=True)

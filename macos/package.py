@@ -61,9 +61,8 @@ def build_number(tag):
     return str(major * 10000 + minor * 100 + patch)
 
 
-def dmg_name(tag, preview=False):
-    suffix = '-Preview' if preview else ''
-    return f'Novel-Studio-{tag}{suffix}-arm64.dmg'
+def dmg_name(tag):
+    return f'Novel-Studio-{tag}-arm64.dmg'
 
 
 def origin(tag):
@@ -239,7 +238,7 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     signing.sign(app)
     command('codesign', '--verify', '--deep', '--strict', app)
     signing.notarize(app, directory)
-    dmg = dest / dmg_name(tag, signing.preview)
+    dmg = dest / dmg_name(tag)
     volume = 'Novel Studio Preview ' if signing.preview else 'Novel Studio '
     command('hdiutil', 'create', '-fs', 'HFS+', '-volname', volume + tag,
             '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
@@ -250,8 +249,11 @@ def build(directory, app, signing, tag, commit, dest, local=None):
         command('codesign', '--verify', '--strict', dmg)
         verify_image(directory, dmg, app.name, info, preview=True)
         checksum = digest(dmg)
-        dmg.with_suffix('.sha256').write_text(f'{checksum}  {dmg.name}\n', encoding='ascii')
+        checksum_file = dmg.with_suffix('.sha256')
+        checksum_file.write_text(f'{checksum}  {dmg.name}\n', encoding='ascii')
         print(tag, 'manual preview, build', build_number(tag), 'SHA256', checksum, dmg)
+        for asset in (dmg, checksum_file):
+            print('URL after publication:', origin(tag) + '/' + asset.name)
         return
     signature = signing.update('-p', dmg)
     xml = dest / FEED
@@ -289,6 +291,8 @@ def verify_image(directory, dmg, name, expected, preview=False):
 def verify_release(folder, tag, commit, checksum):
     """Bind the tested DMG, signed feed and sealed app to the precise Web release."""
     dmg = folder / dmg_name(tag)
+    if dmg.with_suffix('.sha256').exists():
+        raise SystemExit('Manual Mac downloads cannot be published as Sparkle updates')
     xml = folder / FEED
     hashes = folder / CHECKSUMS
     if digest(hashes) != checksum or hashes.read_text(encoding='ascii') != checksums(dmg, xml):

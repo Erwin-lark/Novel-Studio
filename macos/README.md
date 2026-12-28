@@ -19,15 +19,19 @@ Use a clean checkout. Select the release version explicitly. This mode packages 
 使用干净检出并明确指定版本。此模式打包固定版本的 Python 运行环境，使用以 `.Preview` 结尾的独立稳定标识和本地临时签名。预览版内置手动更新说明及指向本仓库发布页的固定链接，不包含 Sparkle、更新清单或签名密钥。
 
 ```sh
-python3 -m macos.package v1.2.0 --preview
-cd dist/MacPreview/v1.2.0
-shasum -a 256 -c Novel-Studio-v1.2.0-Preview-arm64.sha256
-hdiutil verify Novel-Studio-v1.2.0-Preview-arm64.dmg
+python3 -m macos.package v1.2.1 --preview
+cd dist/MacPreview/v1.2.1
+shasum -a 256 -c Novel-Studio-v1.2.1-arm64.sha256
+hdiutil verify Novel-Studio-v1.2.1-arm64.dmg
 ```
 
 Verify the mounted app and its embedded Python components. Copy the app to an isolated Applications folder, eject, and launch the copy. Verify the shelf, an anthology export, Agent and **手动更新…**. Test first launch with download quarantine and record Gatekeeper’s decision separately from code integrity. The app is unnotarized and Gatekeeper may block it. [Installation instructions](../README.md#mac-preview--mac-预览版)
 
 核对挂载应用和内置 Python 组件，将应用复制到隔离的 Applications 目录，推出镜像后启动副本。验证书架、合订导出、Agent 和 **手动更新…**。使用带下载隔离标记的副本检查首次启动，分别记录 Gatekeeper 评估和签名完整性。此版未经公证，Gatekeeper 可能阻止打开。[安装说明](../README.md#mac-preview--mac-预览版)
+
+Both channels use the same DMG filename. Keep manual builds in `dist/MacPreview/<tag>/` and signed updates in `dist/Mac/<tag>/`. Publish one Mac channel per tag. The manual build prints the planned DMG and checksum links under `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/`. For older downloads, use the names listed on that release.
+
+两个通道的 DMG 同名。手动版输出到 `dist/MacPreview/<标签>/`，签名更新版输出到 `dist/Mac/<标签>/`。每个标签只发布一种 Mac 版本。手动版构建完成后会输出发布时使用的镜像和校验文件链接。旧版以对应发布页所列文件为准。
 
 For a public preview, build again from the approved merged source. Record that exact commit and verify the new files. Check the current release, tag and existing assets before attaching just the Preview DMG and its matching checksum with `gh release upload`. Publish the manual installation steps, source revision and signing status alongside the download. Preserve Web assets, existing tags and signed update channels. Download anonymously, check the digest and repeat the installation test.
 
@@ -93,6 +97,6 @@ After authorizing the release and testing those exact assets, append `--publish 
 
 获准发布且实测这些文件后，在最后一条命令末尾追加 `--publish VERIFIED_COMMIT --sha256 WEB_ZIP_SHA256`。GitHub CLI 将 Web ZIP、DMG、`mac-arm64.sha256` 和 `mac-arm64.xml` 一起上传后发布，再逐个回下载比对。仅发行 ZIP 时沿用原网页命令。标签或草稿冲突时先核查再重试。
 
-Manual checks scan public GitHub Releases for the highest stable numeric tag containing both Mac assets. Drafts, prereleases and Web-only tags are skipped. The app constructs URLs under `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/`. Sparkle checks the signed feed, app identifier, platform, build and signed archive before installation. GitHub rate limits and unavailable networks can delay checks. The candidate branch of this logic is compiled only into local builds.
+The Sparkle updater selects the highest stable numeric tag with the exact DMG and `mac-arm64.xml`. It skips drafts, prereleases, Web-only releases and manual downloads with a versioned `.sha256` file. The app constructs URLs under `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/`. Sparkle checks the signed feed, app identifier, platform, build and signed archive before installation. GitHub rate limits and unavailable networks can delay checks. The candidate branch of this logic is compiled only into local builds.
 
-手动检查按数字选择同时带有 Mac 镜像和清单的最高正式版本，跳过草稿、预发布和仅含 Web 的版本。应用在 `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/` 下构造下载地址。安装前核对签名清单、应用标识、平台、构建号及镜像签名。GitHub 限流及断网会影响检查，可稍后重试。候选源逻辑仅编译进本地测试版。
+Sparkle 更新检查按数字选择同时带有对应 DMG 和 `mac-arm64.xml` 的最高正式版本，跳过草稿、预发布、仅含 Web 的版本及附带同名 `.sha256` 的手动版。应用在 `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/` 下构造下载地址。安装前核对签名清单、应用标识、平台、构建号及镜像签名。GitHub 限流及断网会影响检查，可稍后重试。候选源逻辑仅编译进本地测试版。

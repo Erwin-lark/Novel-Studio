@@ -10,7 +10,10 @@ import AppKit
         alert.messageText = "Novel Studio Preview \(version)"
         alert.informativeText = """
             预览版采用临时签名，未经 Apple 公证。\n
-            请在 GitHub Releases 查找更高版本的 Preview-arm64.dmg，核对 SHA-256，保存书稿并退出，再替换“应用程序”中的预览版。书架保存在应用外。
+            在 GitHub Releases 选择标明“手动更新”的更高版本，下载以下两个文件：
+            \(Release.assetStem(for: "v<版本>")).dmg
+            \(Release.assetStem(for: "v<版本>")).sha256\n
+            核对 SHA-256 后，保存书稿并退出，再替换“应用程序”中的预览版。书架保存在应用外。
             """
         alert.addButton(withTitle: "打开发布页")
         alert.addButton(withTitle: "取消")
@@ -84,7 +87,7 @@ import Sparkle
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem,
                  updateCheck: SPUUpdateCheck) throws {
         let nextTag = "v" + item.displayVersionString
-        let file = "Novel-Studio-\(nextTag)-arm64.dmg"
+        let file = Release.assetStem(for: nextTag) + ".dmg"
         guard let build = Release.build(item.displayVersionString), String(build) == item.versionString,
               let current = Release.build(version), build > current,
               tag == nil || tag == nextTag, item.fileURL?.absoluteString == base + "/" + file,
