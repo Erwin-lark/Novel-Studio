@@ -783,6 +783,7 @@ class Renderer:
                                    for sample in src.get('samples', [])}
         self.resources = {}
         self.loading_assets = set()
+        self.nav_linked = False
         self.issues = []
         self.sample, self.template_id = None, None
         self.edition = None
@@ -969,6 +970,8 @@ class Renderer:
                                   and (sid, path) not in self.doc_map)
                     if legacy_nav or path in (navigation or []):
                         dest = 'nav.xhtml' + ('#toc' if fragment else '')
+                        if not preview and name == 'href':
+                            self.nav_linked = True
                     elif (sid, path, fragment) in self.anchor_map:
                         dest = self.anchor_map[(sid, path, fragment)]
                     elif (sid, path) in self.doc_map:
@@ -1236,6 +1239,10 @@ class Renderer:
         progression = f' page-progression-direction="{direction}"' if direction in ('rtl', 'ltr') else ''
         opf.append('</manifest><spine toc="ncx"' + progression + '>')
         opf.extend('<itemref idref="' + item_id + '"/>' for item_id in spine)
+        # Linked content documents need a spine entry. Keep a generated TOC
+        # outside the linear reading order unless the template placed it there.
+        if self.nav_linked and 'nav' not in spine:
+            opf.append('<itemref idref="nav" linear="no"/>')
         opf.append('</spine></package>')
         files["package.opf"] = "\n".join(opf).encode()
         self.validate_files(files)
