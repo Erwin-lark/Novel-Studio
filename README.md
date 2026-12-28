@@ -284,9 +284,9 @@ The web collector handles public HTML on ports 80 and 443. Login, browser cookie
 
 网页采集支持 80 和 443 端口公开的 HTML，无法使用登录状态、浏览器 Cookie 或执行任意网页脚本。需要 HTTP CONNECT 代理时，在启动前将 `NOVEL_HTTP_PROXY` 设为不含凭据的代理地址。采集器要求 DNS 解析为公网地址，并检查重定向目标。站点结构各异，请核对结果。请确保有权处理和分发相应内容，包括模板、字体和插画。
 
-For a direct HTTPS request on port 443, if the system returns only benchmarking addresses (198.18.0.0/15) for a public hostname, the Mac and Web collectors query Cloudflare DNS over HTTPS for that hostname alone. Both IPv4 and IPv6 answers must pass the public address checks. The collector connects to a verified public IP, checks the peer and validates the original hostname’s TLS certificate. If verification fails, check the URL and retry. A single post with a heading and a dedicated plain-text block can appear as one selectable page.
+When a public hostname resolves only to benchmarking addresses (198.18.0.0/15), the Mac and Web collectors upgrade direct HTTP requests on port 80 to HTTPS on port 443. The path and query stay intact. The upgraded request and its redirects require HTTPS. If the HTTPS lookup also returns only benchmarking addresses, the collector sends just the hostname to Cloudflare DNS over HTTPS. Both IPv4 and IPv6 answers must pass the public address checks. The collector connects to a verified public IP, checks the peer and validates the hostname’s TLS certificate. A single post with a heading and a dedicated plain-text block can appear as one selectable page.
 
-Mac 与 Web 直接读取 443 端口的 HTTPS 网页时，如果系统仅为公开域名返回基准测试网段（198.18.0.0/15）的地址，采集器会只将域名发给 Cloudflare 的加密 DNS 服务核实。IPv4 与 IPv6 结果都须通过公网地址检查。采集器直连核实后的公网 IP，核对连接对端并验证原域名的 HTTPS 证书。核实失败时请检查网址后重试。带标题和独立纯文本正文区的单篇帖子可作为一页勾选采集。
+如果公开域名只解析到基准测试网段（198.18.0.0/15），Mac 与 Web 采集器会把直连 80 端口的 HTTP 请求升级到 443 端口的 HTTPS，保留路径和查询参数。升级后的请求和后续跳转都须使用 HTTPS。直连 443 端口的 HTTPS 请求若也只解析到该网段，采集器会只将域名发给 Cloudflare 的加密 DNS 服务核实。IPv4 与 IPv6 结果都须通过公网地址检查。采集器直连核实后的公网 IP，核对连接对端并验证域名的 HTTPS 证书。带标题和独立纯文本正文区的单篇帖子可作为一页勾选采集。
 
 Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded, 40 MiB per entry and 20,000 entries. Complex styles may render differently in other readers. The built-in checks cover content, navigation and references. For distribution, also check the final book with [EPUBCheck](https://www.w3.org/publishing/epubcheck/).
 
