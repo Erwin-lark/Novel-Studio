@@ -76,11 +76,15 @@ class NovelJobs:
         try:
             core = load_core()
             core.fetch = PublicFetcher(core).fetch
-            _, metadata, links, _ = core.read_directory(url, 12, 0)
+            index_html, metadata, links, _ = core.read_directory(url, 12, 0)
             if not links:
                 raise BookError('未发现可读章节，请检查网址或改用公开目录页。')
-            return dict(title=metadata.title, author=metadata.author,
-                        chapters=[dict(id=core.link_id(link), title=link.text) for link in links])
+            payload = dict(title=metadata.title, author=metadata.author,
+                           chapters=[dict(id=core.link_id(link), title=link.text) for link in links])
+            note = core.cool18_search_catalog_note(index_html, url, len(links))
+            if note:
+                payload['note'] = note
+            return payload
         except (RuntimeError, OSError, ValueError, UnicodeError) as exc:
             raise BookError(str(exc)) from exc
         finally:

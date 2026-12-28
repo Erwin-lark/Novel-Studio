@@ -854,3 +854,224 @@ class Cool18AdaptationTests(unittest.TestCase):
         self.assertIn('第一段海风吹过灯塔', parser.standalone_post())
         self.assertIn('第二段灯光亮起', parser.standalone_post())
 
+
+class Cool18SearchAdaptationTests(unittest.TestCase):
+    @staticmethod
+    def _search_html(items, *, page=1, total_pages=1, keyword='%E6%B5%8B%E8%AF%95'):
+        lis = []
+        for href, board, subject_html, posted_at in items:
+            lis.append(
+                f'<li><a href="{href}">'
+                f'<p class="lf">【{board}                                】</p>'
+                f'<p class="lf">{subject_html}</p>'
+                f'<p class="lr">{posted_at}</p>'
+                f'</a></li>'
+            )
+        next_page = min(page + 1, total_pages)
+        page_links = ''.join(
+            f'<a href="search.php?keyword={keyword}&p={p}"> {p} </a>'
+            for p in range(1, min(total_pages, 9) + 1)
+        )
+        return (
+            '<HTML><HEAD><TITLE>酷18 cool18.com</TITLE>'
+            '<META http-equiv=Content-Type content="text/html; charset=utf-8"></HEAD>'
+            '<BODY><div class="main"><div class="search-content"><ul>'
+            + ''.join(lis)
+            + '</ul><div class="search-page">'
+            f'<span class="colora0">第{page}/{total_pages}页</span>'
+            f'<a href="search.php?keyword={keyword}">首页</a>'
+            f'<div class="inline">{page_links}</div>'
+            f'<a href="search.php?keyword={keyword}&p={next_page}" class="page-icon right"> </a>'
+            f'<a href="search.php?keyword={keyword}&p={total_pages}">尾页</a>'
+            '</div></div></div></BODY></HTML>'
+        )
+
+    def test_single_page_schemeless_search_sorting_highlight_and_title_inference(self):
+        search_html = self._search_html([
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=5004',
+             '禁忌书屋', '【夏夜<b>星</b><b>海</b>】（22-24完） 作者：林风', '2026-12-26 22:06'),
+            ('https://www.cool18.com/bbs/index.php?app=forum&act=threadview&tid=5099',
+             '性趣贴图', '大型<b>星</b><b>海</b>活动图集', '2026-12-03 02:36'),
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=5003',
+             '禁忌书屋', '【夏夜<b>星</b><b>海</b>】第19章 风起时', '2026-10-28 09:05'),
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=5002',
+             '禁忌书屋', '【夏夜<b>星</b><b>海</b>】（3-5）作者：林风', '2026-06-25 02:40'),
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=5001',
+             '禁忌书屋', '【夏夜<b>星</b><b>海</b>】（1-2）作者：林风', '2026-06-24 13:59'),
+        ])
+        pages = {
+            'https://cool18.com/search.php?keyword=%E6%98%9F%E6%B5%B7&sa=%E5%85%A8%E6%88%90%E4%BA%BA%E5%8C%BA%E6%90%9C%E7%B4%A2': search_html,
+            'https://www.cool18.com/search.php?keyword=%E6%98%9F%E6%B5%B7&sa=%E5%85%A8%E6%88%90%E4%BA%BA%E5%8C%BA%E6%90%9C%E7%B4%A2': search_html,
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: pages[url]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            for raw in (
+                'cool18.com/search.php?keyword=%E6%98%9F%E6%B5%B7&sa=%E5%85%A8%E6%88%90%E4%BA%BA%E5%8C%BA%E6%90%9C%E7%B4%A2',
+                'https://www.cool18.com/search.php?keyword=%E6%98%9F%E6%B5%B7&sa=%E5%85%A8%E6%88%90%E4%BA%BA%E5%8C%BA%E6%90%9C%E7%B4%A2',
+            ):
+                catalog = jobs.catalog(raw)
+                self.assertEqual(catalog['title'], '夏夜星海')
+                self.assertEqual(catalog['author'], '林风')
+                self.assertEqual(
+                    [c['title'] for c in catalog['chapters']],
+                    [
+                        '【夏夜星海】（1-2）作者：林风 [禁忌书屋 · 2026-06-24 13:59]',
+                        '【夏夜星海】（3-5）作者：林风 [禁忌书屋 · 2026-06-25 02:40]',
+                        '【夏夜星海】第19章 风起时 [禁忌书屋 · 2026-10-28 09:05]',
+                        '【夏夜星海】（22-24完） 作者：林风 [禁忌书屋 · 2026-12-26 22:06]',
+                        '大型星海活动图集 [性趣贴图 · 2026-12-03 02:36]',
+                    ],
+                )
+
+    def test_multipage_pagination_deduplication_cap_and_keyword_fallback(self):
+        p1 = self._search_html(
+            [
+                ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=6002',
+                 '禁忌书屋', '海风序曲（下）', '2026-05-02 10:00'),
+                ('http://cool18.com/bbs4/index.php?act=threadview&app=forum&tid=6001',
+                 '禁忌书屋', '海风序曲（上）', '2026-05-01 10:00'),
+            ],
+            page=1,
+            total_pages=2,
+            keyword='%E6%B5%B7%E9%A3%8E',
+        )
+        p2 = self._search_html(
+            [
+                # Duplicate tid=6002 with www. + https should be deduplicated.
+                ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=6002',
+                 '禁忌书屋', '海风序曲（下）', '2026-05-02 10:00'),
+                ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=6003',
+                 '禁忌书屋', '海风序曲（番外）', '2026-05-03 10:00'),
+            ],
+            page=2,
+            total_pages=2,
+            keyword='%E6%B5%B7%E9%A3%8E',
+        )
+        pages = {
+            'https://www.cool18.com/search.php?keyword=%E6%B5%B7%E9%A3%8E': p1,
+            'https://www.cool18.com/search.php?keyword=%E6%B5%B7%E9%A3%8E&p=2': p2,
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: pages[url]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            catalog = jobs.catalog('https://www.cool18.com/search.php?keyword=%E6%B5%B7%E9%A3%8E')
+            self.assertEqual(catalog['title'], '海风序曲')
+            self.assertEqual(len(catalog['chapters']), 3)
+            self.assertIn('已合并第 1-2 页', catalog['note'])
+
+        # Unrelated items fall back to URL keyword instead of site title, and cap >10 pages.
+        unrelated = ['狂飙夜行', '山海录', '白雾车站', '孤灯集', '长街旧事', '秋风辞', '雪夜归人', '青铜镜', '南山别院', '渡口渔火', '寒江雪', '春风词']
+        big_pages = {}
+        for p in range(1, 13):
+            big_pages[
+                'https://www.cool18.com/search.php?keyword=%E9%9B%B7%E9%9B%A8'
+                + ('' if p == 1 else f'&p={p}')
+            ] = self._search_html(
+                [(f'https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid={7000 + p}',
+                  '禁忌书屋', f'{unrelated[p - 1]}（{p}）', f'2026-04-{p:02d} 09:00')],
+                page=p,
+                total_pages=25,
+                keyword='%E9%9B%B7%E9%9B%A8',
+            )
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: big_pages[url]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            catalog = jobs.catalog('https://www.cool18.com/search.php?keyword=%E9%9B%B7%E9%9B%A8')
+            self.assertEqual(catalog['title'], '雷雨')
+            self.assertEqual(len(catalog['chapters']), 10)
+            self.assertIn('搜索共 25 页，当前已抓取第 1-10 页', catalog['note'])
+
+    def test_search_selection_integrates_bbs4_replies_without_duplicate_tids(self):
+        search_url = 'https://www.cool18.com/search.php?keyword=%E6%98%9F%E5%85%89'
+        tid1 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=91001'
+        tid2 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=91002'
+        tid3 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=91003'
+        child_api_1 = 'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=91001'
+        child_api_3 = 'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=91003'
+
+        search_html = self._search_html([
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=91003',
+             '禁忌书屋', '【长夜尽头的星光…】第3章 拂晓', '2026-12-27 01:03'),
+            ('https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=91001',
+             '禁忌书屋', '【长夜尽头的星光…】（1）作者：星辰旅人', '2026-12-25 01:03'),
+        ], keyword='%E6%98%9F%E5%85%89')
+
+        post1 = Cool18AdaptationTests._cool18_html(
+            91001,
+            '【长夜尽头的星光…】（1）作者：星辰旅人',
+            [
+                '【长夜尽头的星光与远方归途】（1）',
+                '作者：星辰旅人',
+                '标签：科幻,短篇',
+                '第一章：启程',
+                '“滴答。”',
+                '“滴答。”',
+                '夜风吹过长街，灯火在玻璃窗上投下细碎的影子。' * 2,
+                '贴主:搬运账号于2026_12_25 1:05:00编辑',
+            ],
+        )
+        # tid=91002 is ONLY in achildlist (not in search_html); tid=91003 is in BOTH and must not repeat.
+        post2 = Cool18AdaptationTests._cool18_html(
+            91002,
+            '【长夜尽头的星光…】（2）作者：星辰旅人',
+            [
+                '【长夜尽头的星光与远方归途】（2）',
+                '第二章：坐标',
+                '星图数据在终端屏幕前展开，记录了完整的航线信息。' * 2,
+            ],
+            parent_tid=91001,
+        )
+        post3 = Cool18AdaptationTests._cool18_html(
+            91003,
+            '【长夜尽头的星光…】第3章 拂晓',
+            [
+                '远处的空间站轮廓在晨光中渐渐清晰起来，新的航程开始了。' * 3,
+            ],
+        )
+        children_1 = json.dumps([
+            {'tid': '91002', 'rootid': '91001', 'uptid': '91001', 'uid': '52600001',
+             'username': '搬运账号', 'subject': '【长夜尽头的星光…】（2）作者：星辰旅人', 'size': '5000'},
+            {'tid': '91003', 'rootid': '91001', 'uptid': '91001', 'uid': '52600001',
+             'username': '搬运账号', 'subject': '【长夜尽头的星光…】第3章 拂晓', 'size': '5000'},
+        ], ensure_ascii=False)
+        pages = {
+            search_url: search_html,
+            tid1: post1,
+            tid2: post2,
+            tid3: post3,
+            child_api_1: children_1,
+            child_api_3: '[]',
+        }
+        fetch_calls = []
+
+        def fake_fetch(_, url, *args):
+            fetch_calls.append(url)
+            return pages[url]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', fake_fetch):
+            root = Path(tmp)
+            catalog = NovelJobs(root / 'jobs').catalog(search_url)
+            self.assertEqual(catalog['title'], '长夜尽头的星光…')
+            atomic_json(root / 'request.json', {
+                'mode': 'download',
+                'url': search_url,
+                'selected': [c['id'] for c in catalog['chapters']],
+            })
+            execute(root)
+            result = json.loads((root / 'result.json').read_bytes())
+            self.assertEqual(result['metadata']['title'], '长夜尽头的星光与远方归途')
+            self.assertEqual(result['metadata']['author'], '星辰旅人')
+            self.assertEqual(
+                [title for title, _ in result['chapters']],
+                ['第1章 启程', '第2章 坐标', '第3章 拂晓'],
+            )
+            self.assertEqual(fetch_calls.count(tid3), 1)
+            self.assertEqual(result['chapters'][0][1].count('“滴答。”'), 2)
+            cleanup_texts = {item['text'] for item in result['cleanup']}
+            self.assertIn('标签：科幻,短篇', cleanup_texts)
+            self.assertIn('贴主:搬运账号于2026_12_25 1:05:00编辑', cleanup_texts)
+
+
