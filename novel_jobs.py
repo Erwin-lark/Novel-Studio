@@ -12,7 +12,7 @@ import time
 import uuid
 from books import BookError, atomic_json
 from novel_worker import load_core
-from novel_network import PublicFetcher, public_target
+from novel_network import PublicFetcher, normalize_public_url, public_target
 
 HERE = Path(__file__).resolve().parent
 
@@ -67,6 +67,10 @@ class NovelJobs:
             return self.load(job_id)
 
     def catalog(self, url):
+        try:
+            url = normalize_public_url(url)
+        except (RuntimeError, ValueError, UnicodeError) as exc:
+            raise BookError(str(exc)) from exc
         if not self.reading.acquire(blocking=False):
             raise BookError('正在读取另一份目录，请稍后重试。')
         try:
@@ -83,7 +87,10 @@ class NovelJobs:
             self.reading.release()
 
     def create(self, body, project_id=None):
-        url = str(body.get("url", "")).strip()
+        try:
+            url = normalize_public_url(str(body.get("url", "")))
+        except (RuntimeError, ValueError, UnicodeError) as exc:
+            raise BookError(str(exc)) from exc
         title = str(body.get("title", "")).strip()
         selected = body.get('selected')
         request_id = body.get('request_id')

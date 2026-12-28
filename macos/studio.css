@@ -49,9 +49,11 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
   #saveError, #warning { background: #4b2626; color: var(--error); }
   button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
   .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
-  #proposalActions, #selection, #toast, #chat, .gateway, .actions, .transferRow, .transferTools,
-  #modal.transfer #dialogbody > .actions {
+  #proposalActions, #selection, #toast, #chat, .gateway, .transferRow, .transferTools {
     background-color: var(--canvas); color: var(--ink);
+  }
+  #modal.transfer #dialogbody > .actions {
+    background-color: var(--paper); color: var(--ink);
   }
   #preview, #transferPage { color-scheme: light; background-color: #fff; }
 }
