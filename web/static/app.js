@@ -13,6 +13,10 @@ const base = document.querySelector('[name="studio-base"]').content;
 
 // Lucide SVG shapes. See THIRD_PARTY_NOTICES.md for licenses.
 const paths = {
+  select: '<circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>',
+  more: '<circle cx="12" cy="12" r="10"/><path d="M8 12h.01M12 12h.01M16 12h.01"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 8V3H3v12h5"/>',
   library:
     '<rect width="8" height="18" x="3" y="3" rx="1" /> <path d="M7 3v18" /> <path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z" />',
   settings:
@@ -88,7 +92,9 @@ let state,
   writing,
   draftRequest,
   books = [],
-  shelfEditing = false,
+  shelfBooks = [],
+  shelfAnchor = null,
+  shelfRangeBase = null,
   shelfSelection = new Set(),
   flattened = [],
   dirty = false,
@@ -128,7 +134,7 @@ function notify(message) {
     $("drawer").firstElementChild.querySelector(".bar").after(toast);
   else if (mode === "agent" && state) $("chat").before(toast);
   else if (state) $("paper").before(toast);
-  else $("lead").before(toast);
+  else $("shelf").before(toast);
   toast.hidden = false;
   toast.textContent = message;
   toastTimer = setTimeout(clearNotice, 3800);
@@ -260,52 +266,93 @@ function cover(b) {
   return `<div class="cover tone${(seed + b.title.length) % 7}" aria-hidden="true"><strong>${esc(b.title)}</strong><svg viewBox="0 0 180 248" preserveAspectRatio="none"><circle cx="${pattern === 0 ? 85 : 126}" cy="${pattern === 0 ? 137 : 151}" r="${pattern === 4 ? 33 : 17}" fill="currentColor" opacity=".78"/><g fill="none" stroke="currentColor" stroke-width="1" opacity=".66">${arcs}</g></svg></div>`;
 }
 function shelf() {
-  const q = $("search").value.trim().toLowerCase(),
-    items = books.filter((b) =>
-      (b.title + " " + b.author).toLowerCase().includes(q),
-    );
+  const query = $("search").value.trim().toLowerCase();
+  shelfBooks = books.filter((b) =>
+    (b.title + " " + b.author).toLowerCase().includes(query),
+  );
   if ($("sort").value === "title")
-    items.sort((a, b) => a.title.localeCompare(b.title, "zh"));
-  $("results").textContent =
-    (q ? "搜索结果" : "全部书籍") + " · " + items.length;
-  document.querySelector(".recent").hidden = !books.length;
-  $("lead").hidden = !!q || shelfEditing;
-  const b = books[0];
-  $("lead").innerHTML = b
-    ? `<button class="resume" data-do="open" data-id="${esc(b.id)}"><span class="ribbon">${icon("bookmark")}最近编辑</span><strong>${esc(b.title)}</strong><span class="muted">${b.chapters} 章</span><span class="spacer"></span><span class="resumeAction">继续编辑 ${icon("arrow")}</span></button>`
-    : `<div class="blank">${icon("library")}<h2>开始制作第一本书</h2><p>选择或拖入 TXT、EPUB 或项目备份，<br>也可以采集已获授权的网页。</p><button data-do="import" class="border">${icon("upload")}选择文件</button></div>`;
-  $("shelf").innerHTML =
-    items
-      .map((b) => {
-        const selected = shelfSelection.has(b.id);
-        const mark = shelfEditing
-          ? '<span class="shelfMark" aria-hidden="true">' +
-            (selected ? icon("check") : "") +
-            "</span>"
-          : "";
-        return `<button class="book" data-do="${shelfEditing ? "shelfSelect" : "open"}" data-id="${esc(b.id)}" ${shelfEditing ? 'aria-pressed="' + selected + '"' : ""} title="${esc(b.title)}">
-      ${mark}<div class="art">${cover(b)}</div><div class="bookMeta"><strong>${esc(b.title)}</strong>
-      <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章${shelfEditing ? " · " + esc(b.id.slice(0, 8)) : ""}</small><small class="date">${new Date(b.updated).toLocaleDateString("zh-CN")}</small></div></button>`;
-      })
-      .join("") ||
-    (books.length
-      ? '<p class="empty">找不到这本书，试试其他书名或作者。</p>'
-      : "");
-  actionEl("shelfEdit").textContent = shelfEditing ? "完成" : "编辑";
-  $("shelfActions").hidden = !shelfEditing;
+    shelfBooks.sort((a, b) => a.title.localeCompare(b.title, "zh"));
+  shelfAnchor = null;
+  shelfSelection = new Set(shelfBooks.filter((b) => shelfSelection.has(b.id)).map((b) => b.id));
+  $("libraryTitle").textContent = query ? "搜索结果" : "我的书架";
+  const list = $("shelf").classList.contains("list");
+  const heading = list ? `<div class="bookColumns"><span></span><span>书名</span><span>作者</span><span>章节</span><span>上次编辑</span></div>` : "";
+  const rows = shelfBooks.map((b) => {
+    const author = esc(b.author || "未填写作者");
+    const date = new Date(b.updated);
+    const image = list && !b.cover ? icon("book") : cover(b);
+    const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return `<button class="book" data-id="${esc(b.id)}" title="${esc(b.title)} · ${author}">
+      <span class="art" aria-hidden="true">${image}<span class="shelfMark">${icon("check")}</span></span>
+      <strong>${esc(b.title)}</strong><small>${author}</small><small>${b.chapters} 章</small>
+      <time datetime="${esc(b.updated)}">${date.toLocaleDateString("zh-CN")} ${time}</time></button>`;
+  }).join("");
+  const empty = books.length ? "没有匹配的书籍，试试其他书名或作者" : "拖入 TXT、EPUB 或项目备份，或点「导入」选择文件";
+  $("shelf").innerHTML = heading + (rows || `<p class="empty">${empty}</p>`);
   updateCount();
 }
 function updateCount() {
-  $("selectedCount").textContent = "已选 " + shelfSelection.size + " 本 · 全选仅作用于当前搜索结果";
-  actionEl("shelfClear").disabled = actionEl("shelfExport").disabled = actionEl("shelfDelete").disabled =
-    !shelfSelection.size;
+  for (const row of $("shelf").querySelectorAll(".book"))
+    row.setAttribute("aria-pressed", String(shelfSelection.has(row.dataset.id)));
+  const count = shelfSelection.size;
+  $("selectedCount").textContent = count ? `已选 ${count} 本，共 ${shelfBooks.length} 本` : `${shelfBooks.length} 本书`;
+  $("menuCount").textContent = count ? "已选 " + count + " 本" : "";
+  $("selectBooks").disabled = !shelfBooks.length;
+  actionEl("shelfOpen").disabled = count !== 1;
+  actionEl("shelfClear").disabled = actionEl("shelfDelete").disabled = !count;
+  actionEl("shelfExport").disabled = actionBusy || !count;
 }
-function shelfResults() {
-  const q = $("search").value.trim().toLowerCase();
-  return books.filter((b) => (b.title + " " + b.author).toLowerCase().includes(q));
+function selectBook(row, event) {
+  const id = row.dataset.id;
+  const touch = event.pointerType === "touch" || (!event.pointerType && matchMedia("(pointer: coarse)").matches);
+  const toggle = event.metaKey || event.ctrlKey || touch || event.target.closest(".art") || !event.detail;
+  if (event.shiftKey && shelfAnchor) {
+    const start = shelfBooks.findIndex((b) => b.id === shelfAnchor);
+    const end = shelfBooks.findIndex((b) => b.id === id);
+    // Keep noncontiguous picks while extending or shrinking the current range.
+    shelfRangeBase ??= new Set(shelfSelection);
+    shelfSelection = new Set(shelfRangeBase);
+    for (const b of shelfBooks.slice(Math.min(start, end), Math.max(start, end) + 1))
+      shelfSelection.add(b.id);
+  } else {
+    if (!toggle) shelfSelection.clear();
+    if (shelfSelection.has(id)) shelfSelection.delete(id);
+    else shelfSelection.add(id);
+    shelfAnchor = id;
+    shelfRangeBase = null;
+  }
+  updateCount();
+}
+function closeShelfMenu(restoreFocus = false) {
+  const popup = document.querySelector(".shelfMenu:not([hidden])");
+  if (!popup) return;
+  popup.hidden = true;
+  const trigger = popup.previousElementSibling;
+  trigger.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger.focus();
+}
+const narrowShelf = matchMedia("(max-width: 799px)");
+function showShelfSidebar(show) {
+  $("shelfSidebar").hidden = !show;
+  actionEl("shelfSidebar").setAttribute("aria-expanded", String(show));
+}
+narrowShelf.onchange = () => showShelfSidebar(!narrowShelf.matches);
+showShelfSidebar(!narrowShelf.matches);
+async function openShelfAgent(id) {
+  await open(await api("/projects/" + id));
+  await changePane("agent");
+}
+function chooseShelfAgent() {
+  const targets = shelfSelection.size ? shelfBooks.filter((b) => shelfSelection.has(b.id)) : shelfBooks;
+  if (shelfSelection.size === 1) return openShelfAgent(targets[0].id);
+  if (!targets.length)
+    return modal("选择一本书使用 Agent", `<p>请先导入书籍或清空搜索。</p><div class="actions">${button("dismiss", "返回书架")}${button("agentImport", "导入", "primary")}</div>`);
+  const choices = targets.map((b, i) => option(b.id, `${i + 1}. ${b.title} · ${b.author || "未填写作者"} · ${b.chapters} 章`));
+  modal("选择一本书使用 Agent", `<label>目标书籍<select id="agentBook">${choices.join("")}</select></label>
+    <div class="actions">${button("dismiss", "取消")}${button("startShelfAgent", "开始对话", "primary")}</div>`);
 }
 async function exportShelf() {
-  const ids = books.filter((b) => shelfSelection.has(b.id)).map((b) => b.id);
+  const ids = shelfBooks.filter((b) => shelfSelection.has(b.id)).map((b) => b.id);
   if (!ids.length) return;
   modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress></progress><p class="muted">逐本生成 EPUB，保留已确认版本；完成后显示成功数量与失败原因。</p>`);
   try {
@@ -317,12 +364,6 @@ async function exportShelf() {
     const failures = result.failures || [];
     modal("批量导出完成", `<p>成功 ${ids.length - failures.length} 本，失败 ${failures.length} 本。ZIP 中每本书都是独立 EPUB。</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(books.find((b) => b.id === f.id)?.title || f.id)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "完成", "primary")}</div>`);
   } catch (e) { modal("批量导出失败", `<p role="alert">${esc(e.message)}</p><p>请先对所选书籍逐本核对并确认版本，再重试。</p><div class="actions">${button("dismiss", "返回书架", "primary")}</div>`); }
-}
-function toggleShelf() {
-  shelfEditing = !shelfEditing;
-  shelfSelection.clear();
-  shelf();
-  actionEl("shelfEdit").focus();
 }
 function shelfLabel(b) {
   return `${esc(b.title)} <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章 · ${esc(b.id.slice(0, 8))}</small>`;
@@ -350,7 +391,6 @@ async function changeShelf(items, restore) {
     jobs.filter((j) => j.status === "running").length || "";
   const live = new Map(books.map((b) => [b.id, b]));
   const failed = items.filter((b) => live.has(b.id) !== restore);
-  shelfSelection = new Set([...shelfSelection].filter((id) => live.has(id)));
   shelf();
   if (version !== dialogVersion) return;
   if (failed.length) {
@@ -365,7 +405,7 @@ async function changeShelf(items, restore) {
     );
     return;
   }
-  origin = actionEl("shelfEdit");
+  origin = $("libraryTitle");
   if (restore) {
     dismiss();
     notify("已恢复 " + items.length + " 本书");
@@ -373,7 +413,7 @@ async function changeShelf(items, restore) {
     pendingShelfRestore = items;
     modal(
       "已移入最近删除",
-      `<p>已移出 ${items.length} 本书。稍后可从「编辑 → 最近删除」恢复。</p><div class="actions">${button("dismiss", "完成")}${button("shelfRestore", "撤销删除", "primary")}</div>`,
+      `<p>已移出 ${items.length} 本书。稍后可从「更多 → 最近删除」恢复。</p><div class="actions">${button("dismiss", "完成")}${button("shelfRestore", "撤销删除", "primary")}</div>`,
     );
   }
 }
@@ -399,7 +439,6 @@ async function home() {
   $("home").hidden = false;
   $("work").hidden = true;
   document.title = "合页 · Novel Studio";
-  shelfEditing = false;
   shelfSelection.clear();
   books = list;
   $("jobCount").textContent =
@@ -880,7 +919,7 @@ async function upload(file, type, include = false) {
   await select(current || chapters()[0]?.id || flattened[0]?.id, true);
   notify("已保存");
 }
-const zone = document.querySelector(".newbook");
+const zone = $("home");
 zone.ondragover = (e) => {
   e.preventDefault();
   $("dropHint").hidden = false;
@@ -1441,7 +1480,7 @@ function web() {
   if (target) {
     modal(
       "向当前书添加内容",
-      `<p>将内容追加到《${esc(state.metadata.title)}》的目录末尾。可逐次撤销。要另存为一本新书，请从书架选择「合页 · 合并书籍」。</p>${button("source", icon("upload") + "添加 TXT 或 EPUB，可多选")}${field("公开章节或目录网址", "extraURL", address, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "读取目录", "primary")}</div>`,
+      `<p>将内容追加到《${esc(state.metadata.title)}》的目录末尾。可逐次撤销。要另存为一本新书，请从书架选择「合并书籍」。</p>${button("source", icon("upload") + "添加 TXT 或 EPUB，可多选")}${field("公开章节或目录网址", "extraURL", address, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "读取目录", "primary")}</div>`,
     );
   } else {
     modal(
@@ -1901,6 +1940,7 @@ async function perform(action, b) {
   if (actionBusy) return;
   actionBusy = true;
   if (b) b.setAttribute("aria-busy", "true");
+  if (!state) actionEl("shelfExport").disabled = true;
   $("warning").textContent = "";
   try {
     await action();
@@ -1909,28 +1949,42 @@ async function perform(action, b) {
   } finally {
     if (b) b.removeAttribute("aria-busy");
     actionBusy = false;
+    if (!state) actionEl("shelfExport").disabled = !shelfSelection.size;
   }
 }
 const actions = {
-  shelfEdit: toggleShelf,
-  shelfSelect: (b) => {
-    const id = b.dataset.id;
-    if (shelfSelection.has(id)) shelfSelection.delete(id);
-    else shelfSelection.add(id);
-    b.setAttribute("aria-pressed", String(shelfSelection.has(id)));
-    b.querySelector(".shelfMark").innerHTML = shelfSelection.has(id)
-      ? icon("check")
-      : "";
-    updateCount();
+  shelfSidebar: () => showShelfSidebar($("shelfSidebar").hidden),
+  shelfHome: () => {
+    $("search").value = "";
+    shelf();
+    $("libraryTitle").focus();
   },
+  shelfMenu: (b) => {
+    const menu = $(b.getAttribute("aria-controls"));
+    const show = menu.hidden;
+    closeShelfMenu();
+    if (show) {
+      menu.hidden = false;
+      b.setAttribute("aria-expanded", "true");
+      menu.querySelector("button:enabled").focus();
+    }
+  },
+  shelfAgent: chooseShelfAgent,
+  startShelfAgent: () => openShelfAgent($("agentBook").value),
+  agentImport: () => {
+    dismiss();
+    actions.import();
+  },
+  shelfOpen: () => actions.open($("shelf").querySelector('[aria-pressed="true"]')),
   shelfClear: () => {
     shelfSelection.clear();
-    shelf();
-    actionEl("shelfEdit").focus();
+    shelfAnchor = null;
+    updateCount();
   },
   shelfSelectAll: () => {
-    for (const b of shelfResults()) shelfSelection.add(b.id);
-    shelf();
+    shelfSelection = new Set(shelfBooks.map((b) => b.id));
+    shelfAnchor = null;
+    updateCount();
   },
   shelfExport: exportShelf,
   shelfDelete: () => {
@@ -1975,16 +2029,18 @@ const actions = {
     $("shelf").classList.remove("list");
     pressed("grid", true);
     pressed("list", false);
+    shelf();
   },
   list: () => {
     $("shelf").classList.add("list");
     pressed("grid", false);
     pressed("list", true);
+    shelf();
   },
   help: () =>
     modal(
       "使用合页",
-      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合页 · 合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
+      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
   newChat: resetConversation,
@@ -2202,6 +2258,19 @@ const actions = {
   apply: () => decide(true),
   discard: () => decide(false),
 };
+for (const event of ["focusin", "pointerdown"]) {
+  document.addEventListener(event, (e) => {
+    if (!e.target.closest(".shelfPopup")) closeShelfMenu();
+  });
+}
+$("shelf").onclick = (e) => {
+  const row = e.target.closest(".book");
+  if (row && !actionBusy) selectBook(row, e);
+};
+$("shelf").ondblclick = (e) => {
+  const row = e.target.closest(".book");
+  if (row) perform(() => actions.open(row), row);
+};
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-do]");
   if (!b || b.disabled) return;
@@ -2220,6 +2289,7 @@ document.addEventListener("click", (e) => {
     b.textContent = "正在停止…";
     return;
   }
+  if (b.closest(".shelfMenu")) closeShelfMenu(true);
   perform(() => actions[b.dataset.do](b), b);
 });
 document.onkeydown = (e) => {
@@ -2231,8 +2301,33 @@ document.onkeydown = (e) => {
     }
     return;
   }
-  if (!state && shelfEditing && e.key === "Escape" && !actionBusy)
-    toggleShelf();
+  if (!state && !actionBusy) {
+    const row = e.target.closest(".book");
+    if (e.key === "Escape" && e.target.closest(".shelfPopup")) closeShelfMenu(true);
+    else if (e.key === "Escape" && e.target !== $("search")) actions.shelfClear();
+    if (row && ["ArrowUp", "ArrowDown"].includes(e.key) && $("shelf").classList.contains("list")) {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+      if (next?.classList.contains("book")) {
+        next.focus();
+        if (e.shiftKey) {
+          if (!shelfAnchor) {
+            shelfAnchor = row.dataset.id;
+            shelfRangeBase = null;
+          }
+          selectBook(next, e);
+        }
+      }
+    }
+    if (row && e.key === "Enter") {
+      e.preventDefault();
+      perform(() => actions.open(row), row);
+    }
+    if (row && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      actions.shelfSelectAll();
+    }
+  }
   if (state && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     perform(save);

@@ -1,6 +1,13 @@
 import Foundation
 
 enum BatchExportFiles {
+    // GET /projects/{id} returns a full project, with different fields from a shelf row.
+    static func exportBody(for project: Data) throws -> Data {
+        struct Revision: Codable { let revision: Int }
+        let current = try JSONDecoder().decode(Revision.self, from: project)
+        return try JSONEncoder().encode(current)
+    }
+
     static func safeName(_ raw: String, id: String) -> String {
         let leaf = URL(fileURLWithPath: raw).lastPathComponent
         let stem = (leaf as NSString).deletingPathExtension

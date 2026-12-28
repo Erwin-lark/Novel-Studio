@@ -8,7 +8,7 @@
 }
 button.primary, .transferSteps [aria-current] span { background: var(--accent); color: var(--on-accent); }
 button.primary:enabled:hover { background: var(--hover); }
-button:enabled:hover:not(.primary, .book, .resume), #page [contenteditable]:hover { background: var(--tint); }
+button:enabled:hover:not(.primary, .book), #page [contenteditable]:hover { background: var(--tint); }
 button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #chat .inline select, #selection {
   background: var(--canvas);
   color: var(--ink);
