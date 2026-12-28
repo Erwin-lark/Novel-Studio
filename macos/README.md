@@ -58,6 +58,14 @@ For historical compatibility testing only, `--preview` builds the old manual dia
 
 ## Candidate rehearsal · 候选版演练
 
+For every desktop release, including future Windows and Linux clients, run the two-profile check against the actual previous engine and the candidate. For Mac use `python3 tests/upgrade.py OLD.app NEW.app` on closed copies with matching bundle IDs. Use a separate run per channel. The pair builder below packages the same source twice. Include a released build or prepare candidates from distinct commits to cover version differences.
+
+每次发布桌面端（包括后续 Windows 和 Linux 客户端），用真实前版引擎和候选版执行双用户验收。Mac 使用相同应用标识的已关闭副本，执行 `python3 tests/upgrade.py 旧版.app 新版.app`。各渠道单独验收。下方成对构建命令用同一份源码打包两次，跨版验收需纳入实际发行包或用不同提交分别构建候选版。
+
+The rehearsal starts only the bundled engines. It uses synthetic books, a simulated collection site and two private homes. It checks ordered shelves, deleted projects, Agent settings, chapter edits and layout, history, sources, exports, merged and transferred books and reviewed plans. Compare the reported manifest hashes with each profile’s own baseline. Runtime tokens and locks expire. Check native preferences, unsaved edits, the installer and restart separately in the isolated session below.
+
+脚本只运行包内引擎，使用合成书稿、模拟书源和两个独立临时用户目录，核对书架顺序、最近删除、Agent 设置、正文与排版、历史、来源、导出、合订本、迁移版和已校对方案。各用户分别与自身基准清单哈希比较。运行令牌和锁随进程失效。原生偏好、待保存编辑、安装器及重启还需在下文所述的隔离会话中单独验收。
+
 Use a free high loopback port and a fresh output folder. Both ad hoc builds share a random candidate identifier, isolated Application Support directory and an ephemeral Ed25519 key pair. The private seed stays in memory and expires with this build process. The two apps trust only their pair's signed feed and images. Build a new pair to repeat from a clean shelf. Keep candidates local.
 
 选择空闲的本机高位端口和新的输出目录。两个临时签名的版本共用随机候选标识、独立的 Application Support 目录和临时 Ed25519 密钥对。私钥种子只存在于本次构建进程的内存中。两个应用只信任该组签名的清单及镜像。重新构建一组即可从空书架开始。候选版仅供本机测试。

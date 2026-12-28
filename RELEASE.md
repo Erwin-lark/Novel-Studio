@@ -1,5 +1,9 @@
 ## Novel-Studio · 合页
 
+Mac and Web save the last selected chapter with each project. Earlier versions kept this position in the open tab. If a save loses its reply, retry the same edit in the open editor. The shelf can still open when a collection record is damaged. For a Web upgrade, save in every tab, stop the instance and open the new program with the same private data directory for each user.
+
+Mac 与 Web 会在各项目下保存上次选择的章节。旧版仅在当前标签页记住位置。保存响应丢失时，请在原编辑器中重试同一修改。个别采集记录损坏时仍可打开书架。Web 换版前请保存各标签页的修改，停止实例，再用新版程序分别打开每位用户原来的私有数据目录。
+
 The Mac client opens its local shelf directly. **采页 · 采集小说** reads a public index from its source, lets you select pages and preview the text, and saves an editable project after review. Merging, editing, layout and export work offline. If the engine is interrupted, keep the manuscript open, choose **重试** and save after checking your latest change.
 
 Mac 客户端直接打开本地书架。**采页 · 采集小说** 直连原站读取公开目录，可选择页面、预览正文，核对后加入本地书稿。合书、编辑、排版和导出可离线使用。引擎中断时保留书稿窗口，点 **重试**，核对最后一次修改后保存。

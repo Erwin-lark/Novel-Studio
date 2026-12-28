@@ -23,13 +23,9 @@ class NovelJobs:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
         self.processes = {}
+        self.monitors = set()
         self.core = load_core()
         self.reading = threading.Lock()
-        for path in self.root.glob("*/job.json"):
-            job = json.loads(path.read_text("utf-8"))
-            if job["status"] == "running":
-                job.update(status="interrupted", error="上一次采集已中断，可以重新下载或重新校对。")
-                self.save(job)
 
     def directory(self, job_id):
         if not re.fullmatch(r"[0-9a-f]{32}", job_id):
@@ -40,7 +36,14 @@ class NovelJobs:
         path = self.directory(job_id) / "job.json"
         if not path.is_file():
             raise BookError("任务不存在。")
-        return json.loads(path.read_text("utf-8"))
+        job = json.loads(path.read_text("utf-8"))
+        if not isinstance(job, dict) or job.get('id') != job_id or not isinstance(job.get('status'), str):
+            raise BookError('采集记录与任务编号不符。')
+        # Derive interruption from the current engine. Opening a shelf must not
+        # rewrite old records, change their order or require a successful migration.
+        if job['status'] == 'running' and job_id not in self.processes:
+            job.update(status='interrupted', error='上一次采集已中断，可以重新下载或重新校对。')
+        return job
 
     def save(self, job):
         job["updated"] = time.time()
@@ -50,7 +53,12 @@ class NovelJobs:
         with self.lock:
             rows = []
             for path in self.root.glob("*/job.json"):
-                job = json.loads(path.read_text("utf-8"))
+                try:
+                    job = self.load(path.parent.name)
+                except (ValueError, OSError):
+                    continue  # Keep a damaged record on disk without blocking the shelf.
+                if not isinstance(job.get('updated'), (int, float)):
+                    continue
                 rows.append({key: job.get(key) for key in ("id", "title", "status", "updated", "revision", "project_id")})
             return sorted(rows, key=lambda j: j["updated"], reverse=True)
 
@@ -151,7 +159,9 @@ class NovelJobs:
                 self.save(job)
                 raise BookError(job["error"]) from exc
             self.processes[job_id] = proc
-            threading.Thread(target=self.monitor, args=(job_id, run_id, proc), daemon=True).start()
+            monitor = threading.Thread(target=self.monitor, args=(job_id, run_id, proc), daemon=True)
+            self.monitors.add(monitor)
+            monitor.start()
             return copy.deepcopy(job)
 
     def monitor(self, job_id, run_id, proc):
@@ -192,6 +202,7 @@ class NovelJobs:
             with self.lock:
                 if self.processes.get(job_id) is proc:
                     self.processes.pop(job_id, None)
+                self.monitors.discard(threading.current_thread())
 
     @staticmethod
     def stop_process(proc):
@@ -218,8 +229,11 @@ class NovelJobs:
     def close(self):
         with self.lock:
             processes = list(self.processes.values())
+            monitors = list(self.monitors)
         for proc in processes:
             self.stop_process(proc)
+        for monitor in monitors:
+            monitor.join()
 
     def plan(self, job_id):
         with self.lock:

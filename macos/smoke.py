@@ -70,7 +70,7 @@ def run(app, output, phase):
             process.stdin.close()
 
 
-def smoke(process, data, info, output, phase):
+def engine_api(process):
     def receive():
         length, = struct.unpack('>I', process.stdout.read(4))
         header = json.loads(process.stdout.read(length))
@@ -81,7 +81,6 @@ def smoke(process, data, info, output, phase):
             raise SystemExit(json.loads(result)['error'])
         return result
 
-    identifier = info['CFBundleIdentifier']
     if receive() != b'ready':
         raise SystemExit('Expected an exclusive engine on the test shelf')
 
@@ -98,6 +97,12 @@ def smoke(process, data, info, output, phase):
         result = receive()
         return result if binary else json.loads(result)
 
+    return api
+
+
+def smoke(process, data, info, output, phase):
+    identifier = info['CFBundleIdentifier']
+    api = engine_api(process)
     output.mkdir(parents=True, exist_ok=True)
     record = output / 'seed.json'
     if phase == 'seed':

@@ -1,13 +1,11 @@
 """Private, single-instance OpenAI-compatible chat completions settings."""
 import http.client
 import json
-import os
 from pathlib import Path
-import tempfile
 import threading
 from urllib.parse import urlsplit
 
-from books import BookError
+from books import BookError, atomic_json
 
 
 class Gateway:
@@ -34,9 +32,8 @@ class Gateway:
                 if not key and url == old.get('url') and data.get('clear_key') is not True:
                     key = old.get('key', '')
                 self.validate(url, model, key)
-                with tempfile.NamedTemporaryFile('w', dir=self.path.parent, delete=False, encoding='utf-8') as handle:
-                    json.dump(dict(url=url, model=model, key=key), handle)
-                os.replace(handle.name, self.path)
+                # Only edit known fields. A newer client may have saved other preferences.
+                atomic_json(self.path, dict(old, url=url, model=model, key=key))
         return self.public()
 
     @staticmethod
@@ -60,11 +57,12 @@ class Gateway:
             config = self._read()
         if not config:
             raise BookError('请先打开 Agent 设置，填写 API 地址和模型名。')
-        parts = self.validate(**config)
+        key = config.get('key', '')
+        parts = self.validate(config.get('url', ''), config.get('model', ''), key)
         endpoint = parts.path if parts.path.endswith('/chat/completions') else parts.path + '/chat/completions'
         headers = {'Content-Type': 'application/json'}
-        if config['key']:
-            headers['Authorization'] = 'Bearer ' + config['key']
+        if key:
+            headers['Authorization'] = 'Bearer ' + key
         payload = json.dumps(dict(model=config['model'], messages=messages, stream=False), ensure_ascii=False).encode()
         if len(payload) > 512 * 1024:
             raise BookError('范围过大，请缩小到单章。')
@@ -79,7 +77,7 @@ class Gateway:
             raw = response.read(256 * 1024 + 1)
             content = json.loads(raw)['choices'][0]['message']['content']
             if (not isinstance(content, str) or not content.strip() or len(raw) > 256 * 1024
-                    or (config['key'] and config['key'] in content)):
+                    or (key and key in content)):
                 raise ValueError()
             return content
         except BookError:

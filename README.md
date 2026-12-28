@@ -101,9 +101,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores the last included chapter visited in this tab. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores this tab’s last included chapter, then falls back to the position saved with this project. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。在同一标签页重新打开书籍时，回到上次查看且仍纳入成书的章节。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
+   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。重开书籍时优先回到当前标签页上次查看且仍纳入成书的章节，其次使用项目保存的阅读位置。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -254,6 +254,10 @@ location /studio/ {
 
 ## Storage and limits · 存储与限制
 
+**Upgrading the Web edition.** Save edits in every tab, finish reviewing any collection plan and stop the old instance. Back up each user’s whole private data directory. Unpack the new ZIP separately and launch it with the same OS user and data directory. Use absolute paths for custom directories. Check the shelf, trash and Agent settings before retiring the old code. If startup fails, stop the new instance and reopen the old program on that directory.
+
+**Web 换版。** 保存各标签页的修改，完成分章方案校对并停止旧实例。分别备份每位用户的完整私有数据目录。把新版 ZIP 解压到另一目录，使用原系统用户和原数据目录启动。自选位置请用绝对路径。核对书架、最近删除和 Agent 设置后再移除旧程序。若启动失败，停止新版，用旧程序重开原目录。
+
 | Platform / 平台 | Default directory / 默认目录 |
 | --- | --- |
 | macOS | `~/Library/Application Support/Novel Studio` |
@@ -305,6 +309,10 @@ python3 -m unittest discover -s tests -v
 node --check web/static/app.js
 node --check web/static/transfer.js
 ```
+
+Before each release, run `python3 tests/upgrade.py OLD_DIR NEW_DIR` on the unpacked Web downloads. Supply more directories in version order to test multiple upgrades. Run the [desktop checks](macos/README.md) for each client too. The rehearsal uses two disposable homes, different private settings and same-title books. It compares API results and SHA-256 for each saved file across restart, forced exit, fallback and retry.
+
+每次发布前，对已解压的 Web 发行包执行 `python3 tests/upgrade.py 旧版目录 新版目录`。可按版本顺序追加目录验证连续换版。各客户端还要执行[桌面验收](macos/README.md)。演练使用两个临时用户目录、不同的个人设置和同名书，逐项比对重启、强制退出、回退及重试前后的接口结果和所有持久文件的 SHA-256。
 
 Submit changes through a pull request. For each verified change, update `RELEASE.md` in the PR, then build a release from the merged main commit with Git and an authenticated GitHub CLI. Choose `patch`, `minor` or `major` based on the size of the change. From v1.2.3 these produce v1.2.4, v1.3.0 and v2.0.0 respectively. The initial major release is v1.0.0.
 

@@ -82,7 +82,10 @@ class Projects:
         path = self.directory(project_id) / "project.json"
         if not path.exists():
             raise BookError("项目不存在。")
-        return json.loads(path.read_text("utf-8"))
+        doc = json.loads(path.read_text("utf-8"))
+        if doc['state']['id'] != project_id:
+            raise BookError('项目编号与所在目录不符。')
+        return doc
 
     def save(self, doc):
         atomic_json(self.directory(doc["state"]["id"]) / "project.json", doc)
@@ -217,7 +220,23 @@ class Projects:
 
     def get(self, project_id):
         with self.lock:
-            return self.view(self.load(project_id))
+            view = self.view(self.load(project_id))
+            try:
+                bookmark = json.loads((self.directory(project_id) / 'bookmark.json').read_bytes())
+                if isinstance(bookmark, str):
+                    view['bookmark'] = bookmark
+            except (OSError, ValueError):
+                pass  # Older shelves and unreadable bookmarks still open normally.
+            return view
+
+    def bookmark(self, project_id, node_id):
+        # Progress follows trash/restore without changing revisions, undo or shelf order.
+        with self.lock:
+            tree = self.load(project_id)['state']['tree']
+            if not any(enabled and n['segments'] and n['id'] == node_id for n, enabled in walk(tree)):
+                raise BookError('请选择当前项目中已纳入的章节。')
+            atomic_json(self.directory(project_id) / 'bookmark.json', node_id)
+            return {'bookmark': node_id}
 
     def require_revision(self, state, revision):
         if type(revision) is not int or revision != state["revision"]:
@@ -442,11 +461,20 @@ class Projects:
         else:
             raise BookError("不支持的操作：" + str(kind))
 
-    def edit(self, project_id, revision, operations, description="调整项目", guards=None):
+    def edit(self, project_id, revision, operations, description="调整项目", guards=None, request_id=None):
         if not isinstance(operations, list) or not 1 <= len(operations) <= 500:
             raise BookError("每次需提交 1–500 项操作。")
         with self.lock:
             doc = self.load(project_id)
+            if request_id is not None:
+                if not isinstance(request_id, str) or not re.fullmatch('[0-9a-f]{32}', request_id):
+                    raise BookError('无效的保存请求编号。')
+                payload = json.dumps([request_id, revision, operations, description, guards], sort_keys=True)
+                fingerprint = hashlib.sha256(payload.encode()).hexdigest()
+                receipt = doc.get('last_edit', {})
+                if (receipt.get('fingerprint') == fingerprint
+                        and receipt['revision'] == doc['state']['revision']):
+                    return dict(self.view(doc), created_ids=receipt['created_ids'])
             self.require_revision(doc["state"], revision)
             if guards is not None:
                 if not isinstance(guards, dict):
@@ -463,6 +491,9 @@ class Projects:
                 new_id = self.apply_op(state, op)
                 if new_id:
                     created.append(new_id)
+            if request_id is not None:
+                # One atomic commit covers the draft and its reply, even across engine restarts.
+                doc['last_edit'] = dict(fingerprint=fingerprint, revision=revision + 1, created_ids=created)
             result = self.commit(doc, state, description[:500])
             result["created_ids"] = created
             return result
@@ -476,6 +507,8 @@ class Projects:
                 raise BookError("没有可" + ("重做" if redo else "撤销") + "的操作。")
             current = doc["state"]
             replacement = doc[source].pop()
+            if replacement['id'] != project_id:
+                raise BookError('历史记录与当前项目编号不符。')
             doc[dest].append(current)
             replacement["revision"] = current["revision"] + 1
             replacement["confirmed_revision"] = None

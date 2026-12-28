@@ -8,6 +8,38 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright');
 
+async function saveAndReopen(page) {
+  const book = await page.evaluate(async () => {
+    const file = new File(['第一章 开头\n起点。\n第二章 结尾\n终点。'], '同名书.txt');
+    const item = await api('/import?name=sample.txt', file);
+    await open(item);
+    await go(item.tree[1].id);
+    return item;
+  });
+  const edit = '**/api/projects/' + book.id + '/edit';
+  const text = page.locator('#page [contenteditable]').last();
+  await text.fill('待保存的结尾。');
+  await page.route(edit, async route => {
+    const result = await route.fetch();
+    assert.equal(result.status(), 200);
+    await route.abort(); // The engine committed the edit but the editor lost its reply.
+  }, { times: 1 });
+  await page.locator('#saved').click();
+  await page.waitForSelector('#saveError');
+  assert.equal(await text.innerText(), '待保存的结尾。');
+  await page.evaluate(() => save());
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await page.waitForSelector('#libraryTitle');
+  const loaded = await page.evaluate(async id => {
+    await open(await api('/projects/' + id));
+    return { current, revision: state.revision };
+  }, book.id);
+  assert.deepEqual(loaded, { current: book.tree[1].id, revision: book.revision + 1 });
+  assert.equal(await text.innerText(), '待保存的结尾。');
+  await page.evaluate(() => home());
+}
+
 async function test(page) {
   const address = 'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1';
   const body = { title: '样本', chapters: [{ title: '第一章', id: 'f'.repeat(64) }] };
@@ -91,6 +123,7 @@ async function main() {
     page.setDefaultTimeout(6000);
     await page.goto(url + '/?key=' + key);
     await page.waitForSelector('#libraryTitle');
+    await saveAndReopen(page);
     await test(page);
     console.log('Append dialog, exact URL, idempotent retry, polling and target isolation passed.');
   } finally {
