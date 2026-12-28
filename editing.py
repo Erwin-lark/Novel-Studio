@@ -3,6 +3,7 @@ import hashlib
 import re
 from xml.etree import ElementTree as ET
 
+from books import ALIGNMENTS, MARKS, XHTML
 from books import (BookError, has_content, local, node, parse_xml, partition_body,
                    text_of, txt_heading, uid, walk, x)
 
@@ -20,10 +21,73 @@ def blocks(body):
             yield el
 
 
+# The editing view presents a single text field to all paragraph operations,
+# including insertions. A non-XML key cannot come from the imported book and
+# follows ElementTree's attribute copies when partition_body splits a piece.
+_RUNS = object()
+
+
 def read_piece(renderer, cid):
     sid, meta = renderer.segments[cid]
     path = renderer.directory / 'sources' / sid / 'segments' / (cid + '.xhtml')
-    return parse_xml(path.read_bytes())
+    body = parse_xml(path.read_bytes())
+    for el in blocks(body):
+        runs = manual_runs(el)
+        if runs:
+            el.text = text_of(el)
+            el.attrib[_RUNS] = (el.text, runs)
+            del el[:]
+    return body
+
+
+def manual_runs(el):
+    # Only spans created by this editor are safe to reconstruct. All other
+    # inline markup (including anchors and IDs) stays protected.
+    runs = []
+    offset = len(el.text or '')
+    for child in el:
+        if (child.tag != '{' + XHTML + '}span' or len(child) or set(child.attrib) != {'data-ns-marks'}
+                or not child.text or not set(child.get('data-ns-marks').split()) <= set(MARKS)):
+            return None
+        end = offset + len(child.text)
+        runs.append([offset, end, child.get('data-ns-marks').split()])
+        offset = end + len(child.tail or '')
+    return runs
+
+
+def write_runs(el, text, runs, offset=0):
+    """Slice chapter edits at paragraph boundaries without duplicating spans."""
+    el.attrib.pop(_RUNS, None)
+    del el[:]
+    el.text = None
+    pos = 0
+    for start, end, marks in runs:
+        lo, hi = max(0, start - offset), min(len(text), end - offset)
+        if lo >= hi:
+            continue
+        attrs = {'data-ns-marks': ' '.join(k for k in MARKS if k in marks)}
+        if len(el) and pos == lo and el[-1].attrib == attrs:
+            el[-1].text += text[lo:hi]
+        else:
+            if len(el):
+                el[-1].tail = text[pos:lo]
+            else:
+                el.text = text[:lo]
+            el.append(x('span', attrs, text[lo:hi]))
+        pos = hi
+    if len(el):
+        el[-1].tail = text[pos:]
+    else:
+        el.text = text
+
+
+def manual_style(el):
+    style = {}
+    if _RUNS in el.attrib:
+        style['runs'] = el.attrib[_RUNS][1]
+    if el.get('data-ns-align') in ALIGNMENTS:
+        style['align'] = el.get('data-ns-align')
+    return style
 
 
 def rows(renderer, entry):
@@ -35,6 +99,7 @@ def rows(renderer, entry):
             simple = len(el) == 0
             result.append(dict(cid=cid, index=index, text=value, editable=simple,
                                heading=local(el.tag).startswith('h'),
+                               **manual_style(el),
                                detected=bool(txt_heading(value.strip())),
                                noise=bool(simple and local(el.tag) == 'p' and len(value) <= 160
                                           and NOTICE.fullmatch(value.strip()))))
@@ -48,6 +113,25 @@ def plain_text(body):
     return text_of(body).strip()
 
 
+def restore_runs(body):
+    for el in blocks(body):
+        if _RUNS not in el.attrib:
+            continue
+        original, runs = el.attrib[_RUNS]
+        text = el.text or ''
+        if text != original:
+            # A plain insertion may append to an already formatted paragraph.
+            # Shift the old intervals and leave the inserted text unstyled.
+            at = next((i for i, (a, b) in enumerate(zip(original, text)) if a != b), len(original))
+            size = len(text) - len(original)
+            if size <= 0 or text[at + size:] != original[at:]:
+                raise BookError('无法确认格式位置，请重新选择段落。')
+            before = [(lo, min(hi, at), marks) for lo, hi, marks in runs if lo < at]
+            after = [(max(lo, at) + size, hi + size, marks) for lo, hi, marks in runs if hi > at]
+            runs = before + after
+        write_runs(el, text, runs)
+
+
 def store_pieces(renderer, state, entry, cid, bodies):
     sid, old = renderer.segments[cid]
     origin = old.get('origin', cid)
@@ -55,6 +139,7 @@ def store_pieces(renderer, state, entry, cid, bodies):
     position = next(i for i, part in enumerate(parts) if part['id'] == cid)
     replacements = []
     for body in bodies:
+        restore_runs(body)
         data = ET.tostring(body, encoding='utf-8')
         key = uid('c')
         target = renderer.directory / 'sources' / sid / 'segments' / (key + '.xhtml')
@@ -73,6 +158,84 @@ def store_pieces(renderer, state, entry, cid, bodies):
         if item.get('alias') == cid:
             item['alias'] = ids[0]
     return ids
+
+
+def changed_runs(row, start, end, mark, enabled):
+    # Offsets are Unicode code points, as in split() and Agent selections.
+    runs = row.get('runs', [])
+    edges = {start, end}
+    for lo, hi, _ in runs:
+        edges.update((lo, hi))
+    points = sorted(edges)
+    i, result = 0, []
+    for lo, hi in zip(points, points[1:]):
+        while i < len(runs) and runs[i][1] <= lo:
+            i += 1
+        marks = set(runs[i][2]) if i < len(runs) and runs[i][0] <= lo else set()
+        if start <= lo < end:
+            if mark == 'clear':
+                marks.clear()
+            elif enabled:
+                marks.add(mark)
+            else:
+                marks.discard(mark)
+        if marks:
+            result.append((lo, hi, marks))
+    return result
+
+
+def format_blocks(renderer, state, entry, op):
+    current = rows(renderer, entry)
+    first, last, start, end = (op.get(k) for k in ('first', 'last', 'start', 'end'))
+    mark, value = op.get('mark'), op.get('value')
+    if (not all(type(v) is int for v in (first, last, start, end)) or not 0 <= first <= last < len(current)
+            or not 0 <= start < len(current[first]['text']) or not 0 < end <= len(current[last]['text'])
+            or (first == last and start >= end)):
+        raise BookError('选区已变化，请重新选择文字。')
+    if mark == 'align':
+        if value not in (*ALIGNMENTS, 'default'):
+            raise BookError('段落对齐方式无效。')
+    elif mark not in (*MARKS, 'clear') or type(value) is not bool:
+        raise BookError('文字格式无效。')
+    grouped = {}
+    for line in range(first, last + 1):
+        row = current[line]
+        if not row['editable']:
+            raise BookError('选区包含受保护的段落，请重新选择。')
+        grouped.setdefault(row['cid'], []).append((line, row))
+    for cid, changes in grouped.items():
+        body = read_piece(renderer, cid)
+        elements = list(blocks(body))
+        for line, row in changes:
+            el = elements[row['index']]
+            if mark == 'align':
+                if value == 'default':
+                    el.attrib.pop('data-ns-align', None)
+                else:
+                    el.set('data-ns-align', value)
+            else:
+                lo = start if line == first else 0
+                hi = end if line == last else len(row['text'])
+                write_runs(el, row['text'], changed_runs(row, lo, hi, mark, value))
+        store_pieces(renderer, state, entry, cid, [body])
+
+
+def edited_runs(edit, row, text):
+    if 'runs' not in row:
+        return []
+    runs = edit.get('runs')
+    cursor = 0
+    if not isinstance(runs, list):
+        raise BookError('请重新打开书稿后编辑已排版的段落。')
+    for run in runs:
+        if not isinstance(run, list) or len(run) != 3:
+            raise BookError('段落格式无效。')
+        start, end, marks = run
+        if (type(start) is not int or type(end) is not int or not cursor <= start < end <= len(text)
+                or not isinstance(marks, list) or not marks or any(key not in MARKS for key in marks)):
+            raise BookError('段落格式范围无效。')
+        cursor = end
+    return runs
 
 
 def edit_blocks(renderer, state, entry, edits, *, noise=False):
@@ -96,18 +259,24 @@ def edit_blocks(renderer, state, entry, edits, *, noise=False):
             value = edit['text']
             if not isinstance(value, str) or re.search(r'[\x00-\x08\x0b-\x1f]', value):
                 raise BookError('段落含无效字符。')
-        grouped.setdefault(row['cid'], []).append((row['index'], value))
+        runs = [] if noise else edited_runs(edit, row, value)
+        grouped.setdefault(row['cid'], []).append((row['index'], value, runs))
     for cid, changes in grouped.items():
         body = read_piece(renderer, cid)
         elements = list(blocks(body))
         parents = {child: parent for parent in body.iter() for child in parent}
-        for index, value in changes:
+        for index, value, runs in changes:
             el = elements[index]
             first, *more = value.split('\n')
-            el.text = first
+            write_runs(el, first, runs)
+            offset = len(first) + 1
             last, parent = el, parents[el]
             for line in more:
-                sibling = x('p', text=line)
+                sibling = x('p')
+                if el.get('data-ns-align') in ALIGNMENTS:
+                    sibling.set('data-ns-align', el.get('data-ns-align'))
+                write_runs(sibling, line, runs, offset)
+                offset += len(line) + 1
                 sibling.tail, last.tail = last.tail, None
                 parent.insert(list(parent).index(last) + 1, sibling)
                 last = sibling
@@ -129,8 +298,12 @@ def split(renderer, state, siblings, index, line, offset=0):
     el = list(blocks(body))[row['index']]
     if offset:
         parent = next(p for p in body.iter() if el in p)
-        suffix = x('p', text=el.text[offset:])
-        el.text, suffix.tail, el.tail = el.text[:offset], el.tail, None
+        suffix = x('p')
+        if row.get('align'):
+            suffix.set('data-ns-align', row['align'])
+        write_runs(suffix, row['text'][offset:], row.get('runs', []), offset)
+        write_runs(el, row['text'][:offset], row.get('runs', []))
+        suffix.tail, el.tail = el.tail, None
         parent.insert(list(parent).index(el) + 1, suffix)
         el = suffix
     (_, before), (_, after) = partition_body(body, {id(el): 'boundary'})

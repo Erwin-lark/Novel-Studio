@@ -185,6 +185,7 @@ function modal(title, html, big = false) {
 function dismiss() {
   if (!$("modal").open) return;
   if (binding?.saving) return;
+  selectedLine = selection;
   if (binding) endBinding();
   if (transfer) endTransfer();
   ++dialogVersion;
@@ -353,6 +354,7 @@ async function changeShelf(items, restore) {
 $("search").oninput = shelf;
 $("sort").onchange = shelf;
 async function home() {
+  manuscript.close();
   await save();
   const [list, jobs] = await Promise.all([
     api("/projects"),
@@ -573,6 +575,7 @@ function locationBar() {
   scopeText();
 }
 async function select(id, keep = false) {
+  manuscript.close();
   const version = ++generation,
     scroll = $("paper").scrollTop;
   if (turn || proposal) {
@@ -618,7 +621,7 @@ async function select(id, keep = false) {
       .map((r, i) => {
         if (!i && r.heading && (r.text.trim() === n.title || n.body_title))
           return "";
-        return `<p data-line="${i}" ${r.editable ? `role="textbox" aria-multiline="true" aria-label="正文第 ${i + 1} 段" contenteditable="plaintext-only" spellcheck="false"` : 'title="原书富文本、链接或脚注"'} class="${r.heading ? "heading" : ""}">${esc(r.text)}</p>`;
+        return manuscript.paragraph(r, i);
       })
       .join("");
   if (!data.rows.length)
@@ -651,7 +654,10 @@ function markDraft(body) {
   }
   status();
 }
-$("page").oninput = () => markDraft(true);
+$("page").oninput = () => {
+  manuscript.close();
+  markDraft(true);
+};
 $("details").oninput = (e) => {
   if (e.target.id !== "styleScope") markDraft(false);
 };
@@ -669,10 +675,7 @@ function pending() {
   const ops = [];
   if (dirty && chapter) {
     const changes = all("#page [contenteditable]")
-      .map((el) => ({
-        line: +el.dataset.line,
-        text: el.innerText.replace(/\r/g, "").replace(/\n$/, ""),
-      }))
+      .map(manuscript.read)
       .filter((x) => chapter.rows[x.line].text !== x.text);
     if (changes.length) ops.push({ op: "paragraphs", id: current, changes });
   }
@@ -1060,7 +1063,6 @@ function capture() {
       clearSelection();
       resetContext();
     }
-    if (p && !p.contains(range.endContainer)) notify("请在同一段内选择文字。");
     return;
   }
   const prefix = range.cloneRange();
@@ -1085,7 +1087,9 @@ function capture() {
   p.classList.add("marked");
   resetContext();
 }
-$("page").onmouseup = capture;
+$("page").onmouseup = (event) => {
+  if (!event.button && !event.ctrlKey) capture();
+};
 $("page").onkeyup = capture;
 $("page").ontouchend = () => setTimeout(capture, 100);
 
@@ -1952,4 +1956,5 @@ document.onkeydown = (e) => {
     perform(() => changePane(null));
   }
 };
+const manuscript = manuscriptEditor($("page"));
 home().catch(error);

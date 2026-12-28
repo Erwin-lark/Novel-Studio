@@ -24,6 +24,10 @@ After that one installation, use Novel-Studio → 检查更新… to compare ver
 
 ### Bookshelf and editor · 书架与编辑器
 
+Select text across editable paragraphs and right-click or Control-click on Mac. Apply bold, italic, underline or strikethrough, clear text formatting, align paragraphs or open chapter settings. Shift+F10 opens the same menu. You can undo and redo formatting, check it in preview and keep it in EPUB. TXT exports plain text.
+
+在正文中选中文字，可跨段右键或在 Mac 上按住 Control 点按。可以加粗、倾斜、加下划线或删除线、清除文字格式、调整段落对齐，或打开本章排版。Shift+F10 也能打开菜单。格式可撤销、重做，预览与 EPUB 保留排版，TXT 导出纯文本。
+
 Choose **合页 · 合并书籍** on the Mac shelf or **合并书籍** on the Web. Mix local files and saved books, reorder them, keep their individual styles or borrow one template, then preview the outline and create a single editable anthology. Review the included sources before saving your EPUB.
 
 在 Mac 书架点 **合页 · 合并书籍**，网页版点 **合并书籍**。混合添加本地文件与书架作品，调整顺序，保留各书样式或借用一本书的排版。预览目录后生成一本可编辑的合订本，导出前可逐项核对来源。

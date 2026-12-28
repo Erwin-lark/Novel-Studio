@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and self.headers.get("X-Studio-Request") != "1":
             self.reply({"error": "无效的请求来源。"}, 403)
             return
-        if method == "GET" and path in {"/", "/app.js", "/transfer.js", "/binding.js", "/style.css", "/favicon.svg"}:
+        if method == "GET" and path in {"/", "/app.js", "/format.js", "/transfer.js", "/binding.js", "/style.css", "/favicon.svg"}:
             name = "index.html" if path == "/" else path[1:]
             media = "text/javascript; charset=utf-8" if name.endswith('.js') else {
                 "index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",

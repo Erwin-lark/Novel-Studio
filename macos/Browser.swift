@@ -8,6 +8,11 @@ import WebKit
               message.frameInfo.securityOrigin.host == "app",
               message.frameInfo.securityOrigin.protocol == "studio",
               let json = message.body as? String else { return }
+        if ["copy:", "cut:", "paste:"].contains(json) {
+            guard owner.view.window?.firstResponder === owner.view else { return }
+            owner.view.tryToPerform(Selector(json), with: nil)
+            return
+        }
         owner.receive?(Data(json.utf8))
     }
     private var tasks = [ObjectIdentifier: Task<Void, Never>]()
@@ -33,6 +38,7 @@ import WebKit
                     status = response.header.status
                 } else {
                     let assets = ["/": "text/html; charset=utf-8", "/style.css": "text/css", "/app.js": "text/javascript",
+                                  "/format.js": "text/javascript",
                                   "/binding.js": "text/javascript", "/transfer.js": "text/javascript", "/favicon.svg": "image/svg+xml"]
                     guard let type = assets[url.path] else { throw URLError(.badURL) }
                     let name = url.path == "/" ? "index.html" : url.lastPathComponent

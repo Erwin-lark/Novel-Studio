@@ -67,6 +67,7 @@ const macStudio = (() => {
   }
   async function send(action, value) {
     if (actionBusy || composingText || composing) return "请先完成当前操作。";
+    manuscript.close(true);
     if ($("modal").open && !["undo", "redo"].includes(action)) return "请先完成当前对话框。";
     actionBusy = true;
     try {
@@ -116,5 +117,5 @@ const macStudio = (() => {
     }
   }
   publish();
-  return {send, get composing() { return composingText; }};
+  return {send, historyAction, get composing() { return composingText; }};
 })();
