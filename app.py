@@ -6,6 +6,7 @@ import argparse
 import hmac
 import html
 import json
+import re
 import os
 import secrets
 import signal
