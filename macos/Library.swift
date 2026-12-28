@@ -152,6 +152,9 @@ private final class BookRow: NSTableCellView {
     var acceptsFiles = false
     let bind = NSButton(title: "合页 · 合并书籍", target: nil, action: nil)
     let transfer = NSButton(title: "排版迁移", target: nil, action: nil)
+    let export = NSButton(title: "批量导出", target: nil, action: nil)
+    let selectAll = NSButton(title: "全选当前结果", target: nil, action: nil)
+    let clearSelection = NSButton(title: "取消选择", target: nil, action: nil)
     private let actions = NSStackView()
     private let guidance = NSTextField(wrappingLabelWithString: "")
     var trash = false
@@ -182,28 +185,41 @@ private final class BookRow: NSTableCellView {
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.documentView = table
-        actions.distribution = .fillEqually
-        actions.spacing = 18
-        for (button, icon, hint) in [(bind, "books.vertical", "将多本书按顺序合成一本新 EPUB"),
-                                     (transfer, "doc.on.doc", "用一本母版为每本目标书分别排版")] {
-            button.bezelStyle = .rounded
-            button.font = .systemFont(ofSize: 14, weight: .medium)
-            button.image = symbol(icon, button.title)
-            button.imagePosition = .imageLeading
-            button.imageHugsTitle = true
-            button.toolTip = hint
-            button.setAccessibilityHelp(hint)
-            button.controlSize = .large
-            let caption = NSTextField(wrappingLabelWithString: hint)
-            caption.font = .systemFont(ofSize: 12)
-            caption.textColor = .secondaryLabelColor
-            caption.alignment = .center
-            let column = NSStackView(views: [button, caption])
-            column.orientation = .vertical
-            column.spacing = 5
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 168).isActive = true
-            caption.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor).isActive = true
-            actions.addArrangedSubview(column)
+        actions.orientation = .vertical
+        actions.distribution = .fill
+        actions.spacing = 4
+        let controls: [(NSButton, String, String)] = [
+            (bind, "books.vertical", "将多本书按顺序合成一本新 EPUB"),
+            (transfer, "doc.on.doc", "用一本母版为每本目标书分别排版"),
+            (export, "square.and.arrow.down", "将所选书籍分别导出为 EPUB 到同一文件夹"),
+            (selectAll, "checkmark.circle", "选择当前搜索结果中的全部书籍"),
+            (clearSelection, "xmark.circle", "取消当前选择")
+        ]
+        for start in stride(from: 0, to: controls.count, by: 3) {
+            let row = NSStackView()
+            row.distribution = .fillEqually
+            row.spacing = 8
+            for (button, icon, hint) in controls[start..<min(start + 3, controls.count)] {
+                button.bezelStyle = .rounded
+                button.font = .systemFont(ofSize: 14, weight: .medium)
+                button.image = symbol(icon, button.title)
+                button.imagePosition = .imageLeading
+                button.imageHugsTitle = true
+                button.toolTip = hint
+                button.setAccessibilityHelp(hint)
+                button.controlSize = .large
+                let caption = NSTextField(wrappingLabelWithString: hint)
+                caption.font = .systemFont(ofSize: 12)
+                caption.textColor = .secondaryLabelColor
+                caption.alignment = .center
+                let column = NSStackView(views: [button, caption])
+                column.orientation = .vertical
+                column.spacing = 5
+                button.widthAnchor.constraint(greaterThanOrEqualToConstant: 115).isActive = true
+                caption.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor).isActive = true
+                row.addArrangedSubview(column)
+            }
+            actions.addArrangedSubview(row)
         }
         guidance.textColor = .secondaryLabelColor
         guidance.font = .systemFont(ofSize: 12)
@@ -285,7 +301,7 @@ private final class BookRow: NSTableCellView {
     private func updateGuidance() {
         let count = selection.count
         if trash { guidance.stringValue = "双击恢复一本，或多选后点「恢复所选」。" }
-        else if count > 1 { guidance.stringValue = "已选 \(count) 本 · 合并书籍会带入所选项目，顺序可调整。" }
+        else if count > 0 { guidance.stringValue = "已选 \(count) 本 · 批量导出会逐本保存独立 EPUB；全选只作用于当前搜索结果。" }
         else if !search.isEmpty { guidance.stringValue = "搜索结果 · \(rows.count) 本，清空搜索可返回全部书籍。" }
         else { guidance.stringValue = "双击打开 · 按住 ⌘ 或 Shift 多选 · 可从访达拖入文件" }
     }
@@ -293,6 +309,9 @@ private final class BookRow: NSTableCellView {
         updateGuidance()
         onSelection?()
     }
+    func selectVisibleResults() { table.selectRowIndexes(IndexSet(rows.indices), byExtendingSelection: false) }
+    func clearSelectionNow() { table.deselectAll(nil) }
+    func titleForBook(_ id: String) -> String { books.first { $0.id == id }?.title ?? id }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {

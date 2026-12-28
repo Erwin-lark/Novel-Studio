@@ -1,5 +1,8 @@
 """Shared bookmaking operations for native clients and the self-hosted Web adapter."""
 from pathlib import Path
+import io
+import re
+import zipfile
 
 from books import BookError
 from agent import Agent
@@ -71,6 +74,28 @@ class Workspace:
                 reply(self.projects.list())
             else:
                 reply(self.projects.create(read_body().get("title", "未命名作品")))
+            return
+        if path == "/api/projects/export-batch" and method == "POST":
+            requested = read_body().get('ids')
+            results = self.projects.render_exports(requested)
+            successes = [item for item in results if not item['error']]
+            if not successes:
+                reply(dict(results=[dict(id=item['id'], error=item['error']) for item in results], error="所选书籍均未能导出，请先逐本核对并确认版本。"), 400)
+                return
+            output = io.BytesIO()
+            used = set()
+            with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for item in successes:
+                    base = item['name']
+                    stem = base[:-5] if base.lower().endswith('.epub') else base
+                    candidate, index = base, 2
+                    while candidate.casefold() in used:
+                        candidate = f"{stem} ({index}).epub"
+                        index += 1
+                    used.add(candidate.casefold())
+                    archive.writestr(candidate, item['data'])
+            errors = [dict(id=item['id'], error=item['error']) for item in results if item['error']]
+            reply(dict(data=output.getvalue().hex(), results=[dict(id=item['id'], name=item['name'], error=item['error']) for item in results], failures=errors))
             return
         if path == "/api/txt-book" and method == "POST":
             reply(self.projects.create_from_txt(read_body(True), query.get("name", [""])[0]))
