@@ -419,8 +419,8 @@ private struct Snapshot: Decodable {
                         let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
                         throw Browser.StudioError(reason: info?["error"] as? String ?? "导出接口未返回 EPUB。")
                     }
-                    let safe = Self.safeExportName(raw, id: id)
-                    try Self.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                    let safe = BatchExportFiles.safeName(raw, id: id)
+                    try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
                     succeeded += 1
                 } catch {
                     failures.append("《\(library.titleForBook(id))》：\(error.localizedDescription)")
@@ -435,45 +435,13 @@ private struct Snapshot: Decodable {
         }
     }
 
-    private static func safeExportName(_ raw: String, id: String) -> String {
-        let leaf = URL(fileURLWithPath: raw).lastPathComponent
-        let stem = (leaf as NSString).deletingPathExtension
-            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\p{Cc}]", with: "_", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (stem.isEmpty ? "书籍-\(id.prefix(8))" : String(stem.prefix(180))) + ".epub"
-    }
-
-    private static func writeWithoutReplacing(_ data: Data, named name: String, into folder: URL) throws {
-        let temporary = folder.appendingPathComponent(".novel-studio-\(UUID().uuidString).tmp")
-        do {
-            try data.write(to: temporary, options: .withoutOverwriting)
-            let stem = (name as NSString).deletingPathExtension
-            var candidate = name
-            var index = 2
-            while true {
-                let target = folder.appendingPathComponent(candidate)
-                do {
-                    try FileManager.default.moveItem(at: temporary, to: target)
-                    return
-                } catch {
-                    guard FileManager.default.fileExists(atPath: target.path) else { throw error }
-                    candidate = "\(stem) (\(index)).epub"
-                    index += 1
-                }
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            throw error
-        }
-    }
-
     private func enabled(_ name: String) -> Bool {
         if name == "undo" || name == "redo", let text = NSApp.keyWindow?.firstResponder as? NSTextView {
             if text.hasMarkedText() { return false }
             return name == "undo" ? text.undoManager?.canUndo == true : text.undoManager?.canRedo == true
         }
-        guard let state, !working, !terminating, !state.composing, view.window?.attachedSheet == nil,
-              NSApp.keyWindow === view.window else { return false }
+        guard let state, !working, !terminating, !state.composing, view.window?.attachedSheet == nil else { return false }
+        guard NSApp.keyWindow === view.window else { return false }
         if name == "undo" || name == "redo" {
             return state.typing || (!state.modal && editor && (name == "undo" ? state.undo : state.redo))
         }
