@@ -125,6 +125,10 @@ The launcher opens a private session in the default browser on a random loopback
 
    **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
 
+**Batch export on Mac and Web.** Select books on the shelf and choose **导出**. For each pending book, choose **核对**, inspect the report and chapters, then confirm that revision. Collection review covers the import plan. A saved change requires fresh confirmation. Export all confirmed books together or start with those already confirmed. Keep the list open to retry only unfinished books. Mac saves individual EPUBs and numbers duplicate filenames. Web downloads a ZIP for each export.
+
+**Mac 和网页批量导出。** 在书架选书，点 **导出**。点待确认书籍旁的 **核对**，检查报告和章节后逐本确认。采集时核对的是导入方案，保存修改后也需重新确认书稿。可全部确认后一起导出，也可先导出已确认的书。在当前清单中重试只处理未完成的书。Mac 逐本保存 EPUB，遇到同名文件自动编号。网页每次导出下载一个 ZIP。
+
 ## Combine books · 合页合订
 
 1. On the Mac shelf choose **合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
@@ -284,9 +288,9 @@ The web collector handles public HTML on ports 80 and 443. Login, browser cookie
 
 网页采集支持 80 和 443 端口公开的 HTML，无法使用登录状态、浏览器 Cookie 或执行任意网页脚本。需要 HTTP CONNECT 代理时，在启动前将 `NOVEL_HTTP_PROXY` 设为不含凭据的代理地址。采集器要求 DNS 解析为公网地址，并检查重定向目标。站点结构各异，请核对结果。请确保有权处理和分发相应内容，包括模板、字体和插画。
 
-For a direct HTTPS request on port 443, if the system returns only benchmarking addresses (198.18.0.0/15) for a public hostname, the Mac and Web collectors query Cloudflare DNS over HTTPS for that hostname alone. Both IPv4 and IPv6 answers must pass the public address checks. The collector connects to a verified public IP, checks the peer and validates the original hostname’s TLS certificate. If verification fails, check the URL and retry. A single post with a heading and a dedicated plain-text block can appear as one selectable page.
+When a public hostname resolves only to benchmarking addresses (198.18.0.0/15), the Mac and Web collectors upgrade direct HTTP requests on port 80 to HTTPS on port 443. The path and query stay intact. The upgraded request and its redirects require HTTPS. If the HTTPS lookup also returns only benchmarking addresses, the collector sends just the hostname to Cloudflare DNS over HTTPS. Both IPv4 and IPv6 answers must pass the public address checks. The collector connects to a verified public IP, checks the peer and validates the hostname’s TLS certificate. A single post with a heading and a dedicated plain-text block can appear as one selectable page.
 
-Mac 与 Web 直接读取 443 端口的 HTTPS 网页时，如果系统仅为公开域名返回基准测试网段（198.18.0.0/15）的地址，采集器会只将域名发给 Cloudflare 的加密 DNS 服务核实。IPv4 与 IPv6 结果都须通过公网地址检查。采集器直连核实后的公网 IP，核对连接对端并验证原域名的 HTTPS 证书。核实失败时请检查网址后重试。带标题和独立纯文本正文区的单篇帖子可作为一页勾选采集。
+如果公开域名只解析到基准测试网段（198.18.0.0/15），Mac 与 Web 采集器会把直连 80 端口的 HTTP 请求升级到 443 端口的 HTTPS，保留路径和查询参数。升级后的请求和后续跳转都须使用 HTTPS。直连 443 端口的 HTTPS 请求若也只解析到该网段，采集器会只将域名发给 Cloudflare 的加密 DNS 服务核实。IPv4 与 IPv6 结果都须通过公网地址检查。采集器直连核实后的公网 IP，核对连接对端并验证域名的 HTTPS 证书。带标题和独立纯文本正文区的单篇帖子可作为一页勾选采集。
 
 Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded, 40 MiB per entry and 20,000 entries. Complex styles may render differently in other readers. The built-in checks cover content, navigation and references. For distribution, also check the final book with [EPUBCheck](https://www.w3.org/publishing/epubcheck/).
 

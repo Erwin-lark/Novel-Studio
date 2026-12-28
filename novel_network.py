@@ -141,9 +141,13 @@ def public_target(url):
         raise RuntimeError("无法解析网页地址，请检查网址或网络后重试。") from exc
     if not addresses:
         raise RuntimeError("无法解析网页地址。")
-    if (parts.scheme == 'https' and port == 443 and public_hostname(host) and not proxy_address()
-            and all(ipaddress.ip_address(row[4][0]) in BENCHMARK for row in addresses)):
-        addresses = resolve_virtual_host(host, port)
+    if (public_hostname(host) and all(ipaddress.ip_address(row[4][0]) in BENCHMARK for row in addresses)
+            and not proxy_address()):
+        if parts.scheme == 'http' and parts.port in (None, 80):
+            # Revalidate the HTTPS target from scratch. Never send HTTP to a virtual address.
+            return public_target(parts._replace(scheme='https', netloc=host).geturl())
+        if parts.scheme == 'https' and port == 443:
+            addresses = resolve_virtual_host(host, port)
     for row in addresses:
         public_ip(row[4][0])
     return parts, host, port, addresses
@@ -170,11 +174,15 @@ class PublicFetcher:
         raise RuntimeError("网页连接失败，请检查网络和源站状态后重试。") from last
 
     def once(self, url, timeout):
+        upgraded = False
         for _ in range(6):
             self.requests += 1
             if self.requests > MAX_REQUESTS:
                 raise RuntimeError("本次任务网页请求过多，请分批处理。")
             parts, host, port, addresses = public_target(url)
+            if parts.scheme != urlsplit(url).scheme:
+                upgraded = True
+                url = parts.geturl()
             pause = .8 - (time.monotonic() - self.last_request)
             if pause > 0:
                 time.sleep(pause)
@@ -217,6 +225,8 @@ class PublicFetcher:
                     if not location:
                         raise RuntimeError("网页重定向缺少目标地址。")
                     url = urljoin(url, location)
+                    if upgraded and urlsplit(url).scheme != 'https':
+                        raise RuntimeError('网页升级到 HTTPS 后不允许重定向到不安全的网址。')
                     continue
                 if response.status >= 400:
                     raise RuntimeError("网页返回 HTTP " + str(response.status))

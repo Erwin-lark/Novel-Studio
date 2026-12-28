@@ -15,12 +15,27 @@ import WebKit
         }
         owner.receive?(Data(json.utf8))
     }
-
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard message.frameInfo.isMainFrame, let owner,
               message.frameInfo.securityOrigin.host == "app",
-              message.frameInfo.securityOrigin.protocol == "studio",
+              message.frameInfo.securityOrigin.protocol == "studio" else {
+            return (nil, "无效的本地调用。")
+        }
+        if message.name == "batchExport" {
+            guard let save = owner.saveBatch,
+                  let batch = message.body as? [[String: Any]],
+                  let data = try? JSONSerialization.data(withJSONObject: batch),
+                  let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
+                return (nil, "无法读取所选书籍的版本。")
+            }
+            do {
+                return (try await save(items), nil)
+            } catch {
+                return (nil, error.localizedDescription)
+            }
+        }
+        guard message.name == "studioNative",
               let payload = message.body as? [String: Any],
               let op = payload["op"] as? String else {
             return (nil, "无效的本地调用。")
@@ -134,6 +149,7 @@ enum FolderRecoveryChoice {
     let engine = Service()
     let exportFolder = ExportFolderManager()
     var receive: ((Data) -> Void)?
+    var saveBatch: (([BatchExportFiles.Item]) async throws -> [[String: String]]?)?
     private(set) var workingDirectory: URL?
     private let bootstrap = URL(string: "studio://app/")!
     private var destinations = [ObjectIdentifier: DownloadDestination]()
@@ -145,6 +161,7 @@ enum FolderRecoveryChoice {
         let bridge = Bridge()
         configuration.userContentController.add(bridge, name: "studio")
         configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "studioNative")
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "batchExport")
         configuration.setURLSchemeHandler(bridge, forURLScheme: "studio")
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)

@@ -1,11 +1,13 @@
 import Foundation
 
 enum BatchExportFiles {
-    // GET /projects/{id} returns a full project, with different fields from a shelf row.
-    static func exportBody(for project: Data) throws -> Data {
-        struct Revision: Codable { let revision: Int }
-        let current = try JSONDecoder().decode(Revision.self, from: project)
-        return try JSONEncoder().encode(current)
+    struct Item: Decodable {
+        let id: String
+        let revision: Int
+
+        func exportBody() throws -> Data {
+            try JSONEncoder().encode(["revision": revision])
+        }
     }
 
     static func safeName(_ raw: String, id: String) -> String {
@@ -28,6 +30,17 @@ enum BatchExportFiles {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanStem = stem.isEmpty ? fallbackStem : String(stem.prefix(180))
         return ext.isEmpty ? cleanStem : "\(cleanStem).\(ext)"
+    }
+
+    static func writeError(_ error: Error) -> String {
+        switch (error as? CocoaError)?.code {
+        case .fileWriteNoPermission, .fileWriteVolumeReadOnly:
+            return "写入所选文件夹失败，请选择有写入权限的文件夹。"
+        case .fileWriteOutOfSpace:
+            return "磁盘空间不足，请清理空间或选择其他磁盘。"
+        default:
+            return "写入所选文件夹失败，请检查保存位置或选择其他文件夹。"
+        }
     }
 
     @discardableResult

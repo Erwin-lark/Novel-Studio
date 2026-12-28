@@ -319,6 +319,10 @@ function loadAppContext({ baseUrl, cookie, idbBacking, pickerImpl, secure = true
       home,
       download,
       exportShelf,
+      writeBatch,
+      reviewBatchBook,
+      confirmBatchBook,
+      getShelfBatch() { return shelfBatch; },
       get shelfSelection() { return shelfSelection; },
       set shelfSelection(v) { shelfSelection = v; },
     };
@@ -470,10 +474,33 @@ async function runTests() {
     await env.api.home();
     env.api.shelfSelection = new Set([bookA.id, bookB.id, unconfirmed.id]);
     await env.api.exportShelf();
+    // Mixed batch pauses on the review modal before exporting
+    assert.match(env.elements.get('dialogbody').innerHTML, /可导出 2 本 · 待核对 1 本/);
+    assert.ok(!fs.existsSync(path.join(exportDir, '春风集 (3).epub')));
+
+    // Exporting already-confirmed books first writes directly to the authorized folder
+    await env.api.writeBatch();
     assert.ok(fs.existsSync(path.join(exportDir, '春风集 (3).epub')));
     assert.ok(fs.existsSync(path.join(exportDir, '春风集 (4).epub')));
     assert.match(env.elements.get('dialogbody').innerHTML, /已保存 2 本 EPUB/);
-    assert.match(env.elements.get('dialogbody').innerHTML, /失败 1 本/);
+    assert.match(env.elements.get('dialogbody').innerHTML, /待核对 1 本/);
+
+    // Review & confirm the remaining pending book from the batch modal, then export only it
+    const pendingItem = env.api.getShelfBatch().items.find((b) => b.id === unconfirmed.id);
+    await env.api.reviewBatchBook(pendingItem);
+    await env.api.confirmBatchBook();
+    await env.api.writeBatch();
+    assert.ok(fs.existsSync(path.join(exportDir, '未确认.epub')));
+    assert.ok(!fs.existsSync(path.join(exportDir, '春风集 (5).epub')));
+    assert.equal(env.elements.get('caption').textContent, '批量导出完成');
+    assert.match(env.elements.get('dialogbody').innerHTML, /已保存 3 本 EPUB/);
+
+    // When all selected books are already confirmed, exportShelf writes immediately
+    env.api.shelfSelection = new Set([bookA.id, bookB.id]);
+    await env.api.exportShelf();
+    assert.ok(fs.existsSync(path.join(exportDir, '春风集 (5).epub')));
+    assert.ok(fs.existsSync(path.join(exportDir, '春风集 (6).epub')));
+    assert.equal(env.elements.get('caption').textContent, '批量导出完成');
 
     // Missing directory during export triggers recovery modal and supports one-time fallback download
     primaryHandle.deleted = true;
@@ -486,6 +513,25 @@ async function runTests() {
     assert.equal(env.downloads.length, 1);
     assert.equal(env.downloads[0].download, '春风集.epub');
     // Original saved handle in IDB was NOT wiped by one-time fallback
+    assert.equal((await env.api.exportFolderStore.status()).state, 'missing');
+
+    // Missing directory during batch export supports cancel (preserving shelfBatch) and ZIP fallback
+    await env.api.home();
+    env.api.shelfSelection = new Set([bookA.id]);
+    const batchCancelPromise = env.api.exportShelf();
+    await delay(20);
+    assert.equal(env.elements.get('caption').textContent, '默认导出文件夹不可用');
+    env.clickModalButton('webFolderCancel');
+    await batchCancelPromise;
+    assert.ok(env.api.getShelfBatch(), 'shelfBatch should be preserved when cancelling folder prompt');
+    assert.match(env.elements.get('dialogbody').innerHTML, /已取消写入默认导出文件夹/);
+
+    const batchFallbackPromise = env.api.writeBatch();
+    await delay(20);
+    assert.equal(env.elements.get('caption').textContent, '默认导出文件夹不可用');
+    env.clickModalButton('webFolderFallback');
+    await batchFallbackPromise;
+    assert.equal(env.downloads.at(-1).download, '书架批量导出.zip');
     assert.equal((await env.api.exportFolderStore.status()).state, 'missing');
 
     // Clear removes handle and restores normal browser/ZIP download

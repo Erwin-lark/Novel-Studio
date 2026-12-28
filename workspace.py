@@ -75,12 +75,15 @@ class Workspace:
             else:
                 reply(self.projects.create(read_body().get("title", "未命名作品")))
             return
+        if path == "/api/projects/export-status" and method == "POST":
+            reply(self.projects.export_statuses(read_body().get('ids')))
+            return
         if path == "/api/projects/export-batch" and method == "POST":
-            requested = read_body().get('ids')
-            results = self.projects.render_exports(requested)
+            body = read_body()
+            results = self.projects.render_exports(body.get('ids'), body.get('revisions'))
             successes = [item for item in results if not item['error']]
             if not successes:
-                reply(dict(results=[dict(id=item['id'], error=item['error']) for item in results], error="所选书籍均未能导出，请先逐本核对并确认版本。"), 400)
+                reply(dict(results=[dict(id=item['id'], error=item['error']) for item in results], error="所选书籍均未能导出，请查看各书的失败原因。"), 400)
                 return
             output = io.BytesIO()
             used = set()
@@ -93,6 +96,7 @@ class Workspace:
                         candidate = f"{stem} ({index}).epub"
                         index += 1
                     used.add(candidate.casefold())
+                    item['name'] = candidate
                     archive.writestr(candidate, item['data'])
             errors = [dict(id=item['id'], error=item['error']) for item in results if item['error']]
             reply(dict(data=output.getvalue().hex(), results=[dict(id=item['id'], name=item['name'], error=item['error']) for item in results], failures=errors))

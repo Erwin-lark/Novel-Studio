@@ -168,7 +168,7 @@ async function api(path, body, format = "json", signal) {
   {
     const failure = await response.json();
     const perBook = (failure.results || []).map((item) => item.error && `${item.id.slice(0, 8)}：${item.error}`).filter(Boolean);
-    throw Error([failure.error || "操作失败，请重试", ...perBook].join("\n"));
+    throw Object.assign(Error([failure.error || "操作失败，请重试", ...perBook].join("\n")), {results: failure.results});
   }
   return format === "blob" ? response.blob() : response.json();
 }
@@ -198,7 +198,8 @@ function modal(title, html, big = false) {
 }
 function dismiss() {
   if (!$("modal").open) return;
-  if (binding?.saving) return;
+  if (binding?.saving || shelfBatch?.writing) return;
+  shelfBatch = null;
   selectedLine = selection;
   if (binding) endBinding();
   if (transfer) endTransfer();
@@ -351,63 +352,216 @@ function chooseShelfAgent() {
   modal("选择一本书使用 Agent", `<label>目标书籍<select id="agentBook">${choices.join("")}</select></label>
     <div class="actions">${button("dismiss", "取消")}${button("startShelfAgent", "开始对话", "primary")}</div>`);
 }
-async function exportShelf() {
-  const ids = shelfBooks.filter((b) => shelfSelection.has(b.id)).map((b) => b.id);
+let shelfBatch;
+const nativeExport = window.webkit?.messageHandlers?.batchExport;
+
+async function exportShelf(ids = shelfBooks.filter(b => shelfSelection.has(b.id)).map(b => b.id)) {
   if (!ids.length) return;
-  if (ids.length > 100) throw Error("请选择 1 至 100 本书进行导出。");
-
-  let targetDir = await exportFolderStore.resolveWritableDirectoryOnClick();
-  if (targetDir.mode === "unavailable") {
-    const choice = await askWebUnavailableFolder(targetDir, { single: false });
-    if (choice === "cancel") return;
-    targetDir = choice === "fallback" ? { mode: "fallback" } : choice;
-  }
-
-  if (targetDir.mode === "directory") {
-    modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress max="${ids.length}" value="0"></progress><p class="muted">逐本生成 EPUB 并保存到「${esc(targetDir.name)}」，保留已确认版本与同名防覆盖保护。</p>`);
-    const prog = $("dialogbody").querySelector("progress");
-    const statusEl = $("dialogbody").querySelector('[role="status"]');
-    const failures = [];
-    const reserved = new Set();
-    let succeeded = 0;
-    let folderLost = false;
-    for (const [index, id] of ids.entries()) {
-      const bookTitle = books.find((b) => b.id === id)?.title || id;
-      if (statusEl) statusEl.textContent = `正在处理第 ${index + 1} / ${ids.length} 本：《${bookTitle}》…`;
-      try {
-        const projectDoc = await api("/projects/" + id);
-        const blob = await api(`/projects/${id}/export`, { revision: projectDoc.revision }, "blob");
-        const displayName =
-          (projectDoc.metadata?.title || bookTitle) +
-          (projectDoc.target_title ? " · " + projectDoc.target_title : "") +
-          (projectDoc.edition || "");
-        const safe = exportFolderStore.safeFileName(displayName + ".epub", id);
-        await exportFolderStore.writeWithoutReplacing(targetDir.handle, safe, blob, reserved);
-        succeeded += 1;
-      } catch (err) {
-        if (err?.name === "NotFoundError" || err?.name === "NotAllowedError") folderLost = true;
-        failures.push({ id, title: bookTitle, error: err.message || "导出失败。" });
-      }
-      if (prog) prog.value = index + 1;
-    }
-    if (succeeded === 0) {
-      modal("批量导出失败", `<p role="alert">${folderLost ? "默认导出文件夹不可用或权限已失效，未能写入任何文件。" : "所选书籍均未能导出，请先逐本核对并确认版本，再重试。"}</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(f.title)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "返回书架", "primary")}</div>`);
-      return;
-    }
-    modal("批量导出完成", `<p>已保存 ${succeeded} 本 EPUB 到「${esc(targetDir.name)}」，失败 ${failures.length} 本。同名文件已自动编号，未覆盖原文件。</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(f.title)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "完成", "primary")}</div>`);
-    return;
-  }
-
-  modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress></progress><p class="muted">逐本生成 EPUB，保留已确认版本；完成后显示成功数量与失败原因。</p>`);
+  if (!nativeExport && ids.length > 100) throw Error("每次最多导出 100 本书。");
+  const token = modal("批量导出", '<p role="status">正在检查所选书籍的版本…</p>');
+  const items = ids.map(id => ({id, title: books.find(b => b.id === id)?.title || id}));
+  shelfBatch = {items};
   try {
-    const result = await api("/projects/export-batch", {ids});
-    const bytes = Uint8Array.from(result.data.match(/.{1,2}/g) || [], (v) => parseInt(v, 16));
-    const url = URL.createObjectURL(new Blob([bytes], {type: "application/zip"}));
-    const a = document.createElement("a"); a.href = url; a.download = "书架批量导出.zip"; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    const failures = result.failures || [];
-    modal("批量导出完成", `<p>成功 ${ids.length - failures.length} 本，失败 ${failures.length} 本。ZIP 中每本书都是独立 EPUB。</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(books.find((b) => b.id === f.id)?.title || f.id)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "完成", "primary")}</div>`);
-  } catch (e) { modal("批量导出失败", `<p role="alert">${esc(e.message)}</p><p>请先对所选书籍逐本核对并确认版本，再重试。</p><div class="actions">${button("dismiss", "返回书架", "primary")}</div>`); }
+    await refreshBatch(items);
+    if (token !== dialogVersion) return;
+    if (items.every(b => b.export_status === "ready")) return writeBatch();
+    showBatch();
+  } catch (e) {
+    if (token === dialogVersion) showBatch(e.message);
+  }
+}
+
+async function refreshBatch(items) {
+  const selected = items.filter(b => !b.saved);
+  const latest = await api("/projects/export-status", {ids: selected.map(b => b.id)});
+  const byId = new Map(latest.map(book => [book.id, book]));
+  for (const item of selected) {
+    const book = byId.get(item.id);
+    if (!book || book.error) {
+      item.export_status = null;
+      item.error = book?.error || "未收到版本信息，请重新检查。";
+    } else {
+      if (!item.export_status) item.error = "";
+      Object.assign(item, book);
+    }
+  }
+}
+
+function showBatch(message = "") {
+  const {items} = shelfBatch;
+  const remaining = items.filter(b => !b.saved);
+  const doneItems = items.filter(b => b.saved);
+  const done = doneItems.length;
+  const savedDir = doneItems.find(b => b.savedDir)?.savedDir;
+  const ready = remaining.filter(b => b.export_status === "ready");
+  const retry = ready.some(b => b.error);
+  const unreadable = remaining.filter(b => !b.export_status);
+  const pending = remaining.filter(b => b.export_status && b.export_status !== "ready");
+  const summary = [
+    done && (nativeExport ? `已保存 ${done} 本 EPUB` : savedDir ? `已保存 ${done} 本 EPUB 到「${esc(savedDir)}」` : `已生成 ${done} 本 EPUB，请在浏览器下载中查看 ZIP`),
+    ready.length && `${retry ? "可重试" : "可导出"} ${ready.length} 本`,
+    pending.length && `待核对 ${pending.length} 本`,
+    unreadable.length && `无法读取 ${unreadable.length} 本`,
+  ].filter(Boolean).join(" · ");
+  const reason = {ready: "已确认", changed: "确认后书稿有改动，需重新核对", pending: "当前版本尚未确认"};
+  const rows = items.map((book, index) => {
+    const {id, title, revision, export_status: status, saved, savedDir: dir, error} = book;
+    const review = !saved && status && status !== "ready";
+    return `<li class="batchBook"><div><strong>${esc(title)}</strong>
+      <small>${esc(book.author || "未填写作者")} · ${esc(id.slice(0, 8))}${revision === undefined ? "" : ` · 修订版 ${revision}`}</small>
+      ${saved ? `<span class="success">${nativeExport || dir ? "已保存" : "已生成"} · ${esc(saved)}</span>` : reason[status] || ""}
+      ${error ? `<span class="danger">${esc(error)}</span>` : ""}</div>
+      ${review ? `<button class="border" data-do="batchReview" data-index="${index}" aria-label="核对《${esc(title)}》">核对</button>` : ""}</li>`;
+  });
+  let title = "批量导出";
+  if (!remaining.length) title = "批量导出完成";
+  else if (remaining.some(b => b.error)) title = done ? "部分导出成功" : "批量导出未完成";
+  modal(title, `<p role="status">${summary}</p>
+    ${message ? `<p role="alert">${esc(message)}</p>` : ""}
+    ${pending.length ? '<p class="muted">核对每本书的目录、来源和检查结果，再确认当前版本。采集时的校对仅用于加入书稿。</p>' : ""}
+    <ul class="batchBooks">${rows.join("")}</ul>
+    <div class="actions">${button("dismiss", "返回书架")}
+      ${unreadable.length ? button("batchRefresh", "重新检查") : ""}
+      ${ready.length ? button("batchWrite", `${retry ? "重试导出" : pending.length ? "先导出已确认的" : "导出"} ${ready.length} 本`, "primary") : ""}
+    </div>`);
+}
+
+async function reviewBatchBook(item) {
+  const token = modal("核对书稿", '<p role="status">正在核对目录、引用和资源…</p>');
+  const path = "/projects/" + item.id;
+  try {
+    const [book, report] = await Promise.all([api(path), api(path + "/report")]);
+    if (token !== dialogVersion) return;
+    if (book.revision !== report.revision) throw Error("书稿已更新，请重新核对。");
+    item.revision = report.revision;
+    item.title = book.metadata.title + (book.target_title ? " · " + book.target_title : "") + (book.edition || "");
+    item.author = book.metadata.author;
+    const next = shelfBatch.items.find(b => b !== item && !b.saved && b.export_status && b.export_status !== "ready");
+    const jump = (id, label) => `<button class="jump" data-do="batchPreview" data-id="${esc(id)}">${esc(label)} ${icon("eye")}</button>`;
+    modal(`核对书稿 · ${shelfBatch.items.indexOf(item) + 1} / ${shelfBatch.items.length}`, reviewReport(book, report, jump, item) + `
+      <iframe id="batchPage" title="章节预览" sandbox hidden></iframe>
+      <div class="actions">${button("batchList", "返回清单")}
+       ${report.errors.length ? button("batchEdit", "打开书稿修正", "primary") : button("batchConfirm", next ? "确认本版，核对下一本" : "确认本版，返回清单", "primary")}</div>`);
+    shelfBatch.current = {item, revision: report.revision, next};
+  } catch (e) {
+    if (token !== dialogVersion) return;
+    item.error = e.message;
+    showBatch();
+  }
+}
+
+async function confirmBatchBook() {
+  const {item, revision, next} = shelfBatch.current;
+  const token = dialogVersion;
+  try {
+    const book = await api("/projects/" + item.id + "/confirm", {revision});
+    if (token !== dialogVersion) return;
+    if (book.confirmed_revision !== revision) throw Error("当前版本未确认，请重新核对。");
+    Object.assign(item, {revision, export_status: "ready", error: ""});
+    if (next) return reviewBatchBook(next);
+  } catch (e) {
+    if (token !== dialogVersion) return;
+    item.error = e.message;
+    return recheckBatch([item]);
+  }
+  showBatch();
+}
+
+async function downloadBatch(items) {
+  const ids = items.map(b => b.id);
+  const revisions = Object.fromEntries(items.map(b => [b.id, b.revision]));
+  const result = await api("/projects/export-batch", {ids, revisions});
+  const bytes = new Uint8Array(result.data.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(result.data.slice(i * 2, i * 2 + 2), 16);
+  saveBlob(new Blob([bytes], {type: "application/zip"}), "书架批量导出.zip");
+  return result.results;
+}
+
+async function writeBatchToDirectory(items, targetDir) {
+  const reserved = new Set();
+  const results = [];
+  const prog = $("dialogbody").querySelector("progress");
+  const statusEl = $("dialogbody").querySelector('[role="status"]');
+  if (prog) {
+    prog.max = items.length;
+    prog.value = 0;
+  }
+  for (const [index, item] of items.entries()) {
+    if (statusEl) {
+      statusEl.textContent = `正在导出第 ${index + 1} / ${items.length} 本：《${item.title}》…`;
+    }
+    try {
+      const blob = await api(`/projects/${item.id}/export`, {revision: item.revision}, "blob");
+      const safe = exportFolderStore.safeFileName((item.title || item.id) + ".epub", item.id);
+      const savedName = await exportFolderStore.writeWithoutReplacing(targetDir.handle, safe, blob, reserved);
+      results.push({id: item.id, name: savedName, dir: targetDir.name});
+    } catch (err) {
+      const msg = (err?.name === "NotFoundError" || err?.name === "NotAllowedError")
+        ? "默认导出文件夹不可用或权限已失效，请重新授权或改用 ZIP 下载。"
+        : (err.message || "导出失败。");
+      results.push({id: item.id, error: msg});
+    }
+    if (prog) prog.value = index + 1;
+  }
+  return results;
+}
+
+async function writeBatch() {
+  const batch = shelfBatch;
+  const ready = batch.items.filter(b => !b.saved && b.export_status === "ready");
+  if (!ready.length || batch.writing) return;
+  let targetDir = {mode: "fallback"};
+  if (!nativeExport) {
+    targetDir = await exportFolderStore.resolveWritableDirectoryOnClick();
+    if (targetDir.mode === "unavailable") {
+      const choice = await askWebUnavailableFolder(targetDir, {single: false});
+      if (shelfBatch !== batch) shelfBatch = batch;
+      if (choice === "cancel") {
+        return showBatch("已取消写入默认导出文件夹。可重新授权、选择文件夹或改用 ZIP 下载。");
+      }
+      targetDir = choice === "fallback" ? {mode: "fallback"} : choice;
+    }
+  }
+  batch.writing = true;
+  modal("批量导出", `<p role="status">正在导出 ${ready.length} 本书…</p><progress aria-label="导出进度"></progress>`);
+  actionEl("dismiss").disabled = true;
+  let results;
+  try {
+    results = nativeExport
+      ? await nativeExport.postMessage(ready.map(({id, revision}) => ({id, revision})))
+      : targetDir.mode === "directory"
+        ? await writeBatchToDirectory(ready, targetDir)
+        : await downloadBatch(ready);
+  } catch (e) {
+    results = e.results || ready.map(b => ({id: b.id, error: e.message}));
+  } finally {
+    batch.writing = false;
+    actionEl("dismiss").disabled = false;
+  }
+  if (!results) return showBatch("已取消选择文件夹。可重新选择保存位置。");
+  for (const item of ready) {
+    const result = results.find(r => r.id === item.id);
+    if (result?.name && !result.error) {
+      item.saved = result.name;
+      item.savedDir = result.dir || "";
+      item.error = "";
+    } else {
+      item.error = result?.error || "未收到导出结果。";
+    }
+  }
+  const failed = ready.filter(b => b.error);
+  if (failed.length) return recheckBatch(failed);
+  showBatch();
+}
+
+async function recheckBatch(items) {
+  const token = dialogVersion;
+  try {
+    await refreshBatch(items);
+    if (token === dialogVersion) showBatch();
+  } catch (e) {
+    if (token === dialogVersion) showBatch(e.message);
+  }
 }
 function shelfLabel(b) {
   return `${esc(b.title)} <small>${esc(b.author || "未填写作者")} · ${b.chapters} 章 · ${esc(b.id.slice(0, 8))}</small>`;
@@ -1999,17 +2153,28 @@ async function review() {
   if (r.revision !== state.revision) throw Error("书稿已更新，请重新打开。");
   const jump = (id, title) =>
     `<button class="jump" data-do="jump" data-id="${esc(id)}">${esc(title)} ${icon("right")}</button>`;
+  modal(
+    "核对与导出",
+    reviewReport(state, r, jump) + `
+    <p class="muted">仅导出当前核对的版本。项目备份含来源和修改，TXT 只含文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
+  );
+}
+
+function reviewReport(book, r, jump, item) {
+  const entries = [];
   function contents(nodes, included = true) {
-    const entries = nodes.map(n => {
+    const rows = nodes.map(n => {
+      entries.push(n);
       const active = included && n.included;
       const label = jump(n.id, (active ? "" : "已排除 · ") + n.title);
       return `<li>${label}${n.children.length ? contents(n.children, active) : ""}</li>`;
     });
-    return "<ol>" + entries.join("") + "</ol>";
+    return "<ol>" + rows.join("") + "</ol>";
   }
+  const outline = contents(book.tree);
   const notes = [
     ...r.warnings.map((w) => {
-      const n = flattened.find((e) => w.includes(e.title));
+      const n = entries.find((e) => w.includes(e.title));
       return n ? jump(n.id, w) : esc(w);
     }),
     ...r.excluded.map((n) => jump(n.id, "已排除 · " + n.title)),
@@ -2018,12 +2183,10 @@ async function review() {
         "可能重复" + group.map((n) => jump(n.node_id, n.title)).join(""),
     ),
   ];
-  modal(
-    "核对与导出",
-    `<h3>${esc(state.metadata.title)}</h3><p class="muted">修订版 ${r.revision}</p><div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<details><summary>收录来源 · ${r.sources.length} 份</summary>${r.sources.map(s => `<p>${esc(s.filename)} · 纳入 ${s.included} / ${s.total} 段，排除 ${s.excluded} 段</p>`).join("")}</details>
-    <details><summary>核对完整目录</summary>${contents(state.tree)}</details>
-    <p class="muted">仅导出当前核对的版本。项目备份含来源和修改，TXT 只含文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
-  );
+  return `<h3>${esc(item?.title || book.metadata.title)}</h3>
+    <p class="muted">${item ? `${esc(item.author || "未填写作者")} · ${esc(item.id.slice(0, 8))} · ` : ""}修订版 ${r.revision}</p>
+    <div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<details><summary>收录来源 · ${r.sources.length} 份</summary>${r.sources.map(s => `<p>${esc(s.filename)} · 纳入 ${s.included} / ${s.total} 段，排除 ${s.excluded} 段</p>`).join("")}</details>
+    <details><summary>核对完整目录</summary>${outline}</details>`;
 }
 
 const exportFolderStore = (() => {
@@ -2600,7 +2763,24 @@ const actions = {
     shelfAnchor = null;
     updateCount();
   },
-  shelfExport: exportShelf,
+  shelfExport: () => exportShelf(),
+  batchList: () => showBatch(),
+  batchRefresh: () => recheckBatch(shelfBatch.items),
+  batchReview: b => reviewBatchBook(shelfBatch.items[b.dataset.index]),
+  batchConfirm: confirmBatchBook,
+  batchWrite: writeBatch,
+  batchEdit: async () => {
+    const token = dialogVersion;
+    const book = await api("/projects/" + shelfBatch.current.item.id);
+    if (token === dialogVersion) await open(book);
+  },
+  batchPreview: b => {
+    const {item, revision} = shelfBatch.current;
+    const frame = $("batchPage");
+    frame.src = `${base}/api/projects/${item.id}/preview?node=${encodeURIComponent(b.dataset.id)}&r=${revision}`;
+    frame.hidden = false;
+    frame.scrollIntoView({block: "nearest"});
+  },
   shelfDelete: () => {
     pendingShelfDelete = books.filter((b) => shelfSelection.has(b.id));
     modal(
@@ -2892,6 +3072,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-do]");
   if (!b || b.disabled) return;
   e.preventDefault();
+  if (b.dataset.do === "batchConfirm" && e.detail > 1) return;
   if (b.dataset.do === "resend") {
     sendMessage().catch(error);
     return;

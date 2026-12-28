@@ -286,7 +286,6 @@ private final class BookHeader: NSTableHeaderView {
     }
     func selectVisibleResults() { table.selectRowIndexes(IndexSet(rows.indices), byExtendingSelection: false) }
     func clearSelectionNow() { table.deselectAll(nil) }
-    func titleForBook(_ id: String) -> String { books.first { $0.id == id }?.title ?? id }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
