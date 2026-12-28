@@ -128,6 +128,7 @@ def restoration_points(original, current, records):
     """Match each gap in the imported paragraphs, accounting for previous restorations."""
     expected = list(original)
     offset = 0
+    restored_chars = Counter()
     anchors = {}
     for item in records:
         if item['after'] is None:
@@ -136,10 +137,17 @@ def restoration_points(original, current, records):
         index = item['after'] + offset
         if index >= len(expected) or (item['inline'] and index == 0):
             continue
+        position = None
+        if item['inline']:
+            position = item.get('offset', len(original[item['after']])) + restored_chars[index]
+            if position > len(expected[index]):
+                continue
         if not item['restored']:
-            anchors[item['id']] = index
+            anchors[item['id']] = (index, position)
         elif item['inline']:
-            expected[index] += item['text']
+            value = expected[index]
+            expected[index] = value[:position] + item['text'] + value[position:]
+            restored_chars[index] += len(item['text'])
         else:
             expected.insert(index + 1, item['text'])
             offset += 1
@@ -155,7 +163,7 @@ def restoration_points(original, current, records):
     for index, pair in enumerate(live):
         unique[pair] = None if pair in unique else index
     counts = Counter(old)
-    return {key: unique[old[at]] for key, at in anchors.items()
+    return {key: (unique[old[at]], position) for key, (at, position) in anchors.items()
             if counts[old[at]] == 1 and unique.get(old[at]) is not None}
 
 

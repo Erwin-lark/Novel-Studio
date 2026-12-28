@@ -48,7 +48,15 @@ def capture_review(core, run_dir, metadata, chapters, **kwargs):
                     if item['after'] is not None:
                         item['after'] += offset
                     combined.append(item)
-                offset += sum(bool(line.strip()) for line in body.splitlines())
+                # Each author-note group also renders a label paragraph in the XHTML.
+                in_note = False
+                for line in body.splitlines():
+                    note = line.startswith((core.AUTHOR_NOTE_HEAD_PREFIX, core.AUTHOR_NOTE_TAIL_PREFIX))
+                    if note and not in_note:
+                        offset += 1
+                    if line.strip():
+                        offset += 1
+                    in_note = note
             removed[first:end] = [combined]
         else:
             index = operation.position - 1

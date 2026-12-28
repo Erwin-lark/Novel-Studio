@@ -836,14 +836,13 @@ class Projects:
                 anchors = editing.restoration_points(original, current, items) if len(pieces) == 1 else {}
                 changes = []
                 for item in selected:
-                    at = anchors.get(item['id'])
                     if placement is not None:
                         at = placement.get('line')
                         if type(at) != int or not 0 <= at < len(rows):
                             raise BookError('请选择本章的插入位置。')
                         offset = placement.get('offset')
-                    elif at is not None:
-                        offset = len(current[at]) if item['inline'] else None
+                    elif item['id'] in anchors:
+                        at, offset = anchors[item['id']]
                     elif len(records) > 1:
                         pending.append(item['id'])
                         continue

@@ -331,6 +331,30 @@ class CleanupHistoryTests(unittest.TestCase):
         self.projects.undo(self.pid, 3, redo=True)
         self.assertEqual(self.history(), after)
 
+    def test_repeated_lines_and_inline_fragments_can_be_restored_out_of_order(self):
+        pieces = [' 所有跟帖：甲', ' [广告服务]乙', ' 所有跟帖：甲']
+        repeated = '雾中的回声。'
+        page = TWO.replace('<p>', f'<p>{repeated}</p><p>{repeated}</p><p>')
+        page = page.replace('</p></article>', ''.join(pieces) + '</p></article>')
+        extra = dict(self.job, id='e' * 32)
+        with mock.patch(__name__ + '.TWO', page):
+            prepare_run(self.jobs.directory(extra['id']) / extra['run'])
+        self.jobs.save(extra)
+        self.projects.collect(self.pid, 1, self.jobs, extra['id'], 1)
+        chapter = self.history()[-1]
+        body = self.text(chapter['id'])
+        self.assertEqual([r['text'] for r in chapter['items']], [repeated, *pieces])
+        duplicate, first, middle, last = [r['id'] for r in chapter['items']]
+        self.projects.restore_cleanup(self.pid, 2, self.jobs, [last, first])
+        self.assertEqual(self.text(chapter['id']), body + pieces[0] + pieces[2])
+        self.projects.restore_cleanup(self.pid, 3, self.jobs, [middle, duplicate])
+        restored = body.replace(repeated, repeated + '\n' + repeated) + ''.join(pieces)
+        self.assertEqual(self.text(chapter['id']), restored)
+        self.projects.undo(self.pid, 4)
+        self.assertEqual(self.text(chapter['id']), body + pieces[0] + pieces[2])
+        self.projects.undo(self.pid, 5, redo=True)
+        self.assertEqual(self.text(chapter['id']), restored)
+
     def test_bulk_restore_partial_success_and_atomic_undo(self):
         a, b = self.history()
         nav, first, second = [r['id'] for r in a['items']]

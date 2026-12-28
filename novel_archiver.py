@@ -1289,6 +1289,7 @@ def analyze_clean_text(
             continue
         source_nonempty_position += 1
         if line == last:
+            record_cleanup(html.unescape(raw_line).strip(), "相邻重复行")
             continue
         # Cool18 repeats upload metadata before the story. Restrict these
         # deliberately narrow rules to the opening region so a similarly
@@ -1315,12 +1316,24 @@ def analyze_clean_text(
             removed = line[terminal.start():].strip()
             if removed:
                 original = html.unescape(raw_line).strip()
-                start = TERMINAL_NOISE_RE.search(original)
-                if start:
-                    removed = original[start.start():]
+                boundary = TERMINAL_NOISE_RE.search(original)
+                if boundary:
+                    start = boundary.start()
                     if prefix:
-                        removed = original[len(original[:start.start()].rstrip()):]
-                record_cleanup(removed, cleanup_reason(removed, terminal=True), inline=bool(prefix))
+                        start = len(original[:start].rstrip())
+                    removed = original[start:]
+                # A paragraph can end with several independent footer controls. Keep
+                # the space preceding each control with that fragment for restoration.
+                reason = cleanup_reason(removed, terminal=True)
+                if prefix:
+                    start = 0
+                    for match in TERMINAL_NOISE_RE.finditer(removed):
+                        fragment = removed[start:match.start()].rstrip()
+                        if fragment:
+                            record_cleanup(fragment, reason, inline=True)
+                            start += len(fragment)
+                    removed = removed[start:]
+                record_cleanup(removed, reason, inline=bool(prefix))
             break
         # Exclude obvious page chrome while retaining ordinary novel prose.
         if DROP_LINE_RE.fullmatch(line) or ALICESW_INFO_LINE_RE.fullmatch(line):
@@ -3687,16 +3700,21 @@ def apply_cleanup_decisions(
                 continue
             key = marker.group("key")
             candidate = lookup.get(key)
+            inline = bool(marker['inline'])
+            if inline and paragraphs:
+                while not output[-1].strip():
+                    output.pop()
             if candidate and choices.get(key, "删除") == "保留":
-                if marker['inline'] and paragraphs:
-                    while not output[-1].strip():
-                        output.pop()
+                if inline and paragraphs:
                     output[-1] += candidate.text
                 else:
                     output.append(candidate.text)
                     paragraphs += 1
             elif candidate and removed is not None:
-                removed[-1].append(dict(key=key, after=paragraphs, inline=bool(marker['inline'])))
+                record = dict(key=key, after=paragraphs, inline=inline)
+                if inline and paragraphs:
+                    record['offset'] = len(output[-1])
+                removed[-1].append(record)
         revised.append((title, "\n".join(output).strip()))
     return revised
 
