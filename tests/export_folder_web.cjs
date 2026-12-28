@@ -318,10 +318,9 @@ function loadAppContext({ baseUrl, cookie, idbBacking, pickerImpl, secure = true
       open,
       home,
       download,
+      review,
       exportShelf,
       writeBatch,
-      reviewBatchBook,
-      confirmBatchBook,
       getShelfBatch() { return shelfBatch; },
       get shelfSelection() { return shelfSelection; },
       set shelfSelection(v) { shelfSelection = v; },
@@ -464,43 +463,49 @@ async function runTests() {
     assert.equal(fs.readFileSync(firstEpub).slice(0, 2).toString(), 'PK');
     assert.match(fs.readFileSync(firstTxt, 'utf8'), /第一本书的正文内容/);
 
-    // Batch shelf export directly into authorized directory (with confirmed + unconfirmed book)
+    // Batch shelf export directly into authorized directory without any confirmation gate
     await env.api.home();
     const bookB = await env.api.api('/import?name=' + encodeURIComponent('春风集.txt'),
       new File(['第一章 再版\n这是第二本书的正文内容。'], '春风集.txt'));
-    await env.api.api(`/projects/${bookB.id}/confirm`, { revision: bookB.revision });
     const unconfirmed = await env.api.api('/import?name=' + encodeURIComponent('未确认.txt'),
-      new File(['第一章 草稿\n尚未核对确认。'], '未确认.txt'));
+      new File(['第一章 草稿\n无需核对直接导出。'], '未确认.txt'));
+    const edited = await env.api.api(`/projects/${unconfirmed.id}/edit`, {
+      revision: unconfirmed.revision,
+      operations: [{ op: 'metadata', values: { author: '作者乙' } }],
+    });
+    await env.api.api(`/projects/${unconfirmed.id}/undo`, { revision: edited.revision });
     await env.api.home();
     env.api.shelfSelection = new Set([bookA.id, bookB.id, unconfirmed.id]);
     await env.api.exportShelf();
-    // Mixed batch pauses on the review modal before exporting
-    assert.match(env.elements.get('dialogbody').innerHTML, /可导出 2 本 · 待核对 1 本/);
-    assert.ok(!fs.existsSync(path.join(exportDir, '春风集 (3).epub')));
-
-    // Exporting already-confirmed books first writes directly to the authorized folder
-    await env.api.writeBatch();
     assert.ok(fs.existsSync(path.join(exportDir, '春风集 (3).epub')));
     assert.ok(fs.existsSync(path.join(exportDir, '春风集 (4).epub')));
-    assert.match(env.elements.get('dialogbody').innerHTML, /已保存 2 本 EPUB/);
-    assert.match(env.elements.get('dialogbody').innerHTML, /待核对 1 本/);
-
-    // Review & confirm the remaining pending book from the batch modal, then export only it
-    const pendingItem = env.api.getShelfBatch().items.find((b) => b.id === unconfirmed.id);
-    await env.api.reviewBatchBook(pendingItem);
-    await env.api.confirmBatchBook();
-    await env.api.writeBatch();
     assert.ok(fs.existsSync(path.join(exportDir, '未确认.epub')));
-    assert.ok(!fs.existsSync(path.join(exportDir, '春风集 (5).epub')));
     assert.equal(env.elements.get('caption').textContent, '批量导出完成');
     assert.match(env.elements.get('dialogbody').innerHTML, /已保存 3 本 EPUB/);
 
-    // When all selected books are already confirmed, exportShelf writes immediately
-    env.api.shelfSelection = new Set([bookA.id, bookB.id]);
+    // Partial failure with an empty book writes valid items and retries only the failed item
+    const emptyBook = await env.api.api('/projects', { title: '空书测试' });
+    await env.api.home();
+    env.api.shelfSelection = new Set([bookA.id, emptyBook.id]);
     await env.api.exportShelf();
     assert.ok(fs.existsSync(path.join(exportDir, '春风集 (5).epub')));
-    assert.ok(fs.existsSync(path.join(exportDir, '春风集 (6).epub')));
+    assert.equal(env.elements.get('caption').textContent, '部分导出成功');
+    assert.match(env.elements.get('dialogbody').innerHTML, /已保存 1 本 EPUB/);
+    assert.match(env.elements.get('dialogbody').innerHTML, /可重试 1 本/);
+    const latestEmpty = await env.api.api('/projects/' + emptyBook.id);
+    await env.api.api(`/projects/${emptyBook.id}/upload?mode=source&name=${encodeURIComponent('补章.txt')}&revision=${latestEmpty.revision}`,
+      new File(['第一章 补章\n现在可以导出。'], '补章.txt'));
+    await env.api.writeBatch();
+    assert.ok(fs.existsSync(path.join(exportDir, '空书测试.epub')));
     assert.equal(env.elements.get('caption').textContent, '批量导出完成');
+    assert.match(env.elements.get('dialogbody').innerHTML, /已保存 2 本 EPUB/);
+
+    // Editor review() opens direct export dialog with optional report
+    await env.api.open(await env.api.api('/projects/' + bookA.id));
+    await env.api.review();
+    assert.equal(env.elements.get('caption').textContent, '导出');
+    assert.match(env.elements.get('dialogbody').innerHTML, /检查报告（可选参考）/);
+    assert.doesNotMatch(env.elements.get('dialogbody').innerHTML, /确认并导出/);
 
     // Missing directory during export triggers recovery modal and supports one-time fallback download
     primaryHandle.deleted = true;

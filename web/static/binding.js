@@ -167,7 +167,7 @@ async function confirmBinding(b) {
   actionEl("dismiss", $("modal")).disabled = true;
   try {
     b.result = await api(transferPath("confirm", b.batch), {review: b.review});
-    modal("合订本已保存", `<h3>${esc(b.result.title)}</h3><p>已添加到「我的书架」。打开新书后，选择「核对与导出」保存 EPUB。</p>
+    modal("合订本已保存", `<h3>${esc(b.result.title)}</h3><p>已添加到「我的书架」。打开新书后，点击「导出」即可保存 EPUB。</p>
       <div class="actions">${button("dismiss", "返回书架")}${button("bindOpen", "打开合订本", "primary")}</div>`);
   } catch (err) {
     modal("保存结果待核对", '<p role="alert">' + esc(err.message) + '</p><p>可在当前窗口重试，或返回书架查看结果。</p><div class="actions">' +

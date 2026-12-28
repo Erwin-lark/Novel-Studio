@@ -278,8 +278,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(self.book['tree'][0]['children'][1]['id'], self.ids[2])
         self.apply(self.ask(dict(op='export')))
         self.assertTrue(self.book['review'])
-        with self.assertRaises(BookError):
-            self.store.export(self.pid, self.book['revision'])
+        exported, _ = self.store.export(self.pid, self.book['revision'])
+        self.assertTrue(exported.startswith(b'PK'))
 
     def test_rejects_untrusted_operations_and_stale_confirmations(self):
         before = documents(self.render())

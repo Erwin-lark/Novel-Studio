@@ -396,75 +396,28 @@ function showBatch(message = "") {
   const ready = remaining.filter(b => b.export_status === "ready");
   const retry = ready.some(b => b.error);
   const unreadable = remaining.filter(b => !b.export_status);
-  const pending = remaining.filter(b => b.export_status && b.export_status !== "ready");
   const summary = [
     done && (nativeExport ? `已保存 ${done} 本 EPUB` : savedDir ? `已保存 ${done} 本 EPUB 到「${esc(savedDir)}」` : `已生成 ${done} 本 EPUB，请在浏览器下载中查看 ZIP`),
     ready.length && `${retry ? "可重试" : "可导出"} ${ready.length} 本`,
-    pending.length && `待核对 ${pending.length} 本`,
     unreadable.length && `无法读取 ${unreadable.length} 本`,
   ].filter(Boolean).join(" · ");
-  const reason = {ready: "已确认", changed: "确认后书稿有改动，需重新核对", pending: "当前版本尚未确认"};
-  const rows = items.map((book, index) => {
+  const rows = items.map((book) => {
     const {id, title, revision, export_status: status, saved, savedDir: dir, error} = book;
-    const review = !saved && status && status !== "ready";
     return `<li class="batchBook"><div><strong>${esc(title)}</strong>
       <small>${esc(book.author || "未填写作者")} · ${esc(id.slice(0, 8))}${revision === undefined ? "" : ` · 修订版 ${revision}`}</small>
-      ${saved ? `<span class="success">${nativeExport || dir ? "已保存" : "已生成"} · ${esc(saved)}</span>` : reason[status] || ""}
-      ${error ? `<span class="danger">${esc(error)}</span>` : ""}</div>
-      ${review ? `<button class="border" data-do="batchReview" data-index="${index}" aria-label="核对《${esc(title)}》">核对</button>` : ""}</li>`;
+      ${saved ? `<span class="success">${nativeExport || dir ? "已保存" : "已生成"} · ${esc(saved)}</span>` : (!error && status ? "待导出" : "")}
+      ${error ? `<span class="danger">${esc(error)}</span>` : ""}</div></li>`;
   });
   let title = "批量导出";
   if (!remaining.length) title = "批量导出完成";
   else if (remaining.some(b => b.error)) title = done ? "部分导出成功" : "批量导出未完成";
   modal(title, `<p role="status">${summary}</p>
     ${message ? `<p role="alert">${esc(message)}</p>` : ""}
-    ${pending.length ? '<p class="muted">核对每本书的目录、来源和检查结果，再确认当前版本。采集时的校对仅用于加入书稿。</p>' : ""}
     <ul class="batchBooks">${rows.join("")}</ul>
     <div class="actions">${button("dismiss", "返回书架")}
       ${unreadable.length ? button("batchRefresh", "重新检查") : ""}
-      ${ready.length ? button("batchWrite", `${retry ? "重试导出" : pending.length ? "先导出已确认的" : "导出"} ${ready.length} 本`, "primary") : ""}
+      ${ready.length ? button("batchWrite", `${retry ? "重试导出" : "导出"} ${ready.length} 本`, "primary") : ""}
     </div>`);
-}
-
-async function reviewBatchBook(item) {
-  const token = modal("核对书稿", '<p role="status">正在核对目录、引用和资源…</p>');
-  const path = "/projects/" + item.id;
-  try {
-    const [book, report] = await Promise.all([api(path), api(path + "/report")]);
-    if (token !== dialogVersion) return;
-    if (book.revision !== report.revision) throw Error("书稿已更新，请重新核对。");
-    item.revision = report.revision;
-    item.title = book.metadata.title + (book.target_title ? " · " + book.target_title : "") + (book.edition || "");
-    item.author = book.metadata.author;
-    const next = shelfBatch.items.find(b => b !== item && !b.saved && b.export_status && b.export_status !== "ready");
-    const jump = (id, label) => `<button class="jump" data-do="batchPreview" data-id="${esc(id)}">${esc(label)} ${icon("eye")}</button>`;
-    modal(`核对书稿 · ${shelfBatch.items.indexOf(item) + 1} / ${shelfBatch.items.length}`, reviewReport(book, report, jump, item) + `
-      <iframe id="batchPage" title="章节预览" sandbox hidden></iframe>
-      <div class="actions">${button("batchList", "返回清单")}
-       ${report.errors.length ? button("batchEdit", "打开书稿修正", "primary") : button("batchConfirm", next ? "确认本版，核对下一本" : "确认本版，返回清单", "primary")}</div>`);
-    shelfBatch.current = {item, revision: report.revision, next};
-  } catch (e) {
-    if (token !== dialogVersion) return;
-    item.error = e.message;
-    showBatch();
-  }
-}
-
-async function confirmBatchBook() {
-  const {item, revision, next} = shelfBatch.current;
-  const token = dialogVersion;
-  try {
-    const book = await api("/projects/" + item.id + "/confirm", {revision});
-    if (token !== dialogVersion) return;
-    if (book.confirmed_revision !== revision) throw Error("当前版本未确认，请重新核对。");
-    Object.assign(item, {revision, export_status: "ready", error: ""});
-    if (next) return reviewBatchBook(next);
-  } catch (e) {
-    if (token !== dialogVersion) return;
-    item.error = e.message;
-    return recheckBatch([item]);
-  }
-  showBatch();
 }
 
 async function downloadBatch(items) {
@@ -526,20 +479,25 @@ async function writeBatch() {
   modal("批量导出", `<p role="status">正在导出 ${ready.length} 本书…</p><progress aria-label="导出进度"></progress>`);
   actionEl("dismiss").disabled = true;
   let results;
+  let targets = ready;
   try {
-    results = nativeExport
-      ? await nativeExport.postMessage(ready.map(({id, revision}) => ({id, revision})))
+    if (ready.some(b => b.error)) {
+      await refreshBatch(ready);
+      targets = ready.filter(b => b.export_status === "ready");
+    }
+    results = !targets.length ? [] : nativeExport
+      ? await nativeExport.postMessage(targets.map(({id, revision}) => ({id, revision})))
       : targetDir.mode === "directory"
-        ? await writeBatchToDirectory(ready, targetDir)
-        : await downloadBatch(ready);
+        ? await writeBatchToDirectory(targets, targetDir)
+        : await downloadBatch(targets);
   } catch (e) {
-    results = e.results || ready.map(b => ({id: b.id, error: e.message}));
+    results = e.results || targets.map(b => ({id: b.id, error: e.message}));
   } finally {
     batch.writing = false;
     actionEl("dismiss").disabled = false;
   }
   if (!results) return showBatch("已取消选择文件夹。可重新选择保存位置。");
-  for (const item of ready) {
+  for (const item of targets) {
     const result = results.find(r => r.id === item.id);
     if (result?.name && !result.error) {
       item.saved = result.name;
@@ -2147,20 +2105,39 @@ async function jobAction(task) {
 }
 async function review() {
   await save();
-  const token = modal("核对与导出", "正在核对目录、引用和资源…");
-  const r = await api(project("report"));
-  if (token !== dialogVersion) return;
-  if (r.revision !== state.revision) throw Error("书稿已更新，请重新打开。");
-  const jump = (id, title) =>
-    `<button class="jump" data-do="jump" data-id="${esc(id)}">${esc(title)} ${icon("right")}</button>`;
-  modal(
-    "核对与导出",
-    reviewReport(state, r, jump) + `
-    <p class="muted">仅导出当前核对的版本。项目备份含来源和修改，TXT 只含文字。</p><div class="actions">${button("backup", "项目备份")}${!r.errors.length ? button("txt", "确认并导出 TXT") + button("epub", "确认并导出 EPUB", "primary") : button("dismiss", "返回修正", "primary")}</div>`,
+  const title = state.metadata.title;
+  const revision = state.revision;
+  const count = chapters().length;
+  const token = modal(
+    "导出",
+    `<h3>${esc(title)}</h3>
+    <p class="muted">修订版 ${revision} · ${count} 章</p>
+    <p class="muted">直接导出当前版本。项目备份含来源和修改，TXT 只含文字。</p>
+    <div id="exportCheck" class="muted"><p role="status">正在准备检查报告（可选参考）…</p></div>
+    <div class="actions">${button("backup", "项目备份")}${button("txt", "导出 TXT")}${button("epub", "导出 EPUB", "primary")}</div>`,
   );
+  try {
+    const r = await api(project("report"));
+    if (token !== dialogVersion || r.revision !== state.revision) return;
+    const box = $("exportCheck");
+    if (!box) return;
+    box.className = "";
+    const jump = (id, label) =>
+      `<button class="jump" data-do="jump" data-id="${esc(id)}">${esc(label)} ${icon("right")}</button>`;
+    const hint = r.errors.length
+      ? `发现 ${r.errors.length} 项结构错误`
+      : r.warnings.length || r.duplicates.length || r.excluded.length
+        ? "目录正常 · 有提示项"
+        : "目录与资源正常";
+    box.innerHTML = `<details><summary>检查报告（可选参考）· ${hint}</summary>${reviewReport(state, r, jump)}</details>`;
+  } catch (e) {
+    if (token !== dialogVersion) return;
+    const box = $("exportCheck");
+    if (box) box.innerHTML = `<p class="muted">检查报告暂不可用：${esc(e.message || String(e))}</p>`;
+  }
 }
 
-function reviewReport(book, r, jump, item) {
+function reviewReport(book, r, jump) {
   const entries = [];
   function contents(nodes, included = true) {
     const rows = nodes.map(n => {
@@ -2183,10 +2160,8 @@ function reviewReport(book, r, jump, item) {
         "可能重复" + group.map((n) => jump(n.node_id, n.title)).join(""),
     ),
   ];
-  return `<h3>${esc(item?.title || book.metadata.title)}</h3>
-    <p class="muted">${item ? `${esc(item.author || "未填写作者")} · ${esc(item.id.slice(0, 8))} · ` : ""}修订版 ${r.revision}</p>
-    <div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<details><summary>收录来源 · ${r.sources.length} 份</summary>${r.sources.map(s => `<p>${esc(s.filename)} · 纳入 ${s.included} / ${s.total} 段，排除 ${s.excluded} 段</p>`).join("")}</details>
-    <details><summary>核对完整目录</summary>${outline}</details>`;
+  return `<div class="counter">${[r.chapters + " 章", r.chars.toLocaleString() + " 字", r.images + " 幅插图"].map((v) => "<b>" + v + "</b>").join("")}</div><p class="${r.errors.length ? "danger" : "success"}">${r.errors.length ? r.errors.map(esc).join("<br>") : icon("check") + "目录与文件引用检查通过"}</p>${notes.map((n) => `<div class="note">${n}</div>`).join("")}<details><summary>收录来源 · ${r.sources.length} 份</summary>${r.sources.map(s => `<p>${esc(s.filename)} · 纳入 ${s.included} / ${s.total} 段，排除 ${s.excluded} 段</p>`).join("")}</details>
+    <details><summary>完整目录</summary>${outline}</details>`;
 }
 
 const exportFolderStore = (() => {
@@ -2608,7 +2583,6 @@ async function download(kind) {
       : title) + (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
 
   if (exportFolderStore.isMacNative()) {
-    if (!backup) await api(project("confirm"), { revision: state.revision });
     const res = await exportFolderStore.nativeCall({
       op: "exportProjectFile",
       path: "/api" + project(kind),
@@ -2633,7 +2607,6 @@ async function download(kind) {
     targetDir = choice === "fallback" ? { mode: "fallback" } : choice;
   }
 
-  if (!backup) await api(project("confirm"), { revision: state.revision });
   const blob = await api(
     project(kind),
     backup ? undefined : { revision: state.revision },
@@ -2766,21 +2739,7 @@ const actions = {
   shelfExport: () => exportShelf(),
   batchList: () => showBatch(),
   batchRefresh: () => recheckBatch(shelfBatch.items),
-  batchReview: b => reviewBatchBook(shelfBatch.items[b.dataset.index]),
-  batchConfirm: confirmBatchBook,
   batchWrite: writeBatch,
-  batchEdit: async () => {
-    const token = dialogVersion;
-    const book = await api("/projects/" + shelfBatch.current.item.id);
-    if (token === dialogVersion) await open(book);
-  },
-  batchPreview: b => {
-    const {item, revision} = shelfBatch.current;
-    const frame = $("batchPage");
-    frame.src = `${base}/api/projects/${item.id}/preview?node=${encodeURIComponent(b.dataset.id)}&r=${revision}`;
-    frame.hidden = false;
-    frame.scrollIntoView({block: "nearest"});
-  },
   shelfDelete: () => {
     pendingShelfDelete = books.filter((b) => shelfSelection.has(b.id));
     modal(
@@ -2834,7 +2793,7 @@ const actions = {
   help: () =>
     modal(
       "使用合页",
-      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
+      "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，点击「导出」即可直接保存 EPUB、TXT 或项目备份。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
   chooseExportFolder: () => runExportFolderSetting("choose"),
@@ -3072,7 +3031,6 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-do]");
   if (!b || b.disabled) return;
   e.preventDefault();
-  if (b.dataset.do === "batchConfirm" && e.detail > 1) return;
   if (b.dataset.do === "resend") {
     sendMessage().catch(error);
     return;
