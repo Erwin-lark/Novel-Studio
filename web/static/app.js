@@ -1882,12 +1882,14 @@ async function readCatalog(address) {
   }
   if (!collecting(pid, token)) return;
   catalogRequest = { pid, url };
-  const entries = catalog.chapters.map((c) =>
-    `<label class="inline"><input type="checkbox" value="${esc(c.id)}" checked>${esc(c.title)}</label>`,
+  const entries = catalog.chapters.map((c, index) =>
+    `<label class="inline"><input type="checkbox" value="${esc(c.id)}" checked><span>${index + 1}. ${esc(c.title)}</span></label>`,
   ).join("");
   const target = state ? "追加到《" + state.metadata.title + "》" : "新建本地书稿";
+  const note = catalog.note ? `<p class="catalogNote">${esc(catalog.note)}</p>` : "";
   modal("采页 · 选择章节", `<h3>${esc(catalog.title)}</h3>
     <p>${esc(catalog.author || "作者待补充")} · ${catalog.chapters.length} 个页面 · ${esc(target)}</p>
+    ${note}
     <label class="inline"><input id="allPages" type="checkbox" checked>全选</label>
     <div id="catalogPages">${entries}</div>
     <div class="actions">${button("web", "返回")}${button("collectPages", "开始采集", "primary")}</div>`, true);

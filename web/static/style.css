@@ -2373,7 +2373,10 @@ progress {
   overflow: auto;
   border-block: 1px solid var(--border);
 }
-#catalogPages label { padding: 8px 0; overflow-wrap: anywhere; }
+#catalogPages label { padding: 8px 0; overflow-wrap: anywhere; flex-wrap: nowrap; align-items: flex-start; }
+#catalogPages label input { margin-top: 3px; flex-shrink: 0; }
+#catalogPages label span { flex: 1; min-width: 0; }
+.catalogNote { font-size: 13px; color: var(--dim); margin: 4px 0 10px; }
 [data-chapter] > summary { overflow-wrap: anywhere; }
 [data-chapter] > summary small,
 .cleanupHistory summary small,
