@@ -51,6 +51,31 @@ async function saveAndReopen(page) {
   await page.evaluate(() => home());
 }
 
+async function shelfCollectValidationAndNormalization(page) {
+  const schemeless = 'cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762';
+  const expected = 'https://' + schemeless;
+  const requests = [];
+  await page.route('**/api/catalog', async route => {
+    const data = route.request().postDataJSON();
+    requests.push(data.url);
+    return route.fulfill({ json: { title: '测试书', chapters: [{ title: '第1节', id: 'a'.repeat(64) }] } });
+  }, { times: 1 });
+  await page.evaluate(() => home());
+  await page.locator('[data-do=web]:visible').first().click();
+  await page.waitForSelector('#collect #url');
+  await page.fill('#url', 'not a url');
+  await page.locator('#collect button.primary').click();
+  assert.match(await page.textContent('#warning'), /不能包含空格/);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'url');
+  assert.equal(requests.length, 0);
+  await page.fill('#url', '   ' + schemeless + '  ');
+  await page.locator('#collect button.primary').click();
+  await page.waitForSelector('#catalogPages input:checked');
+  assert.deepEqual(requests, [expected]);
+  await page.unroute('**/api/catalog');
+  await page.keyboard.press('Escape');
+}
+
 async function test(page) {
   const address = 'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1';
   const body = { title: '样本', chapters: [{ title: '第一章', id: 'f'.repeat(64) }] };
@@ -214,6 +239,7 @@ async function main() {
     await page.goto(url + '/?key=' + key);
     await page.waitForSelector('#libraryTitle');
     await saveAndReopen(page);
+    await shelfCollectValidationAndNormalization(page);
     await test(page);
     await previewCounts(page);
     await cleanupSelection(page);

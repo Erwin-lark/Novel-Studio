@@ -22,6 +22,52 @@ BENCHMARK = ipaddress.ip_network('198.18.0.0/15')
 DNS_HOST = 'cloudflare-dns.com'
 DNS_IP = '1.1.1.1'
 DNS_LIMIT = 64 * 1024
+_URL_PREFIX_RE = re.compile(r'^(?:网址|链接|地址|网页地址|目录地址|原文链接|URL)\s*[:：]\s*', re.IGNORECASE)
+_URL_WRAPPERS = (('<', '>'), ('"', '"'), ("'", "'"), ('「', '」'), ('【', '】'), ('(', ')'), ('（', '）'))
+_SCHEME_RE = re.compile(r'^([a-zA-Z][a-zA-Z0-9+.-]*)://')
+_NON_HTTP_SCHEME_RE = re.compile(r'^(?:javascript|data|vbscript|file|ftp|mailto|tel|about|blob):', re.IGNORECASE)
+
+
+def normalize_public_url(url):
+    """Normalize user-entered public web URLs by defaulting schemeless inputs to HTTPS."""
+    if not isinstance(url, str):
+        raise RuntimeError("网址格式不正确。")
+    text = re.sub(r'[\u200b-\u200d\ufeff]', '', url).strip()
+    text = _URL_PREFIX_RE.sub('', text).strip()
+    for left, right in _URL_WRAPPERS:
+        if len(text) >= 2 and text.startswith(left) and text.endswith(right):
+            text = text[len(left):-len(right)].strip()
+            break
+    if not text:
+        raise RuntimeError("请输入公开目录或章节的网址。")
+    if len(text) > 4096 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in text):
+        raise RuntimeError("网址格式不正确，不能包含空格或换行。")
+    if text.startswith('//'):
+        text = 'https:' + text
+    else:
+        scheme_match = _SCHEME_RE.match(text)
+        if scheme_match:
+            scheme = scheme_match.group(1).lower()
+            if scheme not in {'http', 'https'}:
+                raise RuntimeError("网页读取仅支持 HTTP 或 HTTPS 公开网址。")
+            text = scheme + text[len(scheme_match.group(1)):]
+        elif _NON_HTTP_SCHEME_RE.match(text):
+            raise RuntimeError("网页读取仅支持 HTTP 或 HTTPS 公开网址。")
+        else:
+            text = 'https://' + text
+    parts = urlsplit(text)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        raise RuntimeError("请输入不含账号密码的 HTTP/HTTPS 网页地址。")
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise RuntimeError("网址端口不正确。") from exc
+    if port not in {80, 443}:
+        raise RuntimeError("网页读取仅支持标准 HTTP/HTTPS 端口。")
+    host = parts.hostname
+    if host.isdigit() or ('.' not in host and ':' not in host) or host.startswith('.') or host.endswith('.') or '..' in host:
+        raise RuntimeError("请输入完整的公开网页网址，例如 example.com/... 或 https://example.com/...")
+    return text
 
 
 def proxy_address():

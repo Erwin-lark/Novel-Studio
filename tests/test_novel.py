@@ -18,7 +18,7 @@ import zipfile
 
 from books import BookError, atomic_json
 from novel_jobs import NovelJobs
-from novel_network import DNS_HOST, DNS_IP, DNS_LIMIT, public_target, PublicFetcher
+from novel_network import DNS_HOST, DNS_IP, DNS_LIMIT, normalize_public_url, public_target, PublicFetcher
 from novel_worker import execute, load_core
 from projects import Projects
 
@@ -626,3 +626,51 @@ class VirtualAddressTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '重试'):
             public_target(self.url)
         self.conn.request.assert_not_called()
+
+
+class UrlNormalizationTests(unittest.TestCase):
+    def test_normalize_public_url_defaults_schemeless_and_rejects_invalid(self):
+        cases = [
+            ('cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762',
+             'https://cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762'),
+            ('  www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762 \n',
+             'https://www.cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762'),
+            ('网址：cool18.com/bbs4/index.php?tid=1',
+             'https://cool18.com/bbs4/index.php?tid=1'),
+            ('「https://cool18.com/bbs4/index.php?tid=1」',
+             'https://cool18.com/bbs4/index.php?tid=1'),
+            ('//cool18.com/bbs4/index.php?tid=1',
+             'https://cool18.com/bbs4/index.php?tid=1'),
+            ('http://cool18.com/bbs4/index.php?tid=1',
+             'http://cool18.com/bbs4/index.php?tid=1'),
+            ('HTTP://cool18.com/bbs4/index.php?tid=1',
+             'http://cool18.com/bbs4/index.php?tid=1'),
+            ('https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1',
+             'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1'),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(normalize_public_url(raw), expected)
+
+        for invalid in ('', '   ', 'hello world', 'cool18', '12345', 'ftp://example.com/a',
+                        'javascript:alert(1)', 'file:///etc/passwd', 'https://',
+                        'http://user:pass@example.com/', 'https://example.com:8080/'):
+            with self.assertRaises(RuntimeError):
+                normalize_public_url(invalid)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            with self.assertRaises(BookError):
+                jobs.catalog('not a valid url')
+            with self.assertRaises(BookError):
+                jobs.create({'url': 'not a valid url', 'selected': ['f' * 64]})
+            with mock.patch.object(PublicFetcher, 'fetch', return_value=ONE) as fetch, \
+                    mock.patch('novel_jobs.public_target') as check:
+                raw = 'cool18.com/bbs4/index.php?app=forum&act=threadview&tid=14536762'
+                expected = 'https://' + raw
+                catalog = jobs.catalog(raw)
+                self.assertEqual(len(catalog['chapters']), 1)
+                self.assertEqual(fetch.call_args.args[0], expected)
+                with mock.patch.object(jobs, 'start', side_effect=lambda jid, *_: jobs.get(jid)):
+                    created = jobs.create({'url': raw, 'selected': ['f' * 64]})
+                self.assertEqual(created['url'], expected)
+                check.assert_called_once_with(expected)

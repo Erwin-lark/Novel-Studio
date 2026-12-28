@@ -111,6 +111,10 @@ textarea,
 select {
   max-width: 100%;
 }
+input[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--error);
+}
 input::placeholder,
 textarea::placeholder {
   color: #626d7e;
