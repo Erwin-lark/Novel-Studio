@@ -20,6 +20,7 @@ from books import BookError, atomic_json
 from novel_jobs import NovelJobs
 from novel_network import DNS_HOST, DNS_IP, DNS_LIMIT, public_target, PublicFetcher
 from novel_worker import execute, load_core
+from projects import Projects
 
 INDEX = '<html><head><title>山间来信</title></head><body><a href="/one">第1章 初见</a><a href="/two">第2章 归途</a></body></html>'
 ONE = '<html><head><title>第1章 初见</title></head><body><article><h1>第1章 初见</h1><p>清晨的山路上，邮递员带来一封远方的来信。树叶映着阳光，每一段文字都值得完整保留。这是第一章的独有正文。</p></article></body></html>'
@@ -137,6 +138,48 @@ class NovelTests(unittest.TestCase):
             fetch.return_value = page + INDEX
             self.assertEqual(len(NovelJobs(Path(tmp) / 'jobs').catalog(url)['chapters']), 2)
 
+    def test_standalone_post_edit_history_is_reversible(self):
+        url = 'https://forum.example.test/post?id=7'
+        stamp = '贴主:小舟于2025_03_09 7:08:09编辑'
+        other = '＊ 貼主：青山  於 ２０２５／３／９ ８：２：１ 編輯 ＊'
+        prose = ['江面升起一层薄雾。' * 8, stamp, '一行旧记录留在信纸中间。', '回声。', '回声。']
+        lines = prose + [stamp, '', stamp, other, '　']
+        page = '<h1>渡口</h1><div class="post-content"><pre>' + '<br>'.join(lines) + '</pre></div>'
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(PublicFetcher, 'fetch', return_value=page), \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            chapter, = NovelJobs(root / 'jobs').catalog(url)['chapters']
+            atomic_json(root / 'request.json', dict(mode='download', url=url, selected=[chapter['id']]))
+            execute(root)
+            result = json.loads((root / 'result.json').read_bytes())
+            self.assertEqual(result['chapters'], [['渡口', '\n'.join(prose)]])
+            self.assertEqual({c['text']: c['occurrences'] for c in result['cleanup']}, {stamp: 2, other: 1})
+            review = root / 'review'
+            review.mkdir()
+            plan = (root / 'plan.txt').read_text().replace('：删除>>>', '：保留>>>')
+            (review / 'plan.txt').write_text(plan)
+            atomic_json(review / 'request.json', dict(mode='review', previous_run=str(root)))
+            execute(review)
+            restored = json.loads((review / 'result.json').read_bytes())
+            self.assertEqual(restored['chapters'], [['渡口', '\n'.join(prose + [stamp, stamp, other])]])
+
+    def test_forum_edits_only_at_each_chapter_end(self):
+        stamp = '帖主：轻舟 于 2025-4-6 01:02:03 编辑'
+        middle = '贴主:水鸟于2025_04_05 9:08:07编辑'
+        first = ['小路的尽头是一片树林。' * 4, middle, '树梢上挂着去年留下来的风铃']
+        second = ['晨雾中，水鸟飞向对岸。' * 4, '“' + middle + '”', '后记：留给下一任编辑。',
+                  '2025-04-05 09:08:07 编辑', '帖主：小船于2025-2-30 9:08:07编辑']
+        lines = ['第1章 来信', *first, stamp, '第2章 回信', *second, stamp, '返回目录']
+        page = '<article>' + ''.join('<p>' + line + '</p>' for line in lines) + '</article>'
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(PublicFetcher, 'fetch', return_value=page), \
+                contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            atomic_json(root / 'request.json', dict(mode='download', url='https://forum.example.test/chapters'))
+            execute(root)
+            result = json.loads((root / 'result.json').read_bytes())
+            self.assertEqual([body.splitlines() for _, body in result['chapters']], [first, second])
+            self.assertEqual({c['text']: c['occurrences'] for c in result['cleanup']}, {stamp: 2, '返回目录': 1})
+
     def test_original_parser_preserves_text_and_edited_plan_changes_reading_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -208,6 +251,161 @@ class NovelTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): PublicFetcher(core).fetch("http://example.test/",1,0)
             self.assertEqual(sock.return_value.connect.call_count,1)
             connection.getresponse.assert_called_once()
+
+
+class CleanupHistoryTests(unittest.TestCase):
+    stamp = '帖主：旅人于2025_03_01 9:00:00编辑'
+    footer = '所有跟帖：海边的脚印'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        end = '<p>上一章</p><p>' + self.stamp + '</p><p>' + self.stamp + '</p>'
+        with mock.patch(__name__ + '.ONE', ONE.replace('</article>', end + '</article>')), \
+                mock.patch(__name__ + '.TWO', TWO.replace('</p>', self.footer + '</p>')):
+            self.jobs, self.job = seeded_jobs(self.root / 'jobs')
+        self.addCleanup(self.jobs.close)
+        self.projects = Projects(self.root / 'projects')
+        self.pid = self.projects.create()['id']
+        self.job['project_id'] = self.pid
+        self.jobs.save(self.job)
+        self.book = self.projects.collect(self.pid, 0, self.jobs, self.job['id'], 1)
+        self.first, self.second = [chapter['id'] for chapter in self.book['tree']]
+
+    def history(self):
+        return self.projects.cleanup_history(self.pid, self.jobs)['chapters']
+
+    def text(self, chapter):
+        return self.projects.read_chapter(self.pid, chapter)['text']
+
+    def test_restore_in_source_order_retry_undo_and_project_isolation(self):
+        a, b = self.history()
+        nav, first, second = a['items']
+        self.assertEqual([i['text'] for i in a['items']], ['上一章', self.stamp, self.stamp])
+        self.assertNotEqual(first['id'], second['id'])
+        other = self.projects.create(self.book['metadata']['title'])['id']
+        with self.assertRaises(BookError):
+            self.projects.restore_cleanup(other, 0, self.jobs, [second['id']])
+        self.assertEqual(self.projects.cleanup_history(other, self.jobs)['chapters'], [])
+        self.assertEqual(self.projects.collect(self.pid, 1, self.jobs, self.job['id'], 1)['appended'], 0)
+        self.projects.undo(self.pid, 1)
+        self.assertEqual(self.history(), [])
+        self.projects.undo(self.pid, 2, redo=True)
+        for _ in range(2):
+            result = self.projects.restore_cleanup(self.pid, 3, self.jobs, [second['id']])
+            self.assertEqual(result['book']['revision'], 4)
+        self.projects.restore_cleanup(self.pid, 4, self.jobs, [nav['id']])
+        self.projects.restore_cleanup(self.pid, 5, self.jobs, [first['id']])
+        self.assertEqual(self.text(self.first).splitlines()[-3:], ['上一章', self.stamp, self.stamp])
+        original = self.text(self.second)
+        self.projects.restore_cleanup(self.pid, 6, self.jobs, [b['items'][0]['id']])
+        self.assertEqual(self.text(self.second), original + self.footer)
+        self.projects = Projects(self.root / 'projects')
+        self.assertTrue(self.history()[1]['items'][0]['restored'])
+        self.projects.undo(self.pid, 7)
+        self.assertEqual(self.text(self.second), original)
+        self.assertFalse(self.history()[1]['items'][0]['restored'])
+        self.projects.undo(self.pid, 8, redo=True)
+        self.assertEqual(self.text(self.second), original + self.footer)
+
+    def test_only_new_chapters_from_successful_append_get_history(self):
+        before = self.history()
+        extra = dict(self.job, id='d' * 32, status='failed')
+        path = self.jobs.directory(extra['id']) / extra['run']
+        with mock.patch(__name__ + '.TWO', TWO.replace('傍晚', '昨夜').replace('</article>', '<p>返回目录</p></article>')):
+            prepare_run(path)
+        self.jobs.save(extra)
+        with self.assertRaises(BookError):
+            self.projects.collect(self.pid, 1, self.jobs, extra['id'], 1)
+        self.assertEqual(self.history(), before)
+        self.jobs.save(dict(extra, status='ready'))
+        self.assertEqual(self.history(), before)
+        added = self.projects.collect(self.pid, 1, self.jobs, extra['id'], 1)
+        self.assertEqual(added['appended'], 1)
+        after = self.history()
+        self.assertEqual(after[:2], before)
+        self.assertEqual([r['text'] for r in after[2]['items']], ['返回目录'])
+        self.projects.undo(self.pid, 2)
+        self.assertEqual(self.history(), before)
+        self.projects.undo(self.pid, 3, redo=True)
+        self.assertEqual(self.history(), after)
+
+    def test_bulk_restore_partial_success_and_atomic_undo(self):
+        a, b = self.history()
+        nav, first, second = [r['id'] for r in a['items']]
+        footer = b['items'][0]['id']
+        original = self.text(self.first)
+        batch = [footer, second, nav, second]
+        with mock.patch.object(self.projects, 'save', side_effect=OSError), self.assertRaises(OSError):
+            self.projects.restore_cleanup(self.pid, 1, self.jobs, batch)
+        self.assertEqual(self.text(self.first), original)
+        for _ in range(2):
+            result = self.projects.restore_cleanup(self.pid, 1, self.jobs, batch)
+            self.assertEqual(result['book']['revision'], 2)
+        self.assertTrue(self.text(self.second).endswith(self.footer))
+        self.assertEqual(self.text(self.first).splitlines()[-2:], ['上一章', self.stamp])
+        self.assertFalse(self.history()[0]['items'][1]['restored'])
+        self.projects.undo(self.pid, 2)
+        self.assertEqual(self.text(self.first), original)
+        self.assertNotIn(self.footer, self.text(self.second))
+        self.projects.undo(self.pid, 3, redo=True)
+        self.assertTrue(self.text(self.second).endswith(self.footer))
+        self.projects.undo(self.pid, 4)
+        self.projects.edit(self.pid, 5, [dict(op='paragraphs', id=self.second,
+                                          changes=[dict(line=1, text='用户修改。')])])
+        for _ in range(2):
+            result = self.projects.restore_cleanup(self.pid, 6, self.jobs, [second, footer, first])
+            self.assertEqual(result['pending'], [footer])
+            self.assertEqual(result['book']['revision'], 7)
+        self.assertEqual(self.text(self.first).count(self.stamp), 2)
+        self.assertTrue(self.text(self.second).endswith('用户修改。'))
+        self.projects.restore_cleanup(self.pid, 7, self.jobs, [footer], dict(line=1, offset=2))
+        self.assertTrue(self.text(self.second).endswith('用户' + self.footer + '修改。'))
+
+    def test_uncertain_position_rechecks_revision_and_keeps_other_edits(self):
+        record = self.history()[0]['items'][1]['id']
+        self.projects.edit(self.pid, 1, [dict(op='paragraphs', id=self.first,
+                                          changes=[dict(line=1, text='新段落。\n新段落。')])])
+        choices = self.projects.restore_cleanup(self.pid, 2, self.jobs, [record])
+        self.assertEqual([r['text'] for r in choices['placement']][1:], ['新段落。'] * 2)
+        self.assertEqual(self.projects.get(self.pid)['revision'], 2)
+        with self.assertRaises(BookError):
+            self.projects.restore_cleanup(self.pid, 1, self.jobs, [record], dict(line=1))
+        with mock.patch.object(self.projects, 'save', side_effect=OSError), self.assertRaises(OSError):
+            self.projects.restore_cleanup(self.pid, 2, self.jobs, [record], dict(line=1))
+        self.assertFalse(self.history()[0]['items'][1]['restored'])
+        self.projects.restore_cleanup(self.pid, 2, self.jobs, [record], dict(line=1))
+        self.assertEqual(self.text(self.first).splitlines()[1:], ['新段落。', self.stamp, '新段落。'])
+
+    def test_default_exports_exclude_history_and_retain_restored_text(self):
+        record = self.history()[0]['items'][1]['id']
+        for revision in (1, 2):
+            if revision == 2:
+                self.projects.restore_cleanup(self.pid, 1, self.jobs, [record])
+            self.projects.confirm(self.pid, revision)
+            txt, _ = self.projects.export_text(self.pid, revision)
+            epub, _ = self.projects.export(self.pid, revision)
+            self.assertEqual(txt.count(self.stamp.encode()), revision - 1)
+            for archive in (epub, self.projects.bundle(self.pid)):
+                with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                    content = b'\n'.join(z.read(p) for p in z.namelist())
+                    for private in (record, 'restored_cleanup', '章末论坛编辑记录', self.footer):
+                        self.assertNotIn(private.encode(), content)
+                    self.assertEqual(self.stamp.encode() in content, revision == 2)
+            self.assertIn(self.footer, self.history()[1]['items'][0]['text'])
+
+    def test_legacy_records_need_matching_source_and_project(self):
+        path = self.jobs.directory(self.job['id']) / self.job['result_run']
+        result = json.loads((path / 'result.json').read_bytes())
+        result.pop('removed')
+        atomic_json(path / 'result.json', result)
+        next((self.projects.directory(self.pid) / 'cleanup').glob('*.json')).unlink()
+        self.assertEqual([r['text'] for r in self.history()[0]['items']], ['上一章', self.stamp, self.stamp])
+        (path / 'source.json').unlink()
+        self.assertTrue(self.history()[0]['missing'])
+        self.jobs.save(dict(self.job, project_id=self.projects.create()['id']))
+        self.assertEqual(self.history(), [])
 
 
 class VirtualAddressTests(unittest.TestCase):

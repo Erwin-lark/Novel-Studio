@@ -1,6 +1,15 @@
 import AppKit
 import UniformTypeIdentifiers
 
+// AppKit's default validation skips items with a custom view.
+@MainActor private final class ToolbarButtonItem: NSToolbarItem {
+    override func validate() {
+        if let validator = target as? NSToolbarItemValidation {
+            isEnabled = validator.validateToolbarItem(self)
+        }
+    }
+}
+
 // Only presentation state crosses the bridge. The editor owns the revision,
 // selection and undo stack used by both the menu and the toolbar.
 private struct Snapshot: Decodable {
@@ -287,7 +296,7 @@ private struct Snapshot: Decodable {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "选择一本书开始 Agent 对话"
+        alert.messageText = "选择一本书使用 Agent"
         if targets.isEmpty {
             alert.informativeText = library.search.isEmpty ? "先导入一本书，再选择要整理的章节。" : "没有匹配的书。请清空搜索或导入书籍。"
             alert.addButton(withTitle: "导入书籍…")
@@ -379,13 +388,25 @@ private struct Snapshot: Decodable {
             let icon = symbol(image, item.label)
             item.image = isSelected(name) ? symbol(image + ".fill", item.label) ?? icon : icon
         }
-        if name == "preview" { item.label = state?.preview == true ? "返回书稿" : "成书预览" }
+        if name == "preview" {
+            item.label = state?.preview == true ? "返回书稿" : "成书预览"
+            item.toolTip = item.label
+            item.view?.setAccessibilityLabel(item.label)
+        }
         if name == "more" { return state?.modal == false && !working && !terminating }
         return enabled(name)
     }
     @objc private func shelfAction(_ sender: NSButton) { performCommand(sender.identifier!.rawValue) }
     @objc private func menuAction(_ sender: NSMenuItem) { performCommand(sender.identifier!.rawValue) }
-    @objc private func toolbarAction(_ sender: NSToolbarItem) { performCommand(sender.itemIdentifier.rawValue) }
+    @objc private func toolbarAction(_ sender: Any) {
+        let button = (sender as? NSButton) ?? (sender as? NSToolbarItem)?.view as? NSButton
+        guard let button, let name = button.identifier?.rawValue else { return }
+        if name == "more" {
+            button.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+        } else {
+            performCommand(name)
+        }
+    }
 
     private let commands: [String: (String, String)] = [
         "sidebar": ("切换侧栏", "sidebar.left"), "home": ("返回书架", "books.vertical"),
@@ -395,8 +416,10 @@ private struct Snapshot: Decodable {
         "bind": ("合页 · 合并书籍…", "books.vertical"),
         "transfer": ("排版迁移…", "doc.on.doc"), "web": ("采页 · 采集小说…", "globe"), "jobs": ("采集记录…", "clock"),
         "preview": ("成书预览", "eye"), "review": ("核对与导出…", "square.and.arrow.up"),
-        "info": ("书籍信息", "info.circle"), "style": ("排版", "textformat"), "agent": ("Agent 对话", "bubble.left"),
+        "info": ("书籍信息", "info.circle"), "style": ("排版", "text.alignleft"), "agent": ("Agent", "sparkles"),
         "structure": ("整理章节…", "list.bullet.indent"), "rename": ("修改章节标题…", "pencil"),
+        "cleanup": ("噪声处理", "line.3.horizontal.decrease.circle"),
+        "more": ("更多操作", "ellipsis.circle"),
         "add": ("向当前书添加内容…", "text.badge.plus"), "history": ("本书采集记录…", "clock"),
         "undo": ("撤销", "arrow.uturn.backward"), "redo": ("重做", "arrow.uturn.forward"),
         "find": ("查找…", "magnifyingglass"), "save": ("保存", "square.and.arrow.down"),
@@ -420,7 +443,7 @@ private struct Snapshot: Decodable {
         updateTitle()
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        commands.keys.map { .init($0) } + [.flexibleSpace, .init("more")]
+        commands.keys.map { .init($0) } + [.flexibleSpace]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         var names: [NSToolbarItem.Identifier] = [.init("sidebar")]
@@ -428,8 +451,8 @@ private struct Snapshot: Decodable {
         names.append(.flexibleSpace)
         let controls: [String]
         if editor {
-            controls = condensedBar ? ["preview", "agent", "review", "more"] :
-                ["undo", "redo", "add", "structure", "preview", "style", "info", "agent", "review", "more"]
+            controls = condensedBar ? ["cleanup", "preview", "agent", "review", "more"] :
+                ["undo", "redo", "add", "structure", "cleanup", "preview", "style", "info", "agent", "review", "more"]
         } else if library.trash {
             controls = ["home", "restore"]
         } else {
@@ -439,29 +462,34 @@ private struct Snapshot: Decodable {
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard let (name, image) = commands[id.rawValue] else { return nil }
+        let item = ToolbarButtonItem(itemIdentifier: id)
+        let short = ["add": "添加内容", "restore": "恢复所选", "sidebar": "切换侧栏"]
+        item.label = short[id.rawValue] ?? name.replacingOccurrences(of: "…", with: "")
+        // The longest visible label is five CJK characters. AppKit draws the label below the slot.
+        let button = NSButton(title: "", target: self, action: #selector(toolbarAction))
+        button.image = symbol(image, name)
+        button.imagePosition = .imageOnly
+        button.identifier = .init(id.rawValue)
+        button.setAccessibilityLabel(item.label)
+        button.bezelStyle = .texturedRounded
+        button.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+        button.widthAnchor.constraint(equalToConstant: 65).isActive = true
+        item.view = button
+        item.toolTip = id.rawValue == "agent" ? "打开 Agent，核对处理范围与修改建议" : name
         if id.rawValue == "more" {
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.label = "更多操作"
-            item.toolTip = item.label
-            item.image = symbol("ellipsis.circle", item.label)
             let menu = NSMenu()
             var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "web", "settings"]
             if editor && condensedBar { extra = ["undo", "redo", "add", "structure", "style", "info"] + extra }
             for action in extra { add(action, to: menu) }
-            item.menu = menu
-            item.showsIndicator = true
+            button.menu = menu
+            let overflow = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            overflow.submenu = menu
+            item.menuFormRepresentation = overflow
             item.visibilityPriority = .user
-            return item
+        } else if ["import", "review", "home", "preview", "agent", "cleanup"].contains(id.rawValue) {
+            item.visibilityPriority = .high
         }
-        guard let (name, image) = commands[id.rawValue] else { return nil }
-        let item = NSToolbarItem(itemIdentifier: id)
-        let short = ["add": "添加内容", "restore": "恢复所选", "sidebar": "切换侧栏"]
-        item.label = short[id.rawValue] ?? name.replacingOccurrences(of: "…", with: "")
-        item.toolTip = name
-        item.image = symbol(image, name)
-        item.target = self
-        item.action = #selector(toolbarAction)
-        if ["import", "review", "home", "preview", "agent"].contains(id.rawValue) { item.visibilityPriority = .high }
         return item
     }
 }

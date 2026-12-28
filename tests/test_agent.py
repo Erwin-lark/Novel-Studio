@@ -141,6 +141,23 @@ class AgentTests(unittest.TestCase):
         self.store.undo(self.pid, self.book['revision'])
         self.assertEqual(documents(self.render()), before)
 
+    def test_existing_book_proposes_only_trailing_edit_notices(self):
+        stamp = '帖主：小船于2025年3月9日 2:03:41编辑'
+        other = '貼主:海風於2025/3/10 1:2:3編輯'
+        text = '\n'.join(['第一章 岸边', stamp, '请编辑保留信中的原话。', '「' + stamp + '」',
+                          stamp, other, '第二章 海上', '风停了。'])
+        self.book = self.store.create_from_txt(text.encode(), 'letters.txt')
+        self.pid = self.book['id']
+        self.ids = [n['id'] for n in self.book['tree']]
+        before = documents(self.render())
+        proposal = self.ask(dict(op='clean'), 'chapter')
+        self.assertEqual([item['before'] for item in proposal['items']], [stamp, other])
+        self.assertEqual(documents(self.render()), before)
+        self.apply(proposal)
+        self.assertEqual(documents(self.render()), [before[0].removesuffix(stamp + other), before[1]])
+        self.store.undo(self.pid, self.book['revision'])
+        self.assertEqual(documents(self.render()), before)
+
     def test_copy_style_without_copying_text(self):
         before = documents(self.render())
         self.apply(self.ask(dict(op='style', values=dict(indent=3, line_height=2.1)), 'chapter'))

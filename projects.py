@@ -202,6 +202,7 @@ class Projects:
         state["can_undo"], state["can_redo"] = bool(doc["undo"]), bool(doc["redo"])
         state["events"] = doc["events"][-30:]
         state.pop("collection_hashes", None)
+        state.pop("restored_cleanup", None)
         state["template_details"] = None
         counts = {}
         for source in state["sources"]:
@@ -592,7 +593,9 @@ class Projects:
             if doc["state"]["template"]:
                 source_ids.add(doc["state"]["template"]["source_id"])
             with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("state.json", json.dumps(doc["state"], ensure_ascii=False))
+                portable = dict(doc['state'])
+                portable.pop('restored_cleanup', None)
+                z.writestr("state.json", json.dumps(portable, ensure_ascii=False))
                 for sid in source_ids:
                     root = self.directory(project_id) / "sources" / sid
                     catalog = self.catalog(project_id, sid)
@@ -721,6 +724,145 @@ class Projects:
                 return (root / 'sources' / sid / 'assets' / path).read_bytes(), media
         raise BookError('未设置可显示的封面。')
 
+    def legacy_cleanup(self, project_id, jobs, known):
+        """Match old jobs to adopted bodies and immutable source fingerprints, never to titles alone."""
+        matches = {}
+        for job in jobs.list():
+            if job['project_id'] != project_id:
+                continue
+            for path in jobs.directory(job['id']).glob('*/result.json'):
+                try:
+                    result = json.loads(path.read_text('utf-8'))
+                    # Current runs have source-specific records. An unapplied retry
+                    # must never supply missing history for a pre-upgrade book.
+                    if result.get('blockers') or 'removed' in result:
+                        continue
+                    removed = jobs.removed_text(path.parent, result)
+                    rows = zip(result['chapters'], result['paths'], removed)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                for (_, body), toc, items in rows:
+                    if hashlib.sha256(body.strip().encode()).hexdigest() not in known:
+                        continue
+                    # The source importer fingerprint includes the displayed heading and omits whitespace.
+                    page = jobs.core.epub_xhtml(jobs.core.epub_display_title(toc), body)
+                    text = text_of(parse_xml(page).find('{*}body'))
+                    digest = hashlib.sha256(re.sub(r'\s', '', text).encode()).hexdigest()
+                    if matches.setdefault(digest, items) != items:
+                        matches[digest] = None
+        return matches
+
+    def cleanup_records(self, state, jobs):
+        project_id = state['id']
+        known = set(state.get('collection_hashes', []))
+        records, older = {}, []
+        for source in state['sources']:
+            sid = source['id']
+            path = self.directory(project_id) / 'cleanup' / (sid + '.json')
+            if path.is_file():
+                records.update(json.loads(path.read_text('utf-8')))
+            elif source['format'] == 'epub':
+                older.append(sid)
+        if older and len(records) < len(known):
+            matches = self.legacy_cleanup(project_id, jobs, known)
+            for sid in older:
+                for cid, segment in self.catalog(project_id, sid)['segments'].items():
+                    if segment['path'].startswith('OEBPS/chapter-') and segment['hash'] in matches:
+                        records[cid] = copy.deepcopy(matches[segment['hash']])
+        restored = set(state.get('restored_cleanup', []))
+        for cid, items in records.items():
+            for index, item in enumerate(items or []):
+                item['id'] = f"{cid}-{index}-{item['key']}"
+                item['restored'] = item['id'] in restored
+        return records
+
+    def cleanup_history(self, project_id, jobs):
+        with self.lock:
+            state = self.load(project_id)['state']
+            records = self.cleanup_records(state, jobs)
+            # Edits replace pieces, but their original segment IDs survive rename, move and merge.
+            origins = {part['id']: cid for cid, parts in state.get('pieces', {}).items() for part in parts}
+            missing = max(0, len(state.get('collection_hashes', [])) - len(records))
+            chapters = []
+            for node, _ in walk(state['tree']):
+                groups = []
+                for cid in node['segments']:
+                    original = origins.get(cid, cid)
+                    if original in records:
+                        groups.append(records.pop(original))
+                if groups:
+                    chapters.append(dict(id=node['id'], title=node['title'], missing=None in groups,
+                                         items=[item for group in groups if group for item in group]))
+            return dict(revision=state['revision'], chapters=chapters, missing=missing)
+
+    def restore_cleanup(self, project_id, revision, jobs, records, placement=None):
+        """Commit one or more removals and their statuses in a single undoable revision."""
+        if not isinstance(records, list) or not records or not all(isinstance(k, str) for k in records):
+            raise BookError('请选择要恢复的原文。')
+        if placement is not None and (len(records) != 1 or not isinstance(placement, dict)):
+            raise BookError('请逐条选择插入位置。')
+        with self.lock:
+            doc = self.load(project_id)
+            state = copy.deepcopy(doc['state'])
+            restored_ids = set(state.get('restored_cleanup', []))
+            requested = set(records) - restored_ids
+            if not requested:
+                return dict(book=self.view(doc), pending=[])
+            history = self.cleanup_records(state, jobs)
+            if not requested.issubset(r['id'] for group in history.values() for r in group or []):
+                raise BookError('本书缺少所选采集记录，请重新打开噪声处理。')
+            # A reply can be lost after committing the unambiguous part of a batch.
+            # A retry of that revision may read the outcome, never apply stale positions.
+            if doc['undo'] and doc['undo'][-1]['revision'] == revision:
+                added = restored_ids - set(doc['undo'][-1].get('restored_cleanup', []))
+                if added and added.issubset(records):
+                    return dict(book=self.view(doc), pending=sorted(requested))
+            self.require_revision(state, revision)
+            renderer = Renderer(self.directory(project_id), state)
+            owners = {cid: node for node, _ in walk(state['tree']) for cid in node['segments']}
+            pending, restored = [], []
+            for origin, items in history.items():
+                selected = [r for r in items or [] if r['id'] in requested]
+                if not selected:
+                    continue
+                pieces = [part['id'] for part in state.get('pieces', {}).get(origin, [])] or [origin]
+                rows = editing.rows(renderer, {'segments': pieces})
+                if not rows:
+                    raise BookError('原章节已不可用，请核对当前书稿。')
+                sid = renderer.segments[pieces[0]][0]
+                path = renderer.directory / 'sources' / sid / 'segments' / (origin + '.xhtml')
+                original = [text_of(el) for el in editing.blocks(parse_xml(path.read_bytes()))]
+                current = [row['text'] for row in rows]
+                anchors = editing.restoration_points(original, current, items) if len(pieces) == 1 else {}
+                changes = []
+                for item in selected:
+                    at = anchors.get(item['id'])
+                    if placement is not None:
+                        at = placement.get('line')
+                        if type(at) != int or not 0 <= at < len(rows):
+                            raise BookError('请选择本章的插入位置。')
+                        offset = placement.get('offset')
+                    elif at is not None:
+                        offset = len(current[at]) if item['inline'] else None
+                    elif len(records) > 1:
+                        pending.append(item['id'])
+                        continue
+                    else:
+                        after = item['after']
+                        return dict(placement=[dict(title=owners[row['cid']]['title'], text=row['text'],
+                                                    inline=row['editable'] and not row['heading']) for row in rows],
+                                    context=original[after:after + 2] if after is not None else [])
+                    changes.append((rows[at]['index'], item['text'], offset))
+                    restored.append(item['id'])
+                # A split requires an explicit, single insertion. Automatic batches stay in one piece.
+                if changes:
+                    cid = rows[placement['line']]['cid'] if placement else pieces[0]
+                    editing.restore_text(renderer, state, owners[cid], cid, changes)
+            if not restored:
+                return dict(book=self.view(doc), pending=pending)
+            state.setdefault('restored_cleanup', []).extend(restored)
+            return dict(book=self.commit(doc, state, '恢复采集原文'), pending=pending)
+
     def collect(self, project_id, revision, jobs, job_id, job_revision):
         """Adopt a reviewed plan atomically and remember previously imported bodies."""
         with self.lock, jobs.lock:
@@ -734,11 +876,12 @@ class Projects:
             path = jobs.directory(job_id) / job['result_run'] / 'result.json'
             result = json.loads(path.read_text('utf-8'))
             known = set(state.get('collection_hashes', []))
-            chapters = []
-            for title, body in result['chapters']:
+            chapters, adopted = [], []
+            for index, (title, body) in enumerate(result['chapters']):
                 digest = hashlib.sha256(body.strip().encode()).hexdigest()
                 if digest not in known:
                     chapters.append((title, body))
+                    adopted.append(index)
                     known.add(digest)
             if not chapters:
                 return dict(self.view(doc), appended=0)
@@ -751,6 +894,11 @@ class Projects:
             metadata.source_url = ''
             jobs.core.write_epub(data, metadata, chapters, include_info=False)
             source = import_source(data.getvalue(), metadata.title + '.epub', self.directory(project_id))
+            # Generated EPUBs have one original segment per spine item. The source is
+            # referenced only by a successful commit, including across undo and redo.
+            removed = jobs.removed_text(path.parent, result)
+            records = {cid: removed[index] for cid, index in zip(source['segments'], adopted)}
+            atomic_json(self.directory(project_id) / 'cleanup' / (source['id'] + '.json'), records)
             if not state['sources']:
                 self.apply_op(state, dict(op='metadata', values={k: v for k, v in vars(metadata).items()
                               if k in ('title', 'author', 'description') and v and not state['metadata'].get(k)}))

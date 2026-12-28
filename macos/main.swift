@@ -200,6 +200,7 @@ func message(_ title: String, _ text: String) {
         edit.addItem(.separator())
         studio.add("rename", to: edit)
         studio.add("structure", to: edit)
+        studio.add("cleanup", to: edit)
         let display = submenu("显示")
         studio.add("sidebar", to: display, key: "s", modifiers: [.command, .control])
         studio.add("preview", to: display, key: "p", modifiers: [.command, .shift])

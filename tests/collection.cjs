@@ -77,6 +77,78 @@ async function test(page) {
   assert.equal(requests.length, 2);
 }
 
+async function previewCounts(page) {
+  const id = 'b'.repeat(32);
+  const project_id = await page.evaluate(() => state.id);
+  const chapters = [
+    { index: 0, title: '第1章', chars: 3245 },
+    { index: 1, title: '第2章 · 100 字的回信 <草稿>' + 'LongTitle'.repeat(8), chars: 23456 },
+  ];
+  const job = { id, project_id, title: '信箱', chapters, status: 'ready', reports: [], blockers: [], error: '' };
+  await page.route('**/api/projects/*/collections', route => route.fulfill({ json: [job] }));
+  await page.route('**/api/projects/*/collection?**', route => {
+    const chapter = new URL(route.request().url()).searchParams.has('chapter');
+    return route.fulfill({ json: chapter ? { body: '回信正文。' } : job });
+  });
+  await page.locator('#dialogbody [data-do=history]').click();
+  await page.locator('[data-do=job]').click();
+  await page.setViewportSize({ width: 375, height: 750 });
+  for (const { index, title, chars } of chapters) {
+    const row = page.locator('[data-chapter]').nth(index);
+    const summary = row.locator('summary');
+    const count = summary.locator('small');
+    assert.equal(await summary.textContent(), title + ' · ' + chars + ' 字');
+    assert.equal(await count.textContent(), '· ' + chars + ' 字');
+    assert.ok(await count.evaluate(el => {
+      const label = getComputedStyle(el.parentElement), style = getComputedStyle(el);
+      return parseFloat(style.fontSize) < parseFloat(label.fontSize) && style.fontWeight === '400' &&
+        style.color !== label.color && el.closest('#dialogbody').scrollWidth <= el.closest('#dialogbody').clientWidth;
+    }));
+    await summary.press('Enter');
+    await row.getByText('回信正文。').waitFor();
+    await summary.press('Space');
+    assert.equal(await row.getAttribute('open'), null);
+  }
+}
+
+async function cleanupSelection(page) {
+  await page.keyboard.press('Escape');
+  const book = await page.evaluate(() => state);
+  const item = id => ({ id, reason: '网页导航', text: '<img src=x> 第 ' + id + ' 行' });
+  const history = { revision: book.revision, chapters: [
+    { id: 'one', title: '第一章', items: [item('a'), item('b')] },
+    { id: 'two', title: '第二章', items: [item('c'), { ...item('d'), restored: true }] },
+  ] };
+  const requests = [];
+  await page.route('**/api/projects/*/cleanup', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: history });
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { book, pending: ['c'] } });
+  });
+  const panel = page.locator('.cleanupHistory');
+  const restore = panel.locator('[data-do=restoreSelected]');
+  await page.locator('[data-do=cleanup]').click();
+  await panel.waitFor();
+  assert.equal(await panel.locator('img').count(), 0);
+  assert.equal(await panel.locator('li input').count(), 3);
+  assert.ok(await restore.isDisabled());
+  await panel.locator('#allNoise').press('Space');
+  assert.equal(await restore.textContent(), '恢复所选（3 条）');
+  await panel.locator('[data-do=clearNoise]').click();
+  await panel.locator('section > input').last().check();
+  await panel.locator('li input').first().press('Space');
+  assert.ok(await panel.locator('section > input').first().evaluate(el => el.indeterminate));
+  assert.equal(requests.length, 0);
+  await restore.evaluate(el => { el.click(); el.click(); });
+  await panel.getByText('待定位 · 恢复原文').waitFor();
+  assert.deepEqual(requests, [{ records: ['a', 'c'], revision: book.revision }]);
+  assert.match(await panel.locator('#restoreResult').textContent(), /已恢复 1 条，1 条待定位/);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-do=cleanup]').click();
+  await panel.waitFor();
+  assert.ok(await restore.isDisabled());
+}
+
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-collection-'));
   const server = spawn('python3', ['app.py', '--no-browser', '--listen', '127.0.0.1', '--port', '0', '--data-dir', root],
@@ -92,7 +164,9 @@ async function main() {
     await page.goto(url + '/?key=' + key);
     await page.waitForSelector('#libraryTitle');
     await test(page);
-    console.log('Append dialog, exact URL, idempotent retry, polling and target isolation passed.');
+    await previewCounts(page);
+    await cleanupSelection(page);
+    console.log('Append, retry, target isolation, preview counts and cleanup selection passed.');
   } finally {
     if (server.exitCode === null && server.kill()) await once(server, 'exit');
     if (browser) await browser.close();

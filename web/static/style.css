@@ -890,7 +890,7 @@ footer button {
   display: none;
 }
 .rail button[data-do="agent"] {
-  color: var(--accent);
+  color: var(--ink);
 }
 .rail [aria-expanded="true"] {
   font-weight: 700;
@@ -2242,4 +2242,48 @@ progress {
   border-block: 1px solid var(--border);
 }
 #catalogPages label { padding: 8px 0; overflow-wrap: anywhere; }
+[data-chapter] > summary { overflow-wrap: anywhere; }
+[data-chapter] > summary small,
+.cleanupHistory summary small,
+.cleanupEmpty small {
+  display: inline-block;
+  margin-inline-start: .25em;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .sampleText { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cleanupBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--paper);
+}
+.cleanupHistory label.inline { margin: 0; cursor: pointer; }
+.cleanupBar label.inline { margin-inline-end: auto; }
+.cleanupBar small:not(:empty) { flex-basis: 100%; }
+.cleanupHistory section {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  border-top: 1px solid var(--border);
+}
+.cleanupHistory section > input { margin-top: 12px; width: 24px; height: 24px; }
+.cleanupHistory details { margin: 0; border: none; padding: 6px 0; }
+.cleanupHistory li {
+  padding: 10px 14px;
+  margin-block: 8px;
+  border-radius: 6px;
+  background: var(--canvas);
+  scroll-margin-block-start: 120px;
+}
+.cleanupHistory .sampleText { margin: 4px 0 10px; }
+.cleanupHistory fieldset { min-width: 0; }
+.cleanupHistory select { width: 100%; }
+.cleanupHistory [role="status"] { color: var(--dim); font-size: 13px; }
+.cleanupEmpty { border-top: 1px solid var(--border); padding: 14px 0 0; }

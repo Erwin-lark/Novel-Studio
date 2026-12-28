@@ -240,6 +240,42 @@ class NovelJobs:
             title, body = data["chapters"][index]
             return {"title": title, "body": body}
 
+    def removed_text(self, run, result):
+        """Resolve marker occurrences, not the list of possible cleanup choices."""
+        unknown = [None] * len(result['chapters'])
+        entries = result.get('cleanup')
+        if entries is None:
+            return unknown
+        deleted = {item['key']: dict(text=item['text'], reason=item['reason'])
+                   for item in entries if item['action'] == '删除'}
+        if not deleted:
+            return [[] for _ in result['chapters']]
+        removed = result.get('removed')
+        if removed is None:
+            # v1.3.1 stored the actual markers and decisions separately. Only accept
+            # a reconstruction that reproduces the reviewed chapters exactly.
+            try:
+                _, chapters, candidates = self.core.read_chapter_source_cache(run / 'source.json')
+                if (run / 'plan.txt').is_file():
+                    _, _, requests, _, _ = self.core.read_chapter_plan(run / 'plan.txt')
+                    if self.core.read_merge_operations(run / 'plan.txt') or any(
+                            r.source_hint is None or r.source_subindex is not None for r in requests):
+                        return unknown
+                    chapters = [(r.title, chapters[r.source_hint][1]) for r in requests]
+                removed = []
+                choices = {item['key']: item['action'] for item in entries}
+                cleaned = self.core.apply_cleanup_decisions(chapters, candidates, choices, removed=removed)
+                resolved = self.core.position_author_notes(cleaned)
+                if resolved != [tuple(chapter) for chapter in result['chapters']]:
+                    return unknown
+                for before, after, items in zip(cleaned, resolved, removed):
+                    for item in items:
+                        if before != after or deleted[item['key']]['reason'] == '论坛页尾或站务区域':
+                            item['after'] = None
+            except (OSError, ValueError, RuntimeError, IndexError, KeyError):
+                return unknown
+        return [[dict(item, **deleted[item['key']]) for item in items] for items in removed]
+
     def export(self, job_id, revision, confirmed):
         with self.lock:
             job = self.load(job_id)

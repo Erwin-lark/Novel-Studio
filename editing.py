@@ -1,10 +1,12 @@
 """Edit immutable XHTML by writing new pieces referenced by a specific revision."""
 import hashlib
 import re
+from collections import Counter
 from xml.etree import ElementTree as ET
 
 from books import (BookError, has_content, local, node, parse_xml, partition_body,
                    text_of, txt_heading, uid, walk, x)
+from novel_archiver import is_forum_edit
 
 
 # Only isolated, short site notices can be proposed for automatic deletion.
@@ -28,16 +30,24 @@ def read_piece(renderer, cid):
 
 def rows(renderer, entry):
     result = []
+    trailing_edits = []
     for cid in entry['segments']:
         body = read_piece(renderer, cid)
         for index, el in enumerate(blocks(body)):
             value = text_of(el)
             simple = len(el) == 0
+            paragraph = simple and local(el.tag) == 'p' and len(value) <= 160
             result.append(dict(cid=cid, index=index, text=value, editable=simple,
                                heading=local(el.tag).startswith('h'),
                                detected=bool(txt_heading(value.strip())),
-                               noise=bool(simple and local(el.tag) == 'p' and len(value) <= 160
-                                          and NOTICE.fullmatch(value.strip()))))
+                               noise=bool(paragraph and NOTICE.fullmatch(value.strip()))))
+            if paragraph and is_forum_edit(value):
+                trailing_edits.append(result[-1])
+            elif value.strip() or not simple:
+                trailing_edits.clear()
+    # An imported chapter may span several XHTML pieces.
+    for row in trailing_edits:
+        row['noise'] = True
     return result
 
 
@@ -112,6 +122,66 @@ def edit_blocks(renderer, state, entry, edits, *, noise=False):
                 parent.insert(list(parent).index(last) + 1, sibling)
                 last = sibling
         store_pieces(renderer, state, entry, cid, [body])
+
+
+def restoration_points(original, current, records):
+    """Match each gap in the imported paragraphs, accounting for previous restorations."""
+    expected = list(original)
+    offset = 0
+    anchors = {}
+    for item in records:
+        if item['after'] is None:
+            continue
+        # The generated chapter heading is block 0, followed by the retained paragraphs.
+        index = item['after'] + offset
+        if index >= len(expected) or (item['inline'] and index == 0):
+            continue
+        if not item['restored']:
+            anchors[item['id']] = index
+        elif item['inline']:
+            expected[index] += item['text']
+        else:
+            expected.insert(index + 1, item['text'])
+            offset += 1
+    if expected == current:
+        return anchors
+
+    # Never trust an old offset after edits. Both sides must still identify a unique gap.
+    def gaps(lines):
+        return list(zip(lines, [*lines[1:], None]))
+
+    old, live = gaps(expected), gaps(current)
+    unique = {}
+    for index, pair in enumerate(live):
+        unique[pair] = None if pair in unique else index
+    counts = Counter(old)
+    return {key: unique[old[at]] for key, at in anchors.items()
+            if counts[old[at]] == 1 and unique.get(old[at]) is not None}
+
+
+def restore_text(renderer, state, entry, cid, changes):
+    """Write one piece per batch. Insert in reverse so adjacent lines keep their source order."""
+    body = read_piece(renderer, cid)
+    elements = list(blocks(body))
+    parents = {child: parent for parent in body.iter() for child in parent}
+    for index, text, offset in reversed(changes):
+        anchor = elements[index]
+        if offset is not None:
+            value = anchor.text or ''
+            if (type(offset) != int or not 0 <= offset <= len(value) or len(anchor)
+                    or local(anchor.tag) != 'p'):
+                raise BookError('请选择普通正文段落内的插入位置。')
+            anchor.text = value[:offset] + text + value[offset:]
+            continue
+        parent = parents[anchor]
+        sample = next((el for el in parent if el.get('class') == 'body-text'), None)
+        attrs = {k: sample.get(k) for k in ('class', 'style') if sample is not None and sample.get(k)}
+        for line in text.splitlines():
+            paragraph = x('p', attrs, line)
+            paragraph.tail, anchor.tail = anchor.tail, None
+            parent.insert(list(parent).index(anchor) + 1, paragraph)
+            anchor = paragraph
+    store_pieces(renderer, state, entry, cid, [body])
 
 
 def split(renderer, state, siblings, index, line, offset=0):
