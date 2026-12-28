@@ -1356,6 +1356,72 @@ dialog::backdrop {
 #settingsStatus.success {
   color: var(--positive);
 }
+.settingsGroup + .settingsGroup {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.settingsGroupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+#dialogbody .settingsGroupHead h3 {
+  margin: 0;
+}
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 560;
+  background: var(--canvas);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.statusBadge[data-tone="ok"] {
+  background: #eaf5ef;
+  color: var(--positive);
+  border-color: #c2dfd0;
+}
+.statusBadge[data-tone="warn"] {
+  background: #fef6e6;
+  color: #8b5a00;
+  border-color: #efd79f;
+}
+.statusBadge[data-tone="danger"] {
+  background: #fdf0ee;
+  color: var(--error);
+  border-color: #efc9c4;
+}
+.exportFolderCard {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+}
+.exportFolderPath strong {
+  font-size: 14px;
+  font-weight: 600;
+  word-break: break-all;
+}
+.exportFolderCard p {
+  margin: 6px 0 0;
+}
+.exportFolderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.exportFolderActions button.plain {
+  color: var(--dim);
+}
 #warning {
   padding: 12px 20px;
   background: #fff1ec;

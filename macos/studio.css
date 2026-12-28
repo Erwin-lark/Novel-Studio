@@ -118,6 +118,11 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
   }
   #dialogbody label, #dialogbody .counter b { color: var(--ink); }
   .bindTools button, #modal summary, #dialogbody button.jump { color: var(--accent); }
+  .exportFolderCard, .statusBadge { background: var(--canvas); border-color: var(--border); color: var(--ink); }
+  .statusBadge[data-tone="ok"] { background: #1d3c32; color: var(--positive); border-color: #2f5e4e; }
+  .statusBadge[data-tone="warn"] { background: #413314; color: #f6cc74; border-color: #6b521f; }
+  .statusBadge[data-tone="danger"] { background: #4b2626; color: var(--error); border-color: #773a3a; }
+  .exportFolderActions button.plain { color: var(--dim); }
   button:focus-visible, select:focus-visible, summary:focus-visible,
   input:focus-visible, textarea:focus-visible { outline-color: var(--accent); }
 }

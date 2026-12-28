@@ -352,21 +352,39 @@ private struct Snapshot: Decodable {
             message("批量导出", "请先在书架中选择要导出的书籍。")
             return
         }
-        let panel = NSOpenPanel()
-        panel.title = "选择 EPUB 保存文件夹"
-        panel.prompt = "选择文件夹"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = browser.workingDirectory
-        guard let window = view.window else { return }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let folder = panel.url else { return }
-            self?.writeBatch(ids, to: folder)
+        guard !working, view.window != nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let status = browser.exportFolder.status()
+            switch status.state {
+            case .valid:
+                writeBatch(ids, to: nil, useDefaultFolder: true)
+            case .unset:
+                guard let folder = await browser.promptOpenFolder(
+                    title: "选择 EPUB 保存文件夹",
+                    message: "所选书籍将分别保存为独立 EPUB，同名文件会自动编号保留原文件。",
+                    prompt: "选择文件夹"
+                ) else { return }
+                writeBatch(ids, to: folder, useDefaultFolder: false)
+            case .missing, .unauthorized:
+                let choice = await browser.handleUnavailableDefaultFolder(
+                    status: status,
+                    allowOneTimeFileSave: false,
+                    suggestedFilename: nil
+                )
+                switch choice {
+                case .useDefault:
+                    writeBatch(ids, to: nil, useDefaultFolder: true)
+                case .oneTimeFolder(let folder):
+                    writeBatch(ids, to: folder, useDefaultFolder: false)
+                case .oneTimeFile, .cancelled:
+                    return
+                }
+            }
         }
     }
 
-    private func writeBatch(_ ids: [String], to folder: URL) {
+    private func writeBatch(_ ids: [String], to oneTimeFolder: URL?, useDefaultFolder: Bool) {
         guard !working, let window = view.window else { return }
         working = true
         updateAvailability()
@@ -395,6 +413,7 @@ private struct Snapshot: Decodable {
             }
             var failures = [String]()
             var succeeded = 0
+            var destinationPath = oneTimeFolder?.path ?? ""
             for (index, id) in ids.enumerated() {
                 status.stringValue = "正在处理第 \(index + 1) / \(ids.count) 本…"
                 progress.doubleValue = Double(index)
@@ -410,7 +429,16 @@ private struct Snapshot: Decodable {
                         throw Browser.StudioError(reason: info?["error"] as? String ?? "导出接口未返回 EPUB。")
                     }
                     let safe = BatchExportFiles.safeName(raw, id: id)
-                    try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                    if useDefaultFolder {
+                        let saved = try browser.exportFolder.withAuthorizedFolder { folder in
+                            try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                        }
+                        destinationPath = saved.deletingLastPathComponent().path
+                    } else if let oneTimeFolder {
+                        try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: oneTimeFolder)
+                    } else {
+                        throw ExportFolderError.unset
+                    }
                     succeeded += 1
                 } catch {
                     failures.append("《\(library.titleForBook(id))》：\(error.localizedDescription)")
@@ -419,8 +447,15 @@ private struct Snapshot: Decodable {
             }
             status.stringValue = "已完成：成功 \(succeeded) 本，失败 \(failures.count) 本。"
             var detail = "成功保存 \(succeeded) 本 EPUB。"
+            if succeeded > 0 && !destinationPath.isEmpty {
+                detail += "\n保存位置：\(destinationPath)"
+            }
             if !failures.isEmpty { detail += "\n\n失败项目：\n" + failures.joined(separator: "\n") }
-            if succeeded == 0 { detail += "\n请检查所选书籍是否已完成核对并确认，以及目标文件夹权限。" }
+            if succeeded == 0 {
+                detail += useDefaultFolder
+                    ? "\n请检查所选书籍是否已完成核对并确认，或前往「设置」重新授权默认导出文件夹。"
+                    : "\n请检查所选书籍是否已完成核对并确认，以及目标文件夹权限。"
+            }
             message("批量导出完成", detail)
         }
     }

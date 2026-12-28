@@ -354,6 +354,50 @@ function chooseShelfAgent() {
 async function exportShelf() {
   const ids = shelfBooks.filter((b) => shelfSelection.has(b.id)).map((b) => b.id);
   if (!ids.length) return;
+  if (ids.length > 100) throw Error("请选择 1 至 100 本书进行导出。");
+
+  let targetDir = await exportFolderStore.resolveWritableDirectoryOnClick();
+  if (targetDir.mode === "unavailable") {
+    const choice = await askWebUnavailableFolder(targetDir, { single: false });
+    if (choice === "cancel") return;
+    targetDir = choice === "fallback" ? { mode: "fallback" } : choice;
+  }
+
+  if (targetDir.mode === "directory") {
+    modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress max="${ids.length}" value="0"></progress><p class="muted">逐本生成 EPUB 并保存到「${esc(targetDir.name)}」，保留已确认版本与同名防覆盖保护。</p>`);
+    const prog = $("dialogbody").querySelector("progress");
+    const statusEl = $("dialogbody").querySelector('[role="status"]');
+    const failures = [];
+    const reserved = new Set();
+    let succeeded = 0;
+    let folderLost = false;
+    for (const [index, id] of ids.entries()) {
+      const bookTitle = books.find((b) => b.id === id)?.title || id;
+      if (statusEl) statusEl.textContent = `正在处理第 ${index + 1} / ${ids.length} 本：《${bookTitle}》…`;
+      try {
+        const projectDoc = await api("/projects/" + id);
+        const blob = await api(`/projects/${id}/export`, { revision: projectDoc.revision }, "blob");
+        const displayName =
+          (projectDoc.metadata?.title || bookTitle) +
+          (projectDoc.target_title ? " · " + projectDoc.target_title : "") +
+          (projectDoc.edition || "");
+        const safe = exportFolderStore.safeFileName(displayName + ".epub", id);
+        await exportFolderStore.writeWithoutReplacing(targetDir.handle, safe, blob, reserved);
+        succeeded += 1;
+      } catch (err) {
+        if (err?.name === "NotFoundError" || err?.name === "NotAllowedError") folderLost = true;
+        failures.push({ id, title: bookTitle, error: err.message || "导出失败。" });
+      }
+      if (prog) prog.value = index + 1;
+    }
+    if (succeeded === 0) {
+      modal("批量导出失败", `<p role="alert">${folderLost ? "默认导出文件夹不可用或权限已失效，未能写入任何文件。" : "所选书籍均未能导出，请先逐本核对并确认版本，再重试。"}</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(f.title)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "返回书架", "primary")}</div>`);
+      return;
+    }
+    modal("批量导出完成", `<p>已保存 ${succeeded} 本 EPUB 到「${esc(targetDir.name)}」，失败 ${failures.length} 本。同名文件已自动编号，未覆盖原文件。</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(f.title)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "完成", "primary")}</div>`);
+    return;
+  }
+
   modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress></progress><p class="muted">逐本生成 EPUB，保留已确认版本；完成后显示成功数量与失败原因。</p>`);
   try {
     const result = await api("/projects/export-batch", {ids});
@@ -1093,13 +1137,26 @@ function keyHint() {
 }
 async function configure() {
   await loadSettings();
+  const folderInfo = await exportFolderStore.status();
   modal(
-    "Agent 设置",
-    field("API 地址", "endpoint", settings.url, "url") +
+    "设置",
+    `<section class="settingsGroup" aria-labelledby="exportFolderHeading">
+      <div class="settingsGroupHead">
+        <h3 id="exportFolderHeading">默认导出位置</h3>
+        <span id="exportFolderBadge" class="statusBadge"></span>
+      </div>
+      <p class="muted">设置后，单本导出与书架批量导出将直接保存到所选文件夹（重名自动编号，不覆盖原文件）；未设置或清除后恢复每次询问 / 浏览器下载。</p>
+      <div id="exportFolderBox"></div>
+    </section>
+    <section class="settingsGroup" aria-labelledby="agentSettingsHeading">
+      <h3 id="agentSettingsHeading">Agent 模型设置</h3>` +
+      field("API 地址", "endpoint", settings.url, "url") +
       field("API Key", "secret", "", "password") +
       field("模型名", "modelName", settings.model) +
-      `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送消息时，模型会收到指令、当前范围的目录、排版、候选标题、站点提示和最近三轮问答。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>`,
+      `<p class="muted">支持 OpenAI 风格的 Chat Completions。发送消息时，模型会收到指令、当前范围的目录、排版、候选标题、站点提示和最近三轮问答。选择文字后会发送选中内容。</p><p class="muted">设置保存在此实例。更改地址将清除旧密钥。</p><div class="actions">${button("clearKey", "移除密钥")}${button("reset", "清空设置")}${button("test", "保存并测试")}${button("configure", "保存", "primary")}</div>
+    </section>`,
   );
+  renderExportFolderBox(folderInfo);
   if (mode === "agent") origin = $("message");
   $("endpoint").placeholder = "https://api.example.org/v1";
   $("modelName").placeholder = "手动输入模型名";
@@ -1114,6 +1171,104 @@ async function configure() {
     $("secret").value = "";
     $("secret").placeholder = "请为新地址单独填写密钥";
   };
+}
+function renderExportFolderBox(info) {
+  const badge = $("exportFolderBadge");
+  const box = $("exportFolderBox");
+  if (!badge || !box) return;
+  const labels = {
+    valid: ["已授权", "ok"],
+    unset: ["未设置", "muted"],
+    needs_permission: ["需重新授权", "warn"],
+    missing: ["目录不存在", "danger"],
+    unauthorized: ["权限已失效", "danger"],
+    unsupported: ["浏览器受限", "muted"],
+  };
+  const [label, tone] = labels[info.state] || ["未设置", "muted"];
+  badge.textContent = label;
+  badge.dataset.tone = tone;
+  const pathText = info.path
+    ? info.path
+    : info.state === "unsupported"
+      ? "当前仅使用浏览器默认下载 / ZIP 下载"
+      : exportFolderStore.isMacNative()
+        ? "未指定（每次导出弹窗选择保存位置）"
+        : "未指定（使用浏览器默认下载）";
+  const subLabel =
+    info.displayName && info.path && info.displayName !== info.path
+      ? `<small>${esc(info.displayName)}</small>`
+      : "";
+  let actionsHtml = "";
+  if (info.state === "unset") {
+    actionsHtml = button("chooseExportFolder", "选择文件夹…", "border");
+  } else if (info.state === "valid") {
+    actionsHtml =
+      button("chooseExportFolder", "更改文件夹…", "border") +
+      button("clearExportFolder", "清除", "plain");
+  } else if (info.state === "needs_permission") {
+    actionsHtml =
+      button("reauthExportFolder", "重新授权", "primary") +
+      button("chooseExportFolder", "更改文件夹…", "border") +
+      button("clearExportFolder", "清除", "plain");
+  } else if (info.state === "missing") {
+    actionsHtml =
+      button("chooseExportFolder", "重新选择文件夹…", "primary") +
+      button("clearExportFolder", "清除", "plain");
+  } else if (info.state === "unauthorized") {
+    actionsHtml =
+      (exportFolderStore.isMacNative()
+        ? button("chooseExportFolder", "重新授权 / 重新选择…", "primary")
+        : button("reauthExportFolder", "重新授权", "primary") +
+          button("chooseExportFolder", "重新选择…", "border")) +
+      button("clearExportFolder", "清除", "plain");
+  }
+  box.innerHTML = `<div class="exportFolderCard">
+    <div class="exportFolderPath"><strong>${esc(pathText)}</strong>${subLabel}</div>
+    <p class="muted">${esc(info.detail)}</p>
+    ${actionsHtml ? `<div class="exportFolderActions">${actionsHtml}</div>` : ""}
+  </div>`;
+}
+async function runExportFolderSetting(op) {
+  const version = dialogVersion;
+  const status = $("settingsStatus");
+  const warning = $("warning");
+  status.classList.remove("success");
+  warning.textContent = "";
+  status.textContent = op === "clear" ? "正在清除…" : "正在等待系统目录授权…";
+  try {
+    const res =
+      op === "choose"
+        ? await exportFolderStore.choose()
+        : op === "reauth"
+          ? await exportFolderStore.reauthorize()
+          : await exportFolderStore.clear();
+    if (version !== dialogVersion) return;
+    renderExportFolderBox(res.status);
+    if (op === "clear") {
+      status.classList.add("success");
+      status.textContent = "已清除默认导出位置，恢复为每次导出询问 / 浏览器默认下载。";
+    } else if (res.cancelled) {
+      status.textContent = res.denied
+        ? "未授予读写权限，原默认导出设置保持不变。"
+        : "已取消选择，原默认导出设置保持不变。";
+    } else if (res.missing) {
+      status.textContent = "";
+      warning.textContent = "原授权文件夹不存在或已被移动，请重新选择文件夹。";
+    } else if (res.status.state === "valid") {
+      status.classList.add("success");
+      status.textContent = "已保存默认导出位置并完成读写授权。";
+    } else {
+      status.textContent = "";
+      warning.textContent = res.status.detail;
+    }
+  } catch (e) {
+    if (version !== dialogVersion) return;
+    status.textContent = "";
+    warning.textContent = e.message || "无法更新默认导出位置。";
+    try {
+      renderExportFolderBox(await exportFolderStore.status());
+    } catch {}
+  }
 }
 async function configureSave(test = false, clearKey = false) {
   const version = dialogVersion;
@@ -1871,14 +2026,415 @@ async function review() {
   );
 }
 
+const exportFolderStore = (() => {
+  const DB_NAME = "novel-studio-preferences";
+  const STORE = "settings";
+  const RECORD_KEY = "defaultExportFolder:" + (base || "/");
+
+  function isMacNative() {
+    return Boolean(window.webkit?.messageHandlers?.studioNative);
+  }
+  function nativeCall(payload) {
+    return window.webkit.messageHandlers.studioNative.postMessage(payload);
+  }
+  function supportsWebDirectoryPicker() {
+    return (
+      typeof window.showDirectoryPicker === "function" &&
+      Boolean(window.isSecureContext) &&
+      typeof window.indexedDB !== "undefined"
+    );
+  }
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("无法打开浏览器本地存储。"));
+    });
+  }
+  async function idbGet() {
+    const db = await openDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readonly");
+        const req = tx.objectStore(STORE).get(RECORD_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function idbSet(value) {
+    const db = await openDb();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).put(value, RECORD_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function idbDelete() {
+    const db = await openDb();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(RECORD_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+  async function verifyDirectoryExists(handle) {
+    if (typeof handle.keys === "function") {
+      const iter = handle.keys();
+      await iter.next();
+    }
+  }
+  function unsupportedStatus() {
+    const detail = !window.isSecureContext
+      ? "当前连接不是安全上下文（需 HTTPS 或本机 localhost / 127.0.0.1），浏览器受限无法授权本地目录。导出时将继续无缝使用浏览器默认下载或 ZIP 下载。"
+      : "当前浏览器不支持 File System Access 目录授权（建议使用桌面端 Chrome 或 Edge）。导出时将继续无缝使用浏览器默认下载或 ZIP 下载。";
+    return { mode: "web", state: "unsupported", path: "", displayName: "", detail };
+  }
+  async function status() {
+    if (isMacNative()) return await nativeCall({ op: "getExportFolderStatus" });
+    if (!supportsWebDirectoryPicker()) return unsupportedStatus();
+    let record;
+    try {
+      record = await idbGet();
+    } catch {
+      return {
+        mode: "web",
+        state: "unset",
+        path: "",
+        displayName: "",
+        detail: "无法读取浏览器持久化存储，将使用浏览器默认下载。",
+      };
+    }
+    if (!record?.handle) {
+      return {
+        mode: "web",
+        state: "unset",
+        path: "",
+        displayName: "",
+        detail: "未设置默认导出位置。单本导出与书架批量导出将使用浏览器默认下载。",
+      };
+    }
+    const name = record.name || record.handle.name || "已选文件夹";
+    let perm;
+    try {
+      perm = await record.handle.queryPermission({ mode: "readwrite" });
+    } catch {
+      perm = "denied";
+    }
+    if (perm === "granted") {
+      try {
+        await verifyDirectoryExists(record.handle);
+        return {
+          mode: "web",
+          state: "valid",
+          path: name,
+          displayName: name,
+          detail: "已授予读写权限。单本导出与书架批量导出将直接写入该文件夹，重名时自动编号保留原文件。",
+        };
+      } catch (err) {
+        if (err?.name === "NotFoundError") {
+          return {
+            mode: "web",
+            state: "missing",
+            path: name,
+            displayName: name,
+            detail: "原授权文件夹不存在或已被移动。请重新选择文件夹或清除此设置。",
+          };
+        }
+        return {
+          mode: "web",
+          state: "unauthorized",
+          path: name,
+          displayName: name,
+          detail: "无法访问该文件夹，请重新授权或选择其他文件夹。",
+        };
+      }
+    }
+    if (perm === "prompt") {
+      return {
+        mode: "web",
+        state: "needs_permission",
+        path: name,
+        displayName: name,
+        detail: "已记住该文件夹，重启或重新打开标签页后需重新确认读写权限。点击「重新授权」或导出时确认即可继续。",
+      };
+    }
+    return {
+      mode: "web",
+      state: "unauthorized",
+      path: name,
+      displayName: name,
+      detail: "该文件夹的读写权限已被拒绝或撤销。请重新授权、重新选择文件夹，或清除恢复浏览器下载。",
+    };
+  }
+  async function choose() {
+    if (isMacNative()) return await nativeCall({ op: "chooseExportFolder" });
+    if (!supportsWebDirectoryPicker()) {
+      throw Error("当前浏览器环境不支持本地文件夹授权，将继续使用浏览器默认下载。");
+    }
+    let handle;
+    try {
+      handle = await window.showDirectoryPicker({
+        id: "novel-studio-export",
+        mode: "readwrite",
+      });
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        return { cancelled: true, status: await status() };
+      }
+      throw err;
+    }
+    let perm = await handle.queryPermission({ mode: "readwrite" });
+    if (perm !== "granted") {
+      perm = await handle.requestPermission({ mode: "readwrite" });
+    }
+    if (perm !== "granted") {
+      return { cancelled: true, denied: true, status: await status() };
+    }
+    await idbSet({ handle, name: handle.name, updatedAt: Date.now() });
+    return { cancelled: false, status: await status() };
+  }
+  async function reauthorize() {
+    if (isMacNative()) return await choose();
+    if (!supportsWebDirectoryPicker()) return { cancelled: true, status: unsupportedStatus() };
+    const record = await idbGet();
+    if (!record?.handle) return await choose();
+    let perm = await record.handle.queryPermission({ mode: "readwrite" });
+    if (perm !== "granted") {
+      perm = await record.handle.requestPermission({ mode: "readwrite" });
+    }
+    if (perm !== "granted") {
+      return { cancelled: true, denied: true, status: await status() };
+    }
+    try {
+      await verifyDirectoryExists(record.handle);
+    } catch (err) {
+      if (err?.name === "NotFoundError") {
+        return { cancelled: false, missing: true, status: await status() };
+      }
+      throw err;
+    }
+    return { cancelled: false, status: await status() };
+  }
+  async function clear() {
+    if (isMacNative()) return await nativeCall({ op: "clearExportFolder" });
+    if (typeof window.indexedDB !== "undefined") await idbDelete();
+    return { status: await status() };
+  }
+  async function resolveWritableDirectoryOnClick() {
+    if (isMacNative() || !supportsWebDirectoryPicker()) return { mode: "fallback" };
+    let record;
+    try {
+      record = await idbGet();
+    } catch {
+      return { mode: "fallback" };
+    }
+    if (!record?.handle) return { mode: "fallback" };
+    const name = record.name || record.handle.name || "已选文件夹";
+    let perm;
+    try {
+      perm = await record.handle.queryPermission({ mode: "readwrite" });
+      if (perm === "prompt") perm = await record.handle.requestPermission({ mode: "readwrite" });
+    } catch {
+      perm = "denied";
+    }
+    if (perm !== "granted") return { mode: "unavailable", reason: "unauthorized", name };
+    try {
+      await verifyDirectoryExists(record.handle);
+    } catch (err) {
+      return {
+        mode: "unavailable",
+        reason: err?.name === "NotFoundError" ? "missing" : "unauthorized",
+        name,
+      };
+    }
+    return { mode: "directory", handle: record.handle, name };
+  }
+  function safeFileName(raw, id = "") {
+    const leaf = String(raw || "").split(/[\\/]/).pop() || "";
+    const dot = leaf.lastIndexOf(".");
+    const ext = dot > 0 ? leaf.slice(dot + 1).replace(/[\\/:*?"<>|\x00-\x1f]/g, "").trim() : "";
+    const rawStem = dot > 0 ? leaf.slice(0, dot) : leaf;
+    const stem = rawStem.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim();
+    const cleanStem = (stem || (id ? "书籍-" + id.slice(0, 8) : "导出书籍")).slice(0, 180);
+    return ext ? `${cleanStem}.${ext}` : cleanStem;
+  }
+  async function writeWithoutReplacing(dirHandle, filename, blob, reservedNames = null) {
+    const dot = filename.lastIndexOf(".");
+    const stem = dot > 0 ? filename.slice(0, dot) : filename;
+    const ext = dot > 0 ? filename.slice(dot) : "";
+    let candidate = filename;
+    let index = 2;
+    while (index <= 10000) {
+      let exists = Boolean(reservedNames?.has(candidate.toLowerCase()));
+      if (!exists) {
+        try {
+          await dirHandle.getFileHandle(candidate, { create: false });
+          exists = true;
+        } catch (err) {
+          if (err?.name !== "NotFoundError") throw err;
+        }
+      }
+      if (!exists) break;
+      candidate = `${stem} (${index})${ext}`;
+      index += 1;
+    }
+    if (index > 10000) throw Error("目标文件夹中同名文件过多，请清理后重试。");
+    const fileHandle = await dirHandle.getFileHandle(candidate, { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(blob);
+      await writable.close();
+    } catch (err) {
+      try {
+        await writable.abort();
+      } catch {}
+      throw err;
+    }
+    reservedNames?.add(candidate.toLowerCase());
+    return candidate;
+  }
+  return {
+    isMacNative,
+    nativeCall,
+    supportsWebDirectoryPicker,
+    status,
+    choose,
+    reauthorize,
+    clear,
+    resolveWritableDirectoryOnClick,
+    safeFileName,
+    writeWithoutReplacing,
+  };
+})();
+
+function askWebUnavailableFolder(info, options = {}) {
+  return new Promise((resolve) => {
+    const reasonText =
+      info.reason === "missing"
+        ? `原默认导出文件夹「${esc(info.name)}」不存在或已被移动。`
+        : `默认导出文件夹「${esc(info.name)}」的读写权限未授予或已失效。`;
+    const reauthBtn =
+      info.reason !== "missing"
+        ? `<button type="button" class="primary" id="webFolderReauth">重新授权「${esc(info.name)}」</button>`
+        : "";
+    const chooseBtn = `<button type="button" class="${info.reason === "missing" ? "primary" : "border"}" id="webFolderChoose">重新选择默认文件夹…</button>`;
+    const fallbackBtn = `<button type="button" class="border" id="webFolderFallback">${options.single ? "本次改为浏览器下载" : "本次改用 ZIP 下载"}</button>`;
+    const cancelBtn = `<button type="button" id="webFolderCancel">取消</button>`;
+    const token = modal(
+      "默认导出文件夹不可用",
+      `<p>${reasonText}</p>
+      <p class="muted">原有设置不会丢失。你可以重新授权、选择新的默认文件夹，或本次改用浏览器下载。</p>
+      <div class="actions">${cancelBtn}${fallbackBtn}${chooseBtn}${reauthBtn}</div>`,
+    );
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      $("modal").removeEventListener("close", onModalClose);
+      resolve(value);
+    };
+    const onModalClose = () => finish("cancel");
+    $("modal").addEventListener("close", onModalClose, { once: true });
+
+    const setStatus = (msg) => {
+      if (dialogVersion === token) $("warning").textContent = msg;
+    };
+
+    $("webFolderCancel").addEventListener("click", () => {
+      dismiss();
+      finish("cancel");
+    });
+    $("webFolderFallback").addEventListener("click", async () => {
+      if (options.blob && options.filename) {
+        saveBlob(options.blob, options.filename);
+        notify("已生成 " + options.filename);
+        finish("saved");
+        return;
+      }
+      finish("fallback");
+    });
+    $("webFolderChoose").addEventListener("click", async () => {
+      try {
+        const res = await exportFolderStore.choose();
+        if (res.cancelled) {
+          setStatus(res.denied ? "未授予读写权限，原设置保持不变。" : "已取消选择，原设置保持不变。");
+          return;
+        }
+        const dir = await exportFolderStore.resolveWritableDirectoryOnClick();
+        if (dir.mode !== "directory") {
+          setStatus("无法写入所选文件夹，请重试或改用浏览器下载。");
+          return;
+        }
+        if (options.blob && options.filename) {
+          const savedName = await exportFolderStore.writeWithoutReplacing(
+            dir.handle,
+            exportFolderStore.safeFileName(options.filename, state?.id),
+            options.blob,
+          );
+          notify(`已保存到「${dir.name}」：${savedName}`);
+          finish("saved");
+          return;
+        }
+        finish(dir);
+      } catch (err) {
+        setStatus(err.message || "选择文件夹失败。");
+      }
+    });
+    if ($("webFolderReauth")) {
+      $("webFolderReauth").addEventListener("click", async () => {
+        try {
+          const res = await exportFolderStore.reauthorize();
+          if (res.cancelled) {
+            setStatus("未授予读写权限，原设置保持不变。");
+            return;
+          }
+          if (res.missing) {
+            setStatus("原文件夹已不存在，请点击「重新选择默认文件夹…」。");
+            return;
+          }
+          const dir = await exportFolderStore.resolveWritableDirectoryOnClick();
+          if (dir.mode !== "directory") {
+            setStatus("未能获得读写权限，请重新选择或改用浏览器下载。");
+            return;
+          }
+          if (options.blob && options.filename) {
+            const savedName = await exportFolderStore.writeWithoutReplacing(
+              dir.handle,
+              exportFolderStore.safeFileName(options.filename, state?.id),
+              options.blob,
+            );
+            notify(`已保存到「${dir.name}」：${savedName}`);
+            finish("saved");
+            return;
+          }
+          finish(dir);
+        } catch (err) {
+          setStatus(err.message || "重新授权失败。");
+        }
+      });
+    }
+  });
+}
+
 async function download(kind) {
   const backup = kind === "bundle";
-  if (!backup) await api(project("confirm"), { revision: state.revision });
-  const blob = await api(
-    project(kind),
-    backup ? undefined : { revision: state.revision },
-    "blob",
-  );
   const title =
     state.metadata.title +
     (state.target_title ? " · " + state.target_title : "") +
@@ -1887,6 +2443,64 @@ async function download(kind) {
     (new TextEncoder().encode(title).length > 220
       ? Array.from(title).slice(0, 50).join("") + "-" + state.id.slice(0, 8)
       : title) + (backup ? ".epubstudio" : kind === "txt" ? ".txt" : ".epub");
+
+  if (exportFolderStore.isMacNative()) {
+    if (!backup) await api(project("confirm"), { revision: state.revision });
+    const res = await exportFolderStore.nativeCall({
+      op: "exportProjectFile",
+      path: "/api" + project(kind),
+      method: backup ? "GET" : "POST",
+      body: backup ? null : { revision: state.revision },
+      filename: name,
+    });
+    if (res?.cancelled) return;
+    dismiss();
+    notify(
+      res?.usedDefault
+        ? `已保存到默认位置：${res.filename}`
+        : `已生成 ${res?.filename || name}`,
+    );
+    return;
+  }
+
+  let targetDir = await exportFolderStore.resolveWritableDirectoryOnClick();
+  if (targetDir.mode === "unavailable") {
+    const choice = await askWebUnavailableFolder(targetDir, { single: true });
+    if (choice === "cancel") return;
+    targetDir = choice === "fallback" ? { mode: "fallback" } : choice;
+  }
+
+  if (!backup) await api(project("confirm"), { revision: state.revision });
+  const blob = await api(
+    project(kind),
+    backup ? undefined : { revision: state.revision },
+    "blob",
+  );
+
+  if (targetDir.mode === "directory") {
+    try {
+      const savedName = await exportFolderStore.writeWithoutReplacing(
+        targetDir.handle,
+        exportFolderStore.safeFileName(name, state.id),
+        blob,
+      );
+      dismiss();
+      notify(`已保存到「${targetDir.name}」：${savedName}`);
+      return;
+    } catch (err) {
+      const outcome = await askWebUnavailableFolder(
+        {
+          mode: "unavailable",
+          reason: err?.name === "NotFoundError" ? "missing" : "unauthorized",
+          name: targetDir.name,
+        },
+        { single: true, blob, filename: name },
+      );
+      if (outcome === "saved") dismiss();
+      return;
+    }
+  }
+
   saveBlob(blob, name);
   dismiss();
   notify("已生成 " + name);
@@ -2043,6 +2657,9 @@ const actions = {
       "<p>拖入 TXT、可重排 EPUB 或项目备份，或通过网页采集已获授权的作品。</p><p>「合并书籍」将多本书按顺序合成一本新 EPUB。要向已打开的书追加章节，选择「添加内容」。</p><p>在「排版迁移」选择母版，添加一本或多本书，逐章预览后生成独立的新书。TXT 和 EPUB 可直接使用，MOBI 需要本地 Calibre。成功的书可分别下载或打包下载。</p><p>点击段落编辑，按 ⌘ / Ctrl + S 保存。用「整理章节」调整结构。切换至预览查看成书效果，导出前核对提示。</p><p>Agent 可选，需要配置模型。建议可以逐项核对、应用和撤销。</p>",
     ),
   settings: configure,
+  chooseExportFolder: () => runExportFolderSetting("choose"),
+  reauthExportFolder: () => runExportFolderSetting("reauth"),
+  clearExportFolder: () => runExportFolderSetting("clear"),
   newChat: resetConversation,
   configure: () => configureSave(),
   test: () => configureSave(true),
