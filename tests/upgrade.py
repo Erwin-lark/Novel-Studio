@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import secrets
 import subprocess
 import sys
@@ -93,6 +94,7 @@ def launch(build, home, root, *, cli=False, interrupt=False):
         try:
             yield connect(proc)
         finally:
+            expected = 0
             if proc.poll() is None:
                 if interrupt:
                     proc.kill()
@@ -100,12 +102,14 @@ def launch(build, home, root, *, cli=False, interrupt=False):
                     proc.stdin.close()
                 else:
                     proc.terminate()
+                    if os.name == 'nt':
+                        expected = 1  # TerminateProcess has no graceful SIGTERM handler.
             try:
                 proc.wait(15)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 raise
-            if not interrupt and proc.returncode:
+            if not interrupt and proc.returncode != expected:
                 raise RuntimeError(f'{build.name} exited with {proc.returncode}')
 
 
@@ -193,7 +197,7 @@ def review(api, pid, owner):
     api(path + 'undo', dict(revision=changed['revision']))
 
 
-def snapshot(api, pid, root):
+def snapshot(api, pid, root, build):
     path = 'projects/' + pid + '/'
     values = {name: api(name) for name in ('projects', 'trash', 'collections', 'settings')}
     for item in values['projects']:
@@ -207,22 +211,30 @@ def snapshot(api, pid, root):
     title, body = json.loads((run / 'result.json').read_bytes())['chapters'][0]
     values['source'] = dict(title=title, body=body)
     preview = api(path + 'collection', job=job['id'], chapter=0)
-    assert preview == values['source'] or preview == job
+    if (runtime(build)[1] / 'workspace.py').exists():
+        assert preview == values['source']
+    else:
+        assert preview == job
     return values
 
 
 def manifest(root):
-    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in root.rglob('*') if path.is_file() and path.relative_to(root).as_posix()
             not in ('instance.lock', 'runtime.json')}
 
 
 def rehearse(builds, folder):
     mac = builds[0].suffix == '.app'
+    if any((build.suffix == '.app') != mac for build in builds):
+        raise ValueError('Supply builds from one client and channel')
     if mac:
         identifiers = {plistlib.loads((b / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier'] for b in builds}
         assert len(identifiers) == 1, 'Mac channel or candidate identity changed'
-        default = Path('Library/Application Support') / identifiers.pop()
+        identifier = identifiers.pop()
+        if not re.fullmatch(r'[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)+', identifier):
+            raise ValueError('Invalid bundle identifier')
+        default = Path('Library/Application Support') / identifier
     elif sys.platform == 'darwin':
         default = Path('Library/Application Support/Novel Studio')
     elif sys.platform == 'win32':
@@ -240,7 +252,7 @@ def rehearse(builds, folder):
         collection(old, home, root, pid)
         with launch(old, home, root) as api:
             review(api, pid, owner)
-            baseline = snapshot(api, pid, root)
+            baseline = snapshot(api, pid, root, old)
             assert 'harbor ' + owner in baseline['source']['body']
             assert baseline[pid]['can_undo'] and baseline[pid]['can_redo']
             assert baseline[pid]['metadata']['author'] == owner
@@ -256,9 +268,10 @@ def rehearse(builds, folder):
         for phase, build in [('upgrade', new), ('restart', new), ('interrupt', new), ('fallback', old), ('retry', new)]:
             for home, root, pid, baseline, files in profiles:
                 with launch(build, home, root, cli=phase in ('restart', 'retry'), interrupt=phase == 'interrupt') as api:
-                    actual = snapshot(api, pid, root)
+                    actual = snapshot(api, pid, root, build)
                     assert baseline == actual, [k for k in baseline if actual.get(k) != baseline[k]]
-                assert manifest(root) == files, 'Shelf contents changed'
+                current = manifest(root)
+                assert files == current, [k for k in files.keys() | current.keys() if files.get(k) != current.get(k)]
             print(build.name, phase, 'A+B OK')
         old = new
 

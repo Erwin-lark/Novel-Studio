@@ -38,6 +38,17 @@ async function saveAndReopen(page) {
   assert.deepEqual(loaded, { current: book.tree[1].id, revision: book.revision + 1 });
   assert.equal(await text.innerText(), '待保存的结尾。');
   await page.evaluate(() => home());
+  // v1.3.1 stores its position only in the current tab. Adopt it on first reopen.
+  const restored = await page.evaluate(async () => {
+    const file = new File(['第一章 旧书\n起点。\n第二章 来信\n信件。'], '同名书.txt');
+    const legacy = await api('/import?name=sample.txt', file);
+    bookmark(legacy.id, legacy.tree[1].id);
+    await open(legacy);
+    return { expected: legacy.tree[1].id, selected: current, saved: (await api('/projects/' + legacy.id)).bookmark };
+  });
+  assert.equal(restored.selected, restored.expected);
+  assert.equal(restored.saved, restored.expected);
+  await page.evaluate(() => home());
 }
 
 async function test(page) {
@@ -125,7 +136,7 @@ async function main() {
     await page.waitForSelector('#libraryTitle');
     await saveAndReopen(page);
     await test(page);
-    console.log('Append dialog, exact URL, idempotent retry, polling and target isolation passed.');
+    console.log('Save retry, progress, append dialog, exact URL, polling and target isolation passed.');
   } finally {
     if (server.exitCode === null && server.kill()) await once(server, 'exit');
     if (browser) await browser.close();
