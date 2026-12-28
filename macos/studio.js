@@ -15,6 +15,7 @@ const macStudio = (() => {
   }
   function publish() {
     if (!state && !$("lead").hasChildNodes()) return;
+    if (!state && document.title !== "合页 · Novel-Studio") document.title = "合页 · Novel-Studio";
     if (!state || lastTree !== state.tree) textRedo = false;
     const data = {
       id: state?.id || "", title: state ? $("title").textContent : "", current: current || "",

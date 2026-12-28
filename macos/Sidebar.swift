@@ -57,7 +57,7 @@ final class Chapter: NSObject, Decodable {
         let artwork = Bundle.main.url(forResource: "Studio", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
         let logo = NSImageView(image: artwork ?? NSApp.applicationIconImage)
         logo.imageScaling = .scaleProportionallyUpOrDown
-        let name = NSTextField(labelWithString: "Novel Studio")
+        let name = NSTextField(labelWithString: Release.appName)
         name.font = .systemFont(ofSize: 17, weight: .bold)
         let brand = NSStackView(views: [logo, name])
         brand.spacing = 8

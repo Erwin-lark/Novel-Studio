@@ -16,6 +16,7 @@ from release import FILES, REPO, ROOT, digest, numbers, run
 
 CACHE = ROOT / '.mac-build' / 'cache'
 BUNDLE = 'com.github.erwin-lark.NovelStudio'
+APP_NAME = 'Novel-Studio'
 MINIMUM = '13.0'
 FEED = 'mac-arm64.xml'
 CHECKSUMS = 'mac-arm64.sha256'
@@ -61,9 +62,8 @@ def build_number(tag):
     return str(major * 10000 + minor * 100 + patch)
 
 
-def dmg_name(tag, preview=False):
-    suffix = '-Preview' if preview else ''
-    return f'Novel-Studio-{tag}{suffix}-arm64.dmg'
+def dmg_name(tag):
+    return f'{APP_NAME}-{tag}-arm64.dmg'
 
 
 def origin(tag):
@@ -74,10 +74,10 @@ def feed(tag, base, identifier, signature, size):
     xml = ET.Element('rss', version='2.0')
     channel = ET.SubElement(xml, 'channel')
     ns = '{' + NAMESPACE + '}'
-    ET.SubElement(channel, 'title').text = 'Novel Studio'
+    ET.SubElement(channel, 'title').text = APP_NAME
     ET.SubElement(channel, ns + 'bundleIdentifier').text = identifier
     item = ET.SubElement(channel, 'item')
-    ET.SubElement(item, 'title').text = 'Novel Studio ' + tag
+    ET.SubElement(item, 'title').text = f'{APP_NAME} {tag}'
     ET.SubElement(item, ns + 'version').text = build_number(tag)
     ET.SubElement(item, ns + 'shortVersionString').text = tag[1:]
     ET.SubElement(item, ns + 'minimumSystemVersion').text = MINIMUM
@@ -171,8 +171,7 @@ def install_sparkle(directory, contents, signing):
 
 
 def prepare(directory, signing):
-    name = 'Novel-Studio Preview.app' if signing.preview else 'Novel-Studio.app'
-    contents = directory / 'image' / name / 'Contents'
+    contents = directory / 'image' / f'{APP_NAME}.app' / 'Contents'
     resources = contents / 'Resources'
     (contents / 'MacOS').mkdir(parents=True)
     studio = resources / 'studio'
@@ -204,15 +203,15 @@ def prepare(directory, signing):
 
 
 def metadata(tag, commit, signing, local):
-    info = dict(CFBundleIdentifier=signing.identifier, CFBundleName='Novel Studio',
-                CFBundleExecutable='Novel-Studio', CFBundleIconFile='Studio', CFBundlePackageType='APPL',
+    info = dict(CFBundleIdentifier=signing.identifier, CFBundleName=APP_NAME,
+                CFBundleExecutable=APP_NAME, CFBundleIconFile='Studio', CFBundlePackageType='APPL',
                 CFBundleVersion=build_number(tag), CFBundleShortVersionString=tag[1:],
                 CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh-Hans', 'en'],
                 NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
                 NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
                 StudioCommit=commit)
     if signing.preview:
-        info['CFBundleName'] = 'Novel Studio Preview'
+        info['CFBundleDisplayName'] = APP_NAME
     else:
         info.update(SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
                     SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
@@ -239,9 +238,8 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     signing.sign(app)
     command('codesign', '--verify', '--deep', '--strict', app)
     signing.notarize(app, directory)
-    dmg = dest / dmg_name(tag, signing.preview)
-    volume = 'Novel Studio Preview ' if signing.preview else 'Novel Studio '
-    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', volume + tag,
+    dmg = dest / dmg_name(tag)
+    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', f'{APP_NAME} {tag}',
             '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
     signing.sign(dmg)
     signing.notarize(dmg, directory)
@@ -250,8 +248,11 @@ def build(directory, app, signing, tag, commit, dest, local=None):
         command('codesign', '--verify', '--strict', dmg)
         verify_image(directory, dmg, app.name, info, preview=True)
         checksum = digest(dmg)
-        dmg.with_suffix('.sha256').write_text(f'{checksum}  {dmg.name}\n', encoding='ascii')
+        checksum_file = dmg.with_suffix('.sha256')
+        checksum_file.write_text(f'{checksum}  {dmg.name}\n', encoding='ascii')
         print(tag, 'manual preview, build', build_number(tag), 'SHA256', checksum, dmg)
+        for asset in (dmg, checksum_file):
+            print('URL after publication:', origin(tag) + '/' + asset.name)
         return
     signature = signing.update('-p', dmg)
     xml = dest / FEED
@@ -289,6 +290,8 @@ def verify_image(directory, dmg, name, expected, preview=False):
 def verify_release(folder, tag, commit, checksum):
     """Bind the tested DMG, signed feed and sealed app to the precise Web release."""
     dmg = folder / dmg_name(tag)
+    if dmg.with_suffix('.sha256').exists():
+        raise SystemExit('Manual Mac downloads cannot be published as Sparkle updates')
     xml = folder / FEED
     hashes = folder / CHECKSUMS
     if digest(hashes) != checksum or hashes.read_text(encoding='ascii') != checksums(dmg, xml):

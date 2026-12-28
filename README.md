@@ -11,25 +11,29 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
-### Mac Preview · Mac 预览版
+### Mac manual updates · Mac 手动更新版
 
-For Apple silicon and macOS 13 or later, look for an asset ending in `-Preview-arm64.dmg` and the matching `.sha256` file. Compare the SHA-256 digest, open the disk image, drag **Novel-Studio Preview.app** into Applications, eject the disk and double-click the installed copy. Python is bundled.
+For Apple silicon and macOS 13 or later, choose a release marked for manual updates. Download `Novel-Studio-v<version>-arm64.dmg` and `Novel-Studio-v<version>-arm64.sha256` from the same release. Compare the SHA-256 digest, open the disk image, drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. Python is bundled.
 
-在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择文件名以 `-Preview-arm64.dmg` 结尾的镜像和同名 `.sha256` 校验文件。核对 SHA-256 后打开镜像，将 **Novel-Studio Preview.app** 拖入「应用程序」，推出镜像，双击已安装的副本。应用内置 Python。
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择标明手动更新的发布版本，下载同一版本的 `Novel-Studio-v<版本>-arm64.dmg` 和 `Novel-Studio-v<版本>-arm64.sha256`。核对 SHA-256 后打开镜像，将 **Novel-Studio.app** 拖入「应用程序」，推出镜像，双击已安装的副本。应用内置 Python。
 
-The preview is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, first check that you trust the download and its checksum. Where your Mac allows it, choose **System Settings → Privacy & Security → Open Anyway** after the first launch attempt, then confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
+The manual build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, first check that you trust the download and its checksum. Where your Mac allows it, choose **System Settings → Privacy & Security → Open Anyway** after the first launch attempt, then confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
-预览版采用临时签名，未经 Apple 公证。如果 macOS 提示无法验证开发者，请先确认下载来源可信且校验值一致。首次尝试打开后，若系统允许，请在 **系统设置 → 隐私与安全性** 中选择 **仍要打开**，再确认打开。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
+手动更新版采用临时签名，未经 Apple 公证。如果 macOS 提示无法验证开发者，请先确认下载来源可信且校验值一致。首次尝试打开后，若系统允许，请在 **系统设置 → 隐私与安全性** 中选择 **仍要打开**，再确认打开。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
 
-Use **手动更新…** in the app menu to visit Releases. Download and verify a newer Preview DMG, save your edits, quit and replace the installed preview. Its shelf and settings persist in `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`. Use `.epubstudio` backups to move books between the Web, Preview and production shelves.
+Use **Novel-Studio → 手动更新…** to visit Releases. Follow the current download links even if an older dialog shows a previous filename. Save and back up your books, quit the app and replace the installed manual copy. Its shelf and settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`. Use `.epubstudio` backups to move books between the Web, manual and signed-update editions.
 
-通过应用菜单的 **手动更新…** 打开发布页。下载并核对版本更高的 Preview 镜像，保存书稿并退出，再替换已安装的预览版。预览版书架与设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`。在 Web、预览版和正式版书架间迁移作品，请使用 `.epubstudio` 项目备份。
+通过 **Novel-Studio → 手动更新…** 打开发布页。旧版提示可能沿用原文件名，请按新版发布页的链接下载并核对镜像。保存并备份书稿，退出应用，再替换已安装的手动更新版。书架和设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/`。在 Web、手动更新版和签名更新版之间迁移作品，请使用 `.epubstudio` 项目备份。
+
+**Upgrading from v1.2.1.** Finder may keep both apps because the name changed. Quit **Novel-Studio Preview.app**, install **Novel-Studio.app** and open the new copy directly in Finder. Check the version, shelf and settings before removing just the old app and replacing its Dock shortcut. If the signed-update edition already occupies that name, use a separate subfolder for the manual copy.
+
+**从 v1.2.1 升级。** 改名后访达可能保留两个应用。退出 **Novel-Studio Preview.app**，安装 **Novel-Studio.app**，在访达中直接打开新副本。确认版本、书架和设置后，仅移除旧应用并重新固定程序坞图标。若已有同名的签名更新版，请将手动更新版放入独立子文件夹。
 
 ### Mac app with signed updates · 支持签名更新的 Mac 正式版
 
-On Apple silicon with macOS 13 or later, choose a release with a `Novel-Studio-v…-arm64.dmg` file. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
+On Apple silicon with macOS 13 or later, choose the signed-update edition with `mac-arm64.xml` and `mac-arm64.sha256` alongside the DMG. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
 
-在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择带 `Novel-Studio-v…-arm64.dmg` 的发行版。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择同时提供 DMG、`mac-arm64.xml` 和 `mac-arm64.sha256` 的签名更新版本。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
 
 Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, then Control-click for actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
 
@@ -39,9 +43,9 @@ Select one book and click **Agent 对话** on the shelf, or open it from the edi
 
 在书架选中一本书，点工具栏 **Agent 对话**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
 
-Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel-Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
 
-按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 核对与导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
+按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 核对与导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel-Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
 
 The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **核对与导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
 

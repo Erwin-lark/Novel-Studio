@@ -22,7 +22,7 @@ func message(_ title: String, _ text: String) {
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeMenu()
         window.isReleasedWhenClosed = false
-        window.title = "合页 · Novel Studio"
+        window.title = "合页 · \(Release.appName)"
         window.minSize = NSSize(width: 600, height: 490)
         window.collectionBehavior = [.fullScreenPrimary]
         window.delegate = self
@@ -132,13 +132,13 @@ func message(_ title: String, _ text: String) {
             menu.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = child
             return child
         }
-        let app = submenu("Novel Studio")
-        app.addItem(withTitle: "关于 Novel Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let app = submenu(Release.appName)
+        app.addItem(withTitle: "关于 \(Release.appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         studio.add("settings", to: app, key: ",")
         app.addItem(withTitle: Updates.menuTitle, action: #selector(Updates.check(_:)), keyEquivalent: "").target = updates
         app.addItem(.separator())
-        app.addItem(withTitle: "隐藏 Novel Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "退出 Novel Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "隐藏 \(Release.appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "退出 \(Release.appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = submenu("文件")
         studio.add("import", to: file, key: "o")
         studio.add("open", to: file)

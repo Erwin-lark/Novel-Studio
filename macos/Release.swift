@@ -1,7 +1,12 @@
 import Foundation
 
 struct Release: Decodable {
+    static let appName = "Novel-Studio"
     static let repo = "Erwin-lark/Novel-Studio"
+
+    static func assetStem(for tag: String) -> String {
+        "\(appName)-\(tag)-arm64"
+    }
 
     #if !MANUAL_PREVIEW
     struct Asset: Decodable {
@@ -26,8 +31,10 @@ struct Release: Decodable {
 
     var eligibleBuild: Int? {
         let names = Set(assets.filter { $0.state == "uploaded" }.map(\.name))
+        let stem = Self.assetStem(for: tag_name)
+        // A versioned checksum identifies the manual channel, even with a stray appcast.
         guard !draft, !prerelease, tag_name.hasPrefix("v"), names.contains(Self.feed),
-              names.contains("Novel-Studio-\(tag_name)-arm64.dmg") else { return nil }
+              names.contains(stem + ".dmg"), !names.contains(stem + ".sha256") else { return nil }
         return Self.build(String(tag_name.dropFirst()))
     }
 
