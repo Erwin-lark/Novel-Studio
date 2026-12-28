@@ -108,7 +108,7 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
 #drawer #thread { flex: 1; min-height: 0; overflow: auto; }
 #drawer #chat { max-height: 58%; overflow: auto; }
 #drawer .gateway { padding-block: 0; }
-#modal #dialogbody label:not(.transferCheck), #modal #dialogbody details { background: transparent; }
+#modal #dialogbody label:not(.transferCheck), #modal #dialogbody details, #modal #dialogbody .settingsSection .actions { background: transparent; }
 #drawer #right { padding-bottom: 0; }
 #modal.binding #dialogbody > .actions { background: var(--paper); }
 @media (prefers-color-scheme: dark) {

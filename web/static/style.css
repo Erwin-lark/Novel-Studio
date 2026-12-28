@@ -1433,6 +1433,38 @@ progress {
   background: white;
   color-scheme: light;
 }
+.settingsSection {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.settingsSection:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.settingsSection h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.exportFolderRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+  margin-bottom: 8px;
+}
+.exportPath {
+  color: var(--muted);
+  word-break: break-all;
+}
+.exportHint {
+  margin: 8px 0;
+  font-size: 13px;
+}
 .note {
   padding: 8px 0;
   border-bottom: 1px solid var(--border);

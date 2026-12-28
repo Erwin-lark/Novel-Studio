@@ -18,16 +18,60 @@ import WebKit
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "app",
-              message.frameInfo.securityOrigin.protocol == "studio", let save = owner?.saveBatch,
-              let batch = message.body as? [[String: Any]],
-              let data = try? JSONSerialization.data(withJSONObject: batch),
-              let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
-            replyHandler(nil, "无法读取所选书籍的版本。")
+              message.frameInfo.securityOrigin.protocol == "studio", let owner else {
+            replyHandler(nil, "无效的本地操作请求。")
             return
         }
-        Task {
-            do { replyHandler(try await save(items), nil) }
-            catch { replyHandler(nil, error.localizedDescription) }
+        switch message.name {
+        case "exportLocation":
+            guard let handler = owner.handleExportLocation,
+                  let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else {
+                replyHandler(nil, "无法读取导出位置请求。")
+                return
+            }
+            Task {
+                do { replyHandler(try await handler(action), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
+        case "singleExport":
+            guard let save = owner.saveSingle,
+                  let body = message.body as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: body),
+                  let item = try? JSONDecoder().decode(BatchExportFiles.Item.self, from: data) else {
+                replyHandler(nil, "无法读取当前书籍的版本。")
+                return
+            }
+            Task {
+                do { replyHandler(try await save(item), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
+        case "batchExport":
+            guard let save = owner.saveBatch else {
+                replyHandler(nil, "批量导出服务不可用。")
+                return
+            }
+            let rawItems: Any
+            let mode: String
+            if let dict = message.body as? [String: Any], let list = dict["items"] {
+                rawItems = list
+                mode = (dict["mode"] as? String) ?? "default"
+            } else {
+                rawItems = message.body
+                mode = "default"
+            }
+            guard let batch = rawItems as? [[String: Any]],
+                  let data = try? JSONSerialization.data(withJSONObject: batch),
+                  let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
+                replyHandler(nil, "无法读取所选书籍的版本。")
+                return
+            }
+            Task {
+                do { replyHandler(try await save(items, mode), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
+        default:
+            replyHandler(nil, "不支持的本地操作。")
         }
     }
 
@@ -86,7 +130,9 @@ import WebKit
     let view: WKWebView
     let engine = Service()
     var receive: ((Data) -> Void)?
-    var saveBatch: (([BatchExportFiles.Item]) async throws -> [[String: String]]?)?
+    var saveBatch: (([BatchExportFiles.Item], String) async throws -> [String: Any])?
+    var saveSingle: ((BatchExportFiles.Item) async throws -> [String: Any])?
+    var handleExportLocation: ((String) async throws -> [String: Any])?
     private(set) var workingDirectory: URL?
     private let bootstrap = URL(string: "studio://app/")!
     private var destinations = [ObjectIdentifier: (temporary: URL, target: URL)]()
@@ -98,6 +144,8 @@ import WebKit
         let bridge = Bridge()
         configuration.userContentController.add(bridge, name: "studio")
         configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "batchExport")
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "singleExport")
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "exportLocation")
         configuration.setURLSchemeHandler(bridge, forURLScheme: "studio")
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)

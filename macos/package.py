@@ -194,7 +194,7 @@ def prepare(directory, signing):
         if name.endswith('.py') or name.startswith('web/') or name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
             shutil.copyfile(ROOT / name, studio / name)
     index = studio / 'web/static/index.html'
-    index.write_bytes(index.read_bytes().replace(b'__STUDIO_BASE__', b''))
+    index.write_bytes(index.read_bytes().replace(b'__STUDIO_BASE__', b'').replace(b'__STUDIO_SCOPE__', b''))
     shutil.copyfile(ROOT / 'macos/desktop.py', studio / 'desktop.py')
     for suffix, target in [('js', 'app.js'), ('css', 'style.css')]:
         with (studio / 'web/static' / target).open('ab') as output:

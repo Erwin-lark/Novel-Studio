@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import html
 import json
@@ -61,6 +62,7 @@ class Studio(ThreadingHTTPServer):
         super().__init__(address, handler_class or Handler)
         self.workspace = Workspace(root)
         self.root = self.workspace.root
+        self.scope_id = hashlib.sha256(f"novel-studio-scope:{self.root}".encode("utf-8")).hexdigest()[:16]
         self.projects = self.workspace.projects
         self.web_token = secrets.token_urlsafe(32)
         self.base_url = "http://127.0.0.1:" + str(self.server_port) + base_path
@@ -208,7 +210,9 @@ class Handler(BaseHTTPRequestHandler):
                 "favicon.svg": "image/svg+xml"}[name]
             content = (HERE / "web" / "static" / name).read_bytes()
             if name == "index.html":
-                content = content.replace(b"__STUDIO_BASE__", html.escape(prefix, quote=True).encode())
+                content = (content
+                           .replace(b"__STUDIO_BASE__", html.escape(prefix, quote=True).encode())
+                           .replace(b"__STUDIO_SCOPE__", self.server.scope_id.encode()))
             self.reply(content, media=media)
             return
         self.server.workspace.perform(method, path, query, self.body, self.reply)
