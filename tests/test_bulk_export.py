@@ -1,5 +1,9 @@
 """Small isolated acceptance checks for shelf batch export."""
 import io
+import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -61,6 +65,21 @@ class BatchExportTests(unittest.TestCase):
         args, kwargs = self.perform({"ids": ["00000000-0000-0000-0000-000000000000"]})
         self.assertEqual(args[1], 400)
         self.assertIn("所选书籍均未能导出", args[0]["error"])
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "macOS Swift compiler required")
+    def test_mac_export_uses_revision_from_full_project(self):
+        saved = self.book("星光", "MAC_EXPORT")
+        project = self.projects.get(saved["id"])
+        source = Path(__file__).resolve().parents[1] / "macos/BatchExportFiles.swift"
+        main = self.root / "main.swift"
+        main.write_text("""import Foundation
+let project = FileHandle.standardInput.readDataToEndOfFile()
+FileHandle.standardOutput.write(try BatchExportFiles.exportBody(for: project))
+""")
+        binary = self.root / "export-request"
+        subprocess.run(["swiftc", source, main, "-o", binary], check=True)
+        request = subprocess.check_output([binary], input=json.dumps(project).encode())
+        self.assertEqual(json.loads(request), {"revision": saved["revision"]})
 
     def test_empty_and_oversized_selection_are_rejected(self):
         with self.assertRaises(BookError):

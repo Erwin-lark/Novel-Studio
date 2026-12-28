@@ -13,7 +13,7 @@ const macStudio = (() => {
     window.webkit.messageHandlers.studio.postMessage(JSON.stringify(data));
   }
   function publish() {
-    if (!state && !$("lead").hasChildNodes()) return;
+    if (!state && !$("shelf").hasChildNodes()) return;
     if (!state && document.title !== "合页 · Novel-Studio") document.title = "合页 · Novel-Studio";
     if (!state || lastTree !== state.tree) textRedo = false;
     const data = {
@@ -49,7 +49,7 @@ const macStudio = (() => {
     textRedo = event.inputType === "historyUndo";
   });
   const changes = new MutationObserver(publish);
-  for (const id of ["work", "modal", "drawer", "lead", "shelf"]) {
+  for (const id of ["work", "modal", "drawer", "shelf"]) {
     changes.observe($(id), {subtree: true, childList: true, attributes: true,
       attributeFilter: ["open", "hidden", "aria-busy", "aria-pressed"]});
   }

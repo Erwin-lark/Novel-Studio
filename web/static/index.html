@@ -18,76 +18,62 @@
   <body>
     <main id="home" aria-label="我的书架">
       <header class="libraryHeader">
-        <div class="brand">
-          <img src="./favicon.svg" alt="" />合页<span>Novel Studio</span>
-        </div>
+        <button data-do="shelfSidebar" data-icon="panel" aria-controls="shelfSidebar" aria-expanded="true">切换侧栏</button>
         <span class="spacer"></span>
-        <button data-do="jobs" data-icon="clock">
-          采集记录<span id="jobCount"></span>
-        </button>
-        <button data-do="settings" data-icon="settings" title="Agent 设置">
-          <span class="wide">Agent 设置</span>
-        </button>
-        <button data-do="help" data-icon="help" title="使用说明"></button>
-      </header>
-      <div class="newbook">
-        <div class="libraryTitle">
-          <h1 tabindex="-1" id="libraryTitle">我的书架</h1>
-          <button data-do="shelfEdit" class="shelfEdit">编辑</button>
-          <span class="spacer"></span>
-          <button data-do="bind" class="border">合并书籍</button>
-          <button data-do="transfer" data-icon="type" class="border">
-            排版迁移
-          </button>
-          <button data-do="web" data-icon="globe" class="border">
-            网页采集
-          </button>
-          <button data-do="import" data-icon="upload" class="primary" id="drop">
-            导入书籍
-          </button>
-        </div>
-        <div id="lead"></div>
-        <div id="shelfActions" class="shelfActions" hidden>
-          <span id="selectedCount" role="status"></span>
-          <button data-do="shelfTrash">最近删除</button>
-          <span class="spacer"></span>
-          <button data-do="shelfClear">取消选择</button>
-          <button data-do="shelfSelectAll">全选当前结果</button>
-          <button data-do="shelfExport" class="primary" data-icon="download">批量导出 EPUB</button>
-          <button data-do="shelfDelete" class="dangerButton">删除所选</button>
-        </div>
-        <div class="recent">
-          <h2 id="results">全部书籍</h2>
-          <span class="spacer"></span>
-          <label class="search"
-            ><i data-icon="search"></i
-            ><input
-              placeholder="搜索书名或作者"
-              id="search"
-              type="search"
-              aria-label="搜索书名或作者"
-          /></label>
-          <select id="sort" aria-label="书籍排序">
-            <option value="recent">最近编辑</option>
-            <option value="title">按书名</option>
-          </select>
-          <div class="segment" role="group" aria-label="显示方式">
-            <button
-              data-do="grid"
-              data-icon="grid"
-              aria-pressed="true"
-              title="书架视图"
-            ></button
-            ><button
-              data-do="list"
-              data-icon="list"
-              aria-pressed="false"
-              title="列表视图"
-            ></button>
+        <div class="shelfPopup">
+          <button id="selectBooks" data-do="shelfMenu" data-icon="select" aria-expanded="false" aria-controls="selectionMenu" disabled>选择</button>
+          <div class="shelfMenu" id="selectionMenu" hidden>
+            <span id="menuCount"></span>
+            <button data-do="shelfSelectAll">全选当前结果</button>
+            <button data-do="shelfClear" disabled>取消选择</button>
           </div>
         </div>
-        <div id="shelf"></div>
-        <div id="dropHint" hidden>松开以导入这本书</div>
+        <button data-do="import" data-icon="plus" id="drop">导入</button>
+        <button data-do="shelfExport" data-icon="download" aria-description="将所选书籍分别导出为 EPUB 并下载 ZIP" disabled>导出</button>
+        <button data-do="jobs" data-icon="clock">采集记录<span id="jobCount"></span></button>
+        <button data-do="shelfAgent" data-icon="spark">Agent</button>
+        <div class="shelfPopup">
+          <button data-do="shelfMenu" data-icon="more" aria-expanded="false" aria-controls="moreMenu">更多</button>
+          <div class="shelfMenu" id="moreMenu" hidden>
+            <button data-do="shelfOpen" disabled>打开所选书籍</button>
+            <button data-do="shelfDelete" disabled>移入最近删除…</button>
+            <button data-do="shelfTrash">最近删除</button>
+            <select id="sort" aria-label="书籍排序">
+              <option value="recent">最近编辑</option>
+              <option value="title">按书名</option>
+            </select>
+            <div class="segment" role="group" aria-label="显示方式">
+              <button data-do="list" data-icon="list" aria-pressed="true" title="列表视图"></button>
+              <button data-do="grid" data-icon="grid" aria-pressed="false" title="封面视图"></button>
+            </div>
+            <button data-do="settings">Agent 设置</button>
+            <button data-do="help">使用说明</button>
+          </div>
+        </div>
+      </header>
+      <div class="libraryBody">
+        <aside id="shelfSidebar" aria-label="书架侧栏">
+          <div class="brand"><img src="./favicon.svg" alt="" />Novel-Studio</div>
+          <label class="search"><i data-icon="search"></i>
+            <input placeholder="搜索书名或作者" id="search" type="search" aria-label="搜索书名或作者" />
+          </label>
+          <h2>资料库</h2>
+          <button data-do="shelfHome" data-icon="library" aria-current="page">我的书架</button>
+          <button data-do="shelfTrash" data-icon="trash">最近删除</button>
+          <h2>制书工具</h2>
+          <button data-do="web" data-icon="globe">采集小说</button>
+          <button data-do="bind" data-icon="library">合并书籍</button>
+          <button data-do="transfer" data-icon="copy">排版迁移</button>
+          <button data-do="settings" data-icon="settings">设置</button>
+        </aside>
+        <section class="newbook" aria-labelledby="libraryTitle">
+          <div class="libraryTitle">
+            <h1 tabindex="-1" id="libraryTitle">我的书架</h1>
+            <span id="selectedCount" role="status"></span>
+          </div>
+          <div id="shelf" class="list"></div>
+          <div id="dropHint" hidden>松开以导入这本书</div>
+        </section>
       </div>
     </main>
     <main id="work" aria-label="书稿编辑" hidden>

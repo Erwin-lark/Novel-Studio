@@ -13,9 +13,9 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 
 ### Standalone Mac client · 独立 Mac 客户端
 
-Open the installed app to work directly on your Mac. It includes its own book engine and local editor. Import files, merge, edit and export offline. In **采页 · 采集小说**, paste an authorized public HTML index, choose **读取目录**, select chapters and start collection. Each selected page may contain multiple chapters. Expand titles for a text preview, adjust the plan, then choose **加入当前项目**. On the shelf this creates a local book. Within a book, **添加内容** appends to it. Use **采集记录** to stop or retry. Repeating the same import skips previously collected text. Collection contacts the source directly. Agent requests and updates use their own network connections when invoked.
+Open the installed app to work directly on your Mac. It includes its own book engine and local editor. Import files, merge, edit and export offline. In **采集小说**, paste an authorized public HTML index, choose **读取目录**, select chapters and start collection. Each selected page may contain multiple chapters. Expand titles for a text preview, adjust the plan, then choose **加入当前项目**. On the shelf this creates a local book. Within a book, **添加内容** appends to it. Use **采集记录** to stop or retry. Repeating the same import skips previously collected text. Collection contacts the source directly. Agent requests and updates use their own network connections when invoked.
 
-双击安装好的应用即可在本机工作。应用内置制书引擎和编辑器，离线可导入、合并、编辑及导出。书架点 **采页 · 采集小说**，粘贴获授权的公开 HTML 目录网址，点 **读取目录**，勾选要采集的页面。每页可能包含多章。展开章名预览正文，调整分章方案，核对后点 **加入当前项目**。从书架发起会新建本地书稿，在现有书内用 **添加内容** 可追加。通过 **采集记录** 停止或重试，再次加入时跳过已采集的相同正文。采集由本机直连原站，Agent 和检查更新仅在调用时访问各自的服务。
+双击安装好的应用即可在本机工作。应用内置制书引擎和编辑器，离线可导入、合并、编辑及导出。书架点 **采集小说**，粘贴获授权的公开 HTML 目录网址，点 **读取目录**，勾选要采集的页面。每页可能包含多章。展开章名预览正文，调整分章方案，核对后点 **加入当前项目**。从书架发起会新建本地书稿，在现有书内用 **添加内容** 可追加。通过 **采集记录** 停止或重试，再次加入时跳过已采集的相同正文。采集由本机直连原站，Agent 和检查更新仅在调用时访问各自的服务。
 
 For **添加内容 → 公开章节或目录网址**, verify the target title, read the index and select chapters. A lost progress response can be retried with **重新读取进度**. Check **采集记录** before submitting again. The current window keeps each book’s draft URL separately. Recent tasks retain their own link for retry. Chapter detection needs readable public HTML. A login, challenge or a site rendered entirely by JavaScript can prevent collection.
 
@@ -59,13 +59,13 @@ Use **Novel-Studio → 手动更新…** to visit Releases. Follow the current d
 
 ### Developer ID edition · Developer ID 公证版
 
-On Apple silicon with macOS 13 or later, choose the signed-update edition with `mac-arm64.xml` and `mac-arm64.sha256` alongside the DMG. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
+On Apple silicon with macOS 13 or later, choose the signed-update edition with `mac-arm64.xml` and `mac-arm64.sha256` alongside the DMG. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
 
-在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择同时提供 DMG、`mac-arm64.xml` 和 `mac-arm64.sha256` 的签名更新版本。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入书籍」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
+在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，选择同时提供 DMG、`mac-arm64.xml` 和 `mac-arm64.sha256` 的签名更新版本。将 **Novel-Studio.app** 拖入「应用程序」，推出磁盘后双击已安装的应用。应用内置 Python，在独立窗口打开同一编辑器。点「导入」或将 TXT、EPUB、`.epubstudio` 拖到书架。导出时选择保存位置。排版迁移会检测可选的 Calibre 转换器以读取 MOBI。
 
-Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, then Control-click for actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
+Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. Use ⌘-click or Shift-click to select several, or use **选择** to select all search results or clear the selection. Choose **导出** to save a separate EPUB for each confirmed book in one folder. Control-click for more actions. Restore removed books from **最近删除**. Use ⌘F to search the shelf by title or author, or the open book by chapter. Drag the sidebar divider to resize it. Toggle the sidebar with ⌃⌘S. Use the toolbar for typography, book details and the Agent. Press ⌘, for Agent settings.
 
-按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息，按 ⌘, 打开 Agent 设置。
+按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，或通过「选择」全选当前结果、取消选择。点「导出」选择文件夹，每本已确认的书会保存为独立 EPUB。右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息，按 ⌘, 打开 Agent 设置。
 
 Select one book and click **Agent** on the shelf, or open it from the editor toolbar at any window width. With several books selected, choose one target. Use **配置模型…** to set the API address, optional key and model name. Saving returns to the input. Check the book and scope above it, send a request and compare each change before applying it. Use **撤销** to reverse it. Closing the panel returns to the manuscript. Opening another book clears the previous proposal.
 
@@ -101,9 +101,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入书籍 or drag in one TXT, EPUB or project backup. Choose 编辑 to select one or more projects. Check the names, IDs and count before deleting. Undo immediately or restore later via 编辑 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 网页采集. Search by book or author. Reopening a book restores this tab’s last included chapter, then falls back to the position saved with this project. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入 or drag in one TXT, EPUB or project backup. Double-click or press Enter to open a book. Select multiple books with ⌘/Ctrl-click, Shift-click or taps. Use 选择 to select all current results or clear the selection. 导出 downloads the selected confirmed books as a ZIP of individual EPUBs. Find sorting, cover view and deletion under 更多. Check the names, IDs and count before deleting. Undo immediately or restore later via 更多 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 采集小说 in the sidebar. Search by book or author. Reopening a book restores this tab’s last included chapter, then falls back to the position saved with this project. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入书籍」，或拖入一个 TXT、EPUB 或项目备份。点「编辑」可多选项目，核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「编辑 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。「网页采集」接收获授权的公开章节页或目录页地址。可搜索书名或作者。重开书籍时优先回到当前标签页上次查看且仍纳入成书的章节，其次使用项目保存的阅读位置。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
+   **开始或继续。** 在「我的书架」点「导入」，或拖入一个 TXT、EPUB 或项目备份。双击或按回车打开书籍。按住 ⌘、Ctrl 或 Shift 点选多本，触屏可逐本轻点。「选择」可全选当前结果或取消选择。「导出」将所选已确认的书分别制成 EPUB，打包下载 ZIP。「更多」可排序、切换封面视图，或核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「更多 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。侧栏「采集小说」接收获授权的公开章节页或目录页地址。可搜索书名或作者。重开书籍时优先回到当前标签页上次查看且仍纳入成书的章节，其次使用项目保存的阅读位置。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -127,9 +127,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Combine books · 合页合订
 
-1. On the Mac shelf choose **合页 · 合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
+1. On the Mac shelf choose **合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
 
-   在 Mac 书架点 **合页 · 合并书籍**，也可从「文件」或右键菜单进入。可直接开始，也可先用 ⌘ 或 Shift 多选。网页版点书架上的 **合并书籍**。用「添加书籍」混合选择书架项目、本地 TXT、可重排 EPUB、项目备份和无 DRM 的 MOBI 文件。MOBI 需要 Calibre。单次上传最多 100 MiB，书单最多 30 份来源，展开后上限 1 GiB。
+   在 Mac 书架点 **合并书籍**，也可从「文件」或右键菜单进入。可直接开始，也可先用 ⌘ 或 Shift 多选。网页版点书架上的 **合并书籍**。用「添加书籍」混合选择书架项目、本地 TXT、可重排 EPUB、项目备份和无 DRM 的 MOBI 文件。MOBI 需要 Calibre。单次上传最多 100 MiB，书单最多 30 份来源，展开后上限 1 GiB。
 
 2. Enter the new title and author. Drag rows or tab to **上移** or **下移** and press Space. Remove or retry failed sources. Repeated filenames are distinguished by an identifier. The default keeps each source’s styles and uses the built-in layout for TXT. To unify the layout, choose a book as the template. Clear **同时收录模板正文** to borrow only its layout. Include at least two books. The first available source cover is used. Change it later in **书籍信息**.
 

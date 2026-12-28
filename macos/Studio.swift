@@ -84,13 +84,6 @@ private struct Snapshot: Decodable {
             self.view.window?.makeFirstResponder(self.library.table)
             self.library.table.selectRowIndexes([0], byExtendingSelection: false)
         }
-        for (button, action) in [(library.bind, "bind"), (library.transfer, "transfer"),
-                                 (library.export, "batchExport"), (library.selectAll, "selectAll"),
-                                 (library.clearSelection, "clearSelection")] {
-            button.identifier = .init(action)
-            button.target = self
-            button.action = #selector(shelfAction)
-        }
         sidebar.move = { [weak self] id, parent, index in
             self?.run("moveNode", ["id": id, "parent_id": parent, "index": index] as [String: Any])
         }
@@ -189,8 +182,6 @@ private struct Snapshot: Decodable {
         sidebar.outline.isEnabled = enabled
         sidebar.search.isEnabled = enabled
         library.acceptsFiles = enabled
-        library.bind.isEnabled = enabled
-        library.transfer.isEnabled = enabled
         bar.validateVisibleItems()
     }
 
@@ -410,10 +401,9 @@ private struct Snapshot: Decodable {
                 do {
                     let response = try await browser.engine.request("/api/projects/\(id)")
                     guard response.header.status == 200,
-                          let book = try? JSONDecoder().decode(Book.self, from: response.data) else {
+                          let body = try? BatchExportFiles.exportBody(for: response.data) else {
                         throw Browser.StudioError(reason: "无法读取书籍当前版本。")
                     }
-                    let body = try JSONSerialization.data(withJSONObject: ["revision": book.revision])
                     let exported = try await browser.engine.request("/api/projects/\(id)/export", method: "POST", data: body)
                     guard exported.header.status == 200, let raw = exported.header.name else {
                         let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
@@ -452,8 +442,8 @@ private struct Snapshot: Decodable {
         case "remove": return !editor && !library.trash && library.table.numberOfSelectedRows > 0 &&
             !(view.window?.firstResponder is NSTextView)
         case "restore": return !editor && library.trash && library.table.numberOfSelectedRows > 0
-        case "batchExport": return !editor && !library.trash && library.table.numberOfSelectedRows > 0
-        case "selectAll", "clearSelection": return !editor && !library.trash
+        case "batchExport", "clearSelection": return !editor && !library.trash && library.table.numberOfSelectedRows > 0
+        case "select", "selectAll": return !editor && !library.trash && library.count > 0
         case "home": return editor || library.trash
         case "bind", "trash", "web", "jobs", "transfer": return !editor && !library.trash
         case "sidebar", "find", "settings", "import", "help": return true
@@ -488,13 +478,14 @@ private struct Snapshot: Decodable {
         if name == "more" { return state?.modal == false && !working && !terminating }
         return enabled(name)
     }
-    @objc private func shelfAction(_ sender: NSButton) { performCommand(sender.identifier!.rawValue) }
     @objc private func menuAction(_ sender: NSMenuItem) { performCommand(sender.identifier!.rawValue) }
     @objc private func toolbarAction(_ sender: Any) {
         let button = (sender as? NSButton) ?? (sender as? NSToolbarItem)?.view as? NSButton
         guard let button, let name = button.identifier?.rawValue else { return }
-        if name == "more" {
-            button.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+        if let menu = button.menu {
+            let x = view.convert(button.bounds, from: button).minX
+            let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY
+            menu.popUp(positioning: nil, at: NSPoint(x: x, y: top), in: view)
         } else {
             performCommand(name)
         }
@@ -503,6 +494,8 @@ private struct Snapshot: Decodable {
     private let commands: [String: (String, String)] = [
         "sidebar": ("切换侧栏", "sidebar.left"), "home": ("返回书架", "books.vertical"),
         "import": ("导入书籍…", "plus"), "open": ("打开所选书籍", "book"),
+        "select": ("选择", "checkmark.circle"), "selectAll": ("全选当前结果", "checkmark.circle"),
+        "clearSelection": ("取消选择", "xmark.circle"), "batchExport": ("导出所选书籍为 EPUB…", "square.and.arrow.down"),
         "trash": ("最近删除", "trash"),
         "remove": ("移入最近删除…", "trash"), "restore": ("恢复所选书籍", "arrow.uturn.backward.circle"),
         "bind": ("合页 · 合并书籍…", "books.vertical"),
@@ -548,7 +541,7 @@ private struct Snapshot: Decodable {
         } else if library.trash {
             controls = ["home", "restore"]
         } else {
-            controls = ["jobs", "agent", "import", "more"]
+            controls = ["select", "import", "batchExport", "jobs", "agent", "more"]
         }
         return names + controls.map { .init($0) }
     }
@@ -556,7 +549,8 @@ private struct Snapshot: Decodable {
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         guard let (name, image) = commands[id.rawValue] else { return nil }
         let item = ToolbarButtonItem(itemIdentifier: id)
-        let short = ["add": "添加内容", "restore": "恢复所选", "sidebar": "切换侧栏"]
+        let short = ["add": "添加内容", "restore": "恢复所选", "sidebar": "切换侧栏",
+                     "import": "导入", "batchExport": "导出", "more": editor ? "更多操作" : "更多"]
         item.label = short[id.rawValue] ?? name.replacingOccurrences(of: "…", with: "")
         // The longest visible label is five CJK characters. AppKit draws the label below the slot.
         let button = NSButton(title: "", target: self, action: #selector(toolbarAction))
@@ -569,10 +563,17 @@ private struct Snapshot: Decodable {
         button.widthAnchor.constraint(equalToConstant: 65).isActive = true
         item.view = button
         item.toolTip = id.rawValue == "agent" ? "打开 Agent，核对处理范围与修改建议" : name
-        if id.rawValue == "more" {
+        if id.rawValue == "select" || id.rawValue == "more" {
             let menu = NSMenu()
-            var extra = editor ? ["save", "rename", "history", "settings"] : ["open", "remove", "trash", "web", "settings"]
-            if editor && condensedBar { extra = ["undo", "redo", "add", "structure", "style", "info"] + extra }
+            var extra: [String]
+            if id.rawValue == "select" {
+                extra = ["selectAll", "clearSelection"]
+            } else if editor {
+                extra = ["save", "rename", "history", "settings"]
+                if condensedBar { extra = ["undo", "redo", "add", "structure", "style", "info"] + extra }
+            } else {
+                extra = ["open", "remove", "trash", "web", "settings"]
+            }
             for action in extra { add(action, to: menu) }
             button.menu = menu
             let overflow = NSMenuItem(title: name, action: nil, keyEquivalent: "")
