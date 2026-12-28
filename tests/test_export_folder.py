@@ -28,11 +28,9 @@ class MacExportFolderTests(unittest.TestCase):
             ws = Workspace(tmp_path / "profile")
             try:
                 book1 = ws.projects.create_from_txt("第一章 晨光\n\n第一本书的正文内容。".encode(), "测试书籍.txt")
-                book1 = ws.projects.confirm(book1["id"], book1["revision"])
                 epub1, name1 = ws.projects.export(book1["id"], book1["revision"])
                 txt1, txt_name1 = ws.projects.export_text(book1["id"], book1["revision"])
                 book2 = ws.projects.create_from_txt("第一章 夜色\n\n第二本书的正文内容。".encode(), "测试书籍.txt")
-                book2 = ws.projects.confirm(book2["id"], book2["revision"])
                 epub2, name2 = ws.projects.export(book2["id"], book2["revision"])
             finally:
                 ws.close()
@@ -249,24 +247,15 @@ class WebExportFolderTests(unittest.TestCase):
             style_css = conn.getresponse().read().decode("utf-8")
             self.assertIn(".exportFolderCard", style_css)
 
-            # Import book and verify export requires confirm first
+            # Import book and verify EPUB & TXT export directly without prior confirmation
             conn.request(
                 "POST",
                 "/api/import?name=webtest.txt",
-                body="第一章 起始\n\n未确认不能导出。".encode("utf-8"),
+                body="第一章 起始\n\n无需确认即可直接导出。".encode("utf-8"),
                 headers=headers,
             )
             imported = json.loads(conn.getresponse().read().decode("utf-8"))
             pid, rev = imported["id"], imported["revision"]
-
-            conn.request("POST", f"/api/projects/{pid}/export", body=json.dumps({"revision": rev}), headers=headers)
-            unconfirmed_resp = conn.getresponse()
-            unconfirmed_body = json.loads(unconfirmed_resp.read().decode("utf-8"))
-            self.assertEqual(unconfirmed_resp.status, 400)
-            self.assertIn("核对并确认", unconfirmed_body["error"])
-
-            conn.request("POST", f"/api/projects/{pid}/confirm", body=json.dumps({"revision": rev}), headers=headers)
-            self.assertEqual(conn.getresponse().status, 200)
 
             conn.request("POST", f"/api/projects/{pid}/export", body=json.dumps({"revision": rev}), headers=headers)
             export_resp = conn.getresponse()
@@ -274,6 +263,22 @@ class WebExportFolderTests(unittest.TestCase):
             self.assertEqual(export_resp.status, 200)
             with zipfile.ZipFile(io.BytesIO(epub_bytes)) as zf:
                 self.assertIn("mimetype", zf.namelist())
+                self.assertIsNone(zf.testzip())
+
+            conn.request("POST", f"/api/projects/{pid}/txt", body=json.dumps({"revision": rev}), headers=headers)
+            txt_resp = conn.getresponse()
+            txt_bytes = txt_resp.read()
+            self.assertEqual(txt_resp.status, 200)
+            self.assertIn("无需确认即可直接导出", txt_bytes.decode("utf-8"))
+
+            # Empty project still fails structural validation cleanly
+            conn.request("POST", "/api/projects", body=json.dumps({"title": "空书"}).encode("utf-8"), headers=headers)
+            empty = json.loads(conn.getresponse().read().decode("utf-8"))
+            conn.request("POST", f"/api/projects/{empty['id']}/export",
+                         body=json.dumps({"revision": empty["revision"]}), headers=headers)
+            empty_resp = conn.getresponse()
+            empty_resp.read()
+            self.assertEqual(empty_resp.status, 400)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required")
     def test_web_js_default_export_folder_end_to_end(self):

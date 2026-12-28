@@ -394,7 +394,7 @@ enum FolderRecoveryChoice {
         let response = try await engine.request(path, method: method, data: body)
         guard response.header.status == 200 else {
             let info = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
-            throw StudioError(reason: info?["error"] as? String ?? "导出失败，请先核对书稿后重试。")
+            throw StudioError(reason: info?["error"] as? String ?? "导出失败，请检查书稿内容或稍后重试。")
         }
         let safeName = BatchExportFiles.safeExportName(suggestedFilename)
         let currentStatus = exportFolder.status()

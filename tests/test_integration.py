@@ -88,23 +88,25 @@ class IntegrationTests(unittest.TestCase):
             reimport=import_source(data,"roundtrip.epub",Path(self.temp.name)/"roundtrip")
             self.assertTrue(reimport["segments"])
 
-    def test_order_sync_undo_and_confirmation_invalidation(self):
+    def test_order_sync_undo_and_direct_export(self):
         self.setup_books()
         a,b=self.state["tree"][:2]
         original_revision=self.state["revision"]
         self.edit([{"op":"move","id":b["id"],"parent_id":None,"index":0},{"op":"rename","id":b["id"],"title":"新名称"}])
-        report=self.store.report(self.pid)
-        self.assertFalse(report["errors"],report["errors"])
-        self.state=self.store.confirm(self.pid,self.state["revision"])
         data,_=self.store.export(self.pid,self.state["revision"])
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             package=parse_xml(z.read("EPUB/package.opf"))
             refs=[el.get("idref") for el in package.iter() if local(el.tag)=="itemref"]
             self.assertEqual(refs[0],b["id"])
         self.edit([{"op":"metadata","values":{"title":"再次调整"}}])
-        with self.assertRaises(BookError): self.store.export(self.pid,self.state["revision"])
+        edited_data,_=self.store.export(self.pid,self.state["revision"])
+        with zipfile.ZipFile(io.BytesIO(edited_data)) as z:
+            self.assertIn("再次调整",parse_xml(z.read("EPUB/package.opf")).find(".//{http://purl.org/dc/elements/1.1/}title").text)
         self.state=self.store.undo(self.pid,self.state["revision"])
         self.assertIsNone(self.state["confirmed_revision"])
+        undone_data,_=self.store.export(self.pid,self.state["revision"])
+        with zipfile.ZipFile(io.BytesIO(undone_data)) as z:
+            self.assertEqual(parse_xml(z.read("EPUB/package.opf")).find(".//{http://purl.org/dc/elements/1.1/}title").text,"测试合集")
         with self.assertRaises(BookError): self.store.edit(self.pid,original_revision,[{"op":"metadata","values":{"title":"旧版本"}}])
         self.state=self.store.undo(self.pid,self.state["revision"])
         self.assertEqual(self.state["tree"][0]["id"],a["id"])
@@ -139,6 +141,7 @@ class IntegrationTests(unittest.TestCase):
         report=self.store.report(self.pid)
         self.assertTrue(report["errors"])
         with self.assertRaises(BookError): self.store.confirm(self.pid,self.state["revision"])
+        with self.assertRaises(BookError): self.store.export(self.pid,self.state["revision"])
 
     def test_missing_css_decoration_warns_without_blocking_and_imports_work(self):
         buf = io.BytesIO()

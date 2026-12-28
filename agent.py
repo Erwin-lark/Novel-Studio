@@ -344,7 +344,7 @@ class Agent:
             return [item('封面', state['cover'].get('filename', state['cover']['kind']),
                          '模板封面' if op['kind'] == 'template' else state['uploaded_cover']['filename'])]
         if kind in ('review', 'export'):
-            return [item('成书核对', '当前版本', '核对后选择导出格式' if kind == 'export' else '打开核对报告')]
+            return [item('导出当前版本', '当前版本', '打开导出窗口' if kind == 'export' else '打开导出与检查报告')]
         chapter = active[op['id']]
         if kind == 'volume':
             title = title_value(op['title'])

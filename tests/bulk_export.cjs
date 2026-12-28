@@ -20,43 +20,68 @@ async function test(page) {
     await home();
   });
   const writes = [];
+  const confirms = [];
   page.on('request', request => {
     if (request.url().endsWith('/export-batch')) writes.push(request.postDataJSON().ids);
+    if (request.url().endsWith('/confirm')) confirms.push(request.url());
   });
   await page.locator('#selectBooks').click();
   await click('shelfSelectAll');
   await click('shelfExport');
-  await status('待核对 3 本');
-  await click('batchReview');
-  await action('batchConfirm').waitFor();
-  await page.keyboard.press('Escape');
-  await click('shelfExport');
-  await status('待核对 3 本');
-  await click('batchReview');
-  for (let i = 0; i < 3; i++) await click('batchConfirm');
-  await status('可导出 3 本');
-  assert.equal(writes.length, 0);
-
-  // Two changes after confirmation must lead back through both reports on retry.
-  const changed = await page.evaluate(async () => {
-    const targets = books.slice(0, 2);
-    for (const book of targets) {
-      await api('/projects/' + book.id + '/edit', {
-        revision: book.revision, operations: [{op: 'metadata', values: {author: '修订'}}],
-      });
-    }
-    return targets.map(book => book.id);
-  });
-  await click('batchWrite');
-  await status('部分导出成功');
-  await status('待核对 2 本');
-  await click('batchReview');
-  await click('batchConfirm');
-  await click('batchConfirm');
-  await click('batchWrite');
+  await status('批量导出完成');
   await status('已生成 3 本 EPUB');
-  assert.deepEqual(writes.map(ids => ids.length), [3, 2]);
-  assert.deepEqual(writes[1], changed);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].length, 3);
+  assert.equal(confirms.length, 0);
+  await page.keyboard.press('Escape');
+
+  // Edit + undo + empty book partial failure: valid books export immediately, only failed item retries.
+  const emptyId = await page.evaluate(async () => {
+    const targets = books.slice(0, 2);
+    const saved = await api('/projects/' + targets[0].id + '/edit', {
+      revision: targets[0].revision, operations: [{op: 'metadata', values: {author: '修订'}}],
+    });
+    await api('/projects/' + targets[0].id + '/undo', {revision: saved.revision});
+    await api('/projects/' + targets[1].id + '/edit', {
+      revision: targets[1].revision, operations: [{op: 'metadata', values: {author: '新版'}}],
+    });
+    const empty = await api('/projects', {title: '空书'});
+    await home();
+    return empty.id;
+  });
+  await page.locator('#selectBooks').click();
+  await click('shelfSelectAll');
+  await click('shelfExport');
+  await status('部分导出成功');
+  await status('已生成 3 本 EPUB');
+  await status('可重试 1 本');
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].length, 4);
+
+  // Fix the empty book and retry only the unfinished item from the modal.
+  await page.evaluate(async id => {
+    const file = new File(['第一章 补充\n终于有正文。'], '补充.txt');
+    const latest = await api('/projects/' + id);
+    await api('/projects/' + id + '/upload?mode=source&name=' + encodeURIComponent(file.name) + '&revision=' + latest.revision, file);
+  }, emptyId);
+  await click('batchWrite');
+  await status('批量导出完成');
+  await status('已生成 4 本 EPUB');
+  assert.deepEqual(writes[2], [emptyId]);
+  await page.keyboard.press('Escape');
+
+  // Editor single-book export works directly without confirmation and keeps optional report expandable.
+  await page.evaluate(async () => {
+    await open(await api('/projects/' + books[0].id));
+  });
+  await click('review');
+  await action('epub').waitFor();
+  await page.locator('#exportCheck > details > summary').waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), click('epub')]);
+  assert.ok(download.suggestedFilename().endsWith('.epub'));
+  const savedPath = await download.path();
+  assert.ok(fs.readFileSync(savedPath).subarray(0, 2).toString() === 'PK');
+  assert.equal(confirms.length, 0);
 }
 
 async function main() {
@@ -74,7 +99,7 @@ async function main() {
     await page.goto(url + '/?key=' + key);
     await page.waitForSelector('#libraryTitle');
     await test(page);
-    console.log('Shelf review, cancellation and partial export retry passed.');
+    console.log('Shelf direct export, partial failure retry and editor export passed.');
   } finally {
     if (server.exitCode === null && server.kill()) await once(server, 'exit');
     if (browser) await browser.close();

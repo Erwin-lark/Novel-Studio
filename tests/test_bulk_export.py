@@ -29,7 +29,7 @@ class BatchExportTests(unittest.TestCase):
             title + ".txt")
         report = self.projects.report(state["id"])
         self.assertFalse(report["errors"], report["errors"])
-        return self.projects.confirm(state["id"], state["revision"])
+        return state
 
     def perform(self, body, route="export-batch"):
         answers = []
@@ -57,32 +57,49 @@ class BatchExportTests(unittest.TestCase):
 
     def test_partial_failure_retains_successful_epub_and_all_failure_is_actionable(self):
         good = self.book("有效书", "BATCH_GOOD")
-        args, kwargs = self.perform({"ids": [good["id"], "00000000-0000-0000-0000-000000000000"]})
+        empty = self.projects.create("空书")
+        args, kwargs = self.perform({"ids": [good["id"], empty["id"], "00000000-0000-0000-0000-000000000000"]})
         result = args[0]
-        self.assertEqual(len(result["failures"]), 1)
+        self.assertEqual(len(result["failures"]), 2)
         with zipfile.ZipFile(io.BytesIO(bytes.fromhex(result["data"]))) as outer:
             self.assertEqual(outer.namelist(), ["有效书.epub"])
-        args, kwargs = self.perform({"ids": ["00000000-0000-0000-0000-000000000000"]})
+        args, kwargs = self.perform({"ids": [empty["id"]]})
         self.assertEqual(args[1], 400)
         self.assertIn("所选书籍均未能导出", args[0]["error"])
 
-    def test_preflight_is_read_only_and_explains_changes_across_restart_and_undo(self):
-        ready = self.book("甲", "READY")
-        changed = self.book("乙", "CHANGED")
+    def test_preflight_is_read_only_and_exports_unconfirmed_edit_undo_and_legacy_books(self):
+        fresh = self.book("甲", "FRESH")
+        edited = self.book("乙", "EDITED")
         pending = self.projects.create_from_txt("第一章 开始\n正文。".encode(), "丙.txt")
-        ids = [b["id"] for b in (ready, changed, pending)]
-        saved = self.projects.edit(ids[1], changed["revision"],
+        legacy = self.book("丁", "LEGACY")
+        ids = [b["id"] for b in (fresh, edited, pending, legacy)]
+        saved = self.projects.edit(ids[1], edited["revision"],
                                    [dict(op="metadata", values={"author": "修改后"})])
+        # Simulate an upgraded v1.6.0 book with previously_confirmed=True and confirmed_revision=None.
+        legacy_doc = self.projects.load(ids[3])
+        legacy_doc["previously_confirmed"] = True
+        legacy_doc["state"]["confirmed_revision"] = None
+        self.projects.save(legacy_doc)
         self.projects.report(ids[2])
         reopened = Projects(self.projects.root)
         args, _ = self.perform({"ids": ids}, "export-status")
-        self.assertEqual([row["export_status"] for row in args[0]], ["ready", "changed", "pending"])
+        self.assertEqual([row["export_status"] for row in args[0]], ["ready", "ready", "ready", "ready"])
         self.assertEqual(args[0], reopened.export_statuses(ids))
         self.assertIsNone(reopened.get(ids[2])["confirmed_revision"])
         undone = reopened.undo(ids[1], saved["revision"])
-        self.assertEqual(reopened.export_statuses([ids[1]])[0]["export_status"], "changed")
-        with self.assertRaises(BookError):
-            reopened.render_export(ids[1], undone["revision"])
+        self.assertEqual(reopened.export_statuses([ids[1]])[0]["export_status"], "ready")
+        epub_bytes, _ = reopened.render_export(ids[1], undone["revision"])
+        with zipfile.ZipFile(io.BytesIO(epub_bytes)) as zf:
+            self.assertIsNone(zf.testzip())
+            self.assertIn("mimetype", zf.namelist())
+        batch_args, batch_kwargs = self.perform({"ids": ids})
+        self.assertEqual(batch_kwargs.get("status", 200), 200)
+        self.assertEqual(batch_args[0]["failures"], [])
+        with zipfile.ZipFile(io.BytesIO(bytes.fromhex(batch_args[0]["data"]))) as outer:
+            self.assertEqual(outer.namelist(), ["甲.epub", "乙.epub", "丙.epub", "丁.epub"])
+            for member in outer.namelist():
+                with zipfile.ZipFile(io.BytesIO(outer.read(member))) as epub:
+                    self.assertIsNone(epub.testzip())
 
     def test_batch_pins_reviewed_revision_even_when_newer_revision_confirmed_elsewhere(self):
         first = self.book("甲", "OLD")

@@ -93,6 +93,14 @@ def title_value(value):
 
 
 class Projects:
+    BLOCKING_EXPORT_ISSUES = (
+        "资源缺失：",
+        "目标文件不存在：",
+        "目标锚点不存在：",
+        "内部链接目标未收录：",
+        "内部链接锚点未收录：",
+    )
+
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -598,7 +606,7 @@ class Projects:
                     _, issues = renderer.build()
                     warnings.extend(issues)
                     # Broken local links are blocking, because output would be incomplete.
-                    errors.extend(i for i in issues if i.startswith(("资源缺失：", "目标文件不存在：", "目标锚点不存在：", "内部链接目标未收录：", "内部链接锚点未收录：")))
+                    errors.extend(i for i in issues if i.startswith(self.BLOCKING_EXPORT_ISSUES))
                 except (BookError, OSError) as exc:
                     errors.append(str(exc))
             result = {"revision": state["revision"], "sources": per_source, "warnings": sorted(set(warnings)), "errors": sorted(set(errors)),
@@ -629,7 +637,7 @@ class Projects:
                     doc = self.load(pid)
                 state = doc['state']
                 results.append(dict(id=pid, title=display_title(state), author=state['metadata']['author'],
-                                    revision=state['revision'], export_status=export_status(doc)))
+                                    revision=state['revision'], export_status="ready"))
             except BookError as exc:
                 results.append(dict(id=pid, error=str(exc)))
             except (OSError, ValueError, TypeError, KeyError):
@@ -640,9 +648,10 @@ class Projects:
         with self.lock:
             state = self.load(project_id)["state"]
             self.require_revision(state, revision)
-            if not is_confirmed(state):
-                raise BookError("请先核对并确认当前版本，再生成 EPUB。")
-            data, _ = Renderer(self.directory(project_id), state).build()
+            data, issues = Renderer(self.directory(project_id), state).build()
+            blocking = sorted({i for i in issues if i.startswith(self.BLOCKING_EXPORT_ISSUES)})
+            if blocking:
+                raise BookError("书稿存在阻止导出的结构或资源错误：" + "；".join(blocking[:5]))
             return data, epub_name(display_title(state), project_id)
 
     def render_exports(self, project_ids, revisions=None):
@@ -790,9 +799,9 @@ class Projects:
         with self.lock:
             state = self.load(project_id)['state']
             self.require_revision(state, revision)
-            if not is_confirmed(state):
-                raise BookError('请先核对当前版本。')
             view = Renderer(self.directory(project_id), state)
+            if not view.owner:
+                raise BookError('没有纳入任何正文。')
             meta = state['metadata']
             output = ['书名：' + meta['title']]
             if meta['author']:

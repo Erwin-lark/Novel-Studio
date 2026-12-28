@@ -71,13 +71,13 @@ Select one book and click **Agent** on the shelf, or open it from the editor too
 
 在书架选中一本书，点工具栏 **Agent**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
 
-Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel-Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
+Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel-Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
 
-按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 核对与导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel-Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
+按 ⌘S 保存，⌘Z 撤销，⇧⌘Z 重做，⇧⌘P 预览，⇧⌘E 导出，⌘L 返回书架。关窗后会话继续保留，点程序坞图标即可返回。选择 **Novel-Studio → 检查更新…** 查看版本和发行说明。关闭更新窗口可稍后处理，也可确认下载，再点「安装并重启应用」。退出或重启前会保存书稿。若有未完成的对话框或保存失败，请先处理再重试。检查或下载失败时可以继续编辑，稍后重新检查。
 
-The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **核对与导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+The Mac shelf and Agent settings live in `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`. Each running service locks its own data directory. To move a book between the Web and Mac editions, export a project backup from **导出** and import it on the other shelf. Configure the Agent separately on each device. [Mac build and update rehearsal](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
 
-Mac 书架和 Agent 设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`。服务运行期间独占自己的数据目录。要在网页和 Mac 之间迁移作品，请在「核对与导出」中导出项目备份，随后在另一端的书架导入。在各端分别配置 Agent。[Mac 构建与升级演练](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+Mac 书架和 Agent 设置保存在 `~/Library/Application Support/com.github.erwin-lark.NovelStudio/`。服务运行期间独占自己的数据目录。要在网页和 Mac 之间迁移作品，请在「导出」中导出项目备份，随后在另一端的书架导入。在各端分别配置 Agent。[Mac 构建与升级演练](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
 
 ### Web edition · 网页版
 
@@ -101,9 +101,9 @@ The launcher opens a private session in the default browser on a random loopback
 
 ## Make a book · 制作书籍
 
-1. **Start or resume.** On 我的书架, choose 导入 or drag in one TXT, EPUB or project backup. Double-click or press Enter to open a book. Select multiple books with ⌘/Ctrl-click, Shift-click or taps. Use 选择 to select all current results or clear the selection. 导出 downloads the selected confirmed books as a ZIP of individual EPUBs. Find sorting, cover view and deletion under 更多. Check the names, IDs and count before deleting. Undo immediately or restore later via 更多 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 采集小说 in the sidebar. Search by book or author. Reopening a book restores this tab’s last included chapter, then falls back to the position saved with this project. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
+1. **Start or resume.** On 我的书架, choose 导入 or drag in one TXT, EPUB or project backup. Double-click or press Enter to open a book. Select multiple books with ⌘/Ctrl-click, Shift-click or taps. Use 选择 to select all current results or clear the selection. 导出 directly exports the selected books as EPUBs (into your default export folder when authorized, or as a ZIP download). Find sorting, cover view and deletion under 更多. Check the names, IDs and count before deleting. Undo immediately or restore later via 更多 → 最近删除, even after restarting. This removes only the selected project identities and keeps imported source files and downloaded exports. For an authorized public chapter or contents URL, choose 采集小说 in the sidebar. Search by book or author. Reopening a book restores this tab’s last included chapter, then falls back to the position saved with this project. Use 合并书籍 on the shelf for a new anthology. To append to the open project, choose 目录 → 添加内容.
 
-   **开始或继续。** 在「我的书架」点「导入」，或拖入一个 TXT、EPUB 或项目备份。双击或按回车打开书籍。按住 ⌘、Ctrl 或 Shift 点选多本，触屏可逐本轻点。「选择」可全选当前结果或取消选择。「导出」将所选已确认的书分别制成 EPUB，打包下载 ZIP。「更多」可排序、切换封面视图，或核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「更多 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。侧栏「采集小说」接收获授权的公开章节页或目录页地址。可搜索书名或作者。重开书籍时优先回到当前标签页上次查看且仍纳入成书的章节，其次使用项目保存的阅读位置。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
+   **开始或继续。** 在「我的书架」点「导入」，或拖入一个 TXT、EPUB 或项目备份。双击或按回车打开书籍。按住 ⌘、Ctrl 或 Shift 点选多本，触屏可逐本轻点。「选择」可全选当前结果或取消选择。「导出」可直接将所选书籍分别制成 EPUB（已授权默认导出文件夹时直接保存，否则打包下载 ZIP）。「更多」可排序、切换封面视图，或核对书名、编号和数量后移入「最近删除」。可立即撤销，也可重启后从「更多 → 最近删除」恢复。删除只按所选项目身份处理，保留导入源文件和已下载文件。侧栏「采集小说」接收获授权的公开章节页或目录页地址。可搜索书名或作者。重开书籍时优先回到当前标签页上次查看且仍纳入成书的章节，其次使用项目保存的阅读位置。要另建合订本，点书架的「合并书籍」。要向当前项目追加内容，点「目录 → 添加内容」。
 
 2. **Review the collection.** Downloads run in the background. Reopen 采集记录 to check progress or retry a failed job. In the plan, preserve the numbered references, edit titles, move complete rows and review cleanup decisions. Run 重新校对, then 加入当前项目. The editor receives the chapters directly. Reapplying skips previously collected bodies with the same trimmed text, preserving your edits. A changed body can become a new chapter, so inspect possible duplicates before export.
 
@@ -121,13 +121,13 @@ The launcher opens a private session in the default browser on a random loopback
 
    **设置版式。** 在「排版」选择模板 EPUB 与样本，修改全书默认值或单章样式。在「书籍」填写资料或上传 PNG、JPEG 封面。书架占位图案不写入书中。切换工具、换章或返回书架时会保存已改动的字段。保存失败时保留草稿，可修正重试，在书稿中还可下载草稿文字。按 Escape 关闭弹窗或工具。
 
-5. **Review and export.** Open 核对与导出 to review counts, excluded entries, possible duplicates and resource errors. Fix blocking errors, then confirm and download EPUB or TXT. Changes invalidate confirmation. A `.epubstudio` backup restores as a separate project and includes the source material, template, covers and current edits. Keep it private. Undo history, collection jobs and Agent settings stay on the server.
+5. **Export.** Open 导出 to download EPUB, TXT or a project backup directly for the current version. Expand 检查报告（可选参考） when needed to inspect counts, excluded entries, possible duplicates and structural errors (missing content, template or local resources still block EPUB export). A `.epubstudio` backup restores as a separate project and includes the source material, template, covers and current edits. Keep it private. Undo history, collection jobs and Agent settings stay on the server.
 
-   **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
+   **导出。** 打开「导出」即可直接下载当前版本的 EPUB、TXT 或项目备份。需要时可展开「检查报告（可选参考）」查看统计、排除项、疑似重复内容与结构错误（缺少正文、模板或本地资源等真实错误仍会阻止导出）。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
 
-**Batch export on Mac and Web.** Select books on the shelf and choose **导出**. For each pending book, choose **核对**, inspect the report and chapters, then confirm that revision. Collection review covers the import plan. A saved change requires fresh confirmation. Export all confirmed books together or start with those already confirmed. Keep the list open to retry only unfinished books. Mac saves individual EPUBs and numbers duplicate filenames. Web downloads a ZIP for each export.
+**Batch export on Mac and Web.** Select books on the shelf and choose **导出** to export all selected books directly in their current revision without a confirmation gate. Mac saves individual EPUBs into your default export folder (or chosen folder) and numbers duplicate filenames. Web writes EPUBs directly when a default export folder is authorized, or downloads a ZIP otherwise. Only real structural or write errors interrupt an item; keep the summary open to retry only unfinished books while retaining already exported files.
 
-**Mac 和网页批量导出。** 在书架选书，点 **导出**。点待确认书籍旁的 **核对**，检查报告和章节后逐本确认。采集时核对的是导入方案，保存修改后也需重新确认书稿。可全部确认后一起导出，也可先导出已确认的书。在当前清单中重试只处理未完成的书。Mac 逐本保存 EPUB，遇到同名文件自动编号。网页每次导出下载一个 ZIP。
+**Mac 和网页批量导出。** 在书架选书，点 **导出** 即可直接导出全部所选书籍的当前版本，无需额外确认步骤。Mac 逐本保存 EPUB 到默认导出文件夹（或所选文件夹），遇到同名文件自动编号。网页端在已授权默认导出文件夹时直接写入，否则打包下载 ZIP。仅发生真实结构错误或写盘失败时才会显示失败原因，可在当前清单中仅重试未完成的书，已成功导出的文件会保留。
 
 ## Combine books · 合页合订
 
@@ -143,9 +143,9 @@ The launcher opens a private session in the default browser on a random loopback
 
    点 **预览目录与正文**，逐章核对顺序、预览和来源提示。可返回调整或取消并丢弃临时稿。点 **生成合订本** 会在书架新建一个可编辑项目。书架来源使用已保存成书，带入修改和已收录内容。每本书保留一层书名目录。原项目和源文件独立保存。引用缺失需修复后再试，原书发生修改时请移除后重选。会话闲置一小时后到期。保存中断可在原窗口重试，服务重启后先到书架核对。
 
-4. Open the result. On Mac drag chapters between or onto entries, or use **整理章节** to move, split, merge adjacent chapters from one source, group or exclude. Use **添加内容** to append TXT or EPUB to this project. In **排版** choose **借用 EPUB 排版** to replace the template. Choose **核对与导出** to inspect the sources and full outline, then confirm the current revision and save the EPUB. In compact Mac windows, find additional tools under **更多操作**.
+4. Open the result. On Mac drag chapters between or onto entries, or use **整理章节** to move, split, merge adjacent chapters from one source, group or exclude. Use **添加内容** to append TXT or EPUB to this project. In **排版** choose **借用 EPUB 排版** to replace the template. Choose **导出** to save the EPUB directly (and optionally inspect the report). In compact Mac windows, find additional tools under **更多操作**.
 
-   打开合订本。在 Mac 上可把卷章拖到其他目录项之间或其中，也可点 **整理章节** 移动层级、分章、合并同一来源的相邻章节、建立分组或排除。用 **添加内容** 向本项目追加 TXT 或 EPUB。可在「排版」中选「借用 EPUB 排版」更换模板。点 **核对与导出** 检查来源和完整目录，确认当前修订后保存 EPUB。Mac 窄窗下，其他工具在 **更多操作** 中。
+   打开合订本。在 Mac 上可把卷章拖到其他目录项之间或其中，也可点 **整理章节** 移动层级、分章、合并同一来源的相邻章节、建立分组或排除。用 **添加内容** 向本项目追加 TXT 或 EPUB。可在「排版」中选「借用 EPUB 排版」更换模板。点 **导出** 即可直接保存 EPUB（需要时可展开查看可选检查报告）。Mac 窄窗下，其他工具在 **更多操作** 中。
 
 ## Transfer a layout · 排版迁移
 
@@ -157,9 +157,9 @@ The launcher opens a private session in the default browser on a random loopback
 
    勾选书架项目或多选本地 TXT、可重排 EPUB 和无 DRM 的 MOBI，可用 **添加书籍** 混合来源。点书名逐章预览，移除或重选文件。TXT 按标题识别卷章，未识别出标题时保留为一个正文节点。可在新书的 **章节** 工具中校对、分章和合并。
 
-3. Confirm once to create separate **迁移版** projects. Each has a unique project and publication ID. Full editions include the target title on the shelf. Repeated titles receive numbered labels. Select **编辑**, **下载** or **下载全部 ZIP**. The ZIP contains a numbered EPUB per successful item. Download before closing the batch. For later changes, reopen the new project and export from **核对与导出**.
+3. Confirm once to create separate **迁移版** projects. Each has a unique project and publication ID. Full editions include the target title on the shelf. Repeated titles receive numbered labels. Select **编辑**, **下载** or **下载全部 ZIP**. The ZIP contains a numbered EPUB per successful item. Download before closing the batch. For later changes, reopen the new project and export from **导出**.
 
-   一次确认逐本生成独立 **迁移版**，保留原书。项目和出版物均有独立标识。完整套用的新书在书架上附带目标书名，同名版本自动编号。可逐本 **编辑** 或 **下载**，也可在关闭清单前 **下载全部 ZIP**。压缩包中每本成功的新书各有一个带编号的 EPUB。后续修改请在书架重开新书，从 **核对与导出** 重新导出。
+   一次确认逐本生成独立 **迁移版**，保留原书。项目和出版物均有独立标识。完整套用的新书在书架上附带目标书名，同名版本自动编号。可逐本 **编辑** 或 **下载**，也可在关闭清单前 **下载全部 ZIP**。压缩包中每本成功的新书各有一个带编号的 EPUB。后续修改请在书架重开新书，从 **导出** 重新导出。
 
 Stop after the current book, resume later items in the same window or select the failure count to retry a specific item. If a source project changed during preview, start a fresh batch. Closing the dialog discards pending previews and keeps completed projects. Sessions expire after an hour of inactivity. Each batch allows 30 books, 100 MiB per upload and 1 GiB of staged project data. Books run sequentially. Allow extra disk space for conversion and ZIP downloads.
 
@@ -211,9 +211,9 @@ The gateway receives your request, the scoped outline, style settings, candidate
 | Chapter / 当前章节 | 把行距调整为 2.4；找出并删除本章的站点广告 |
 | Selection / 选中文字 | 从选中文字的开头分章 |
 
-Send one instruction at a time. Use **+** to select a chapter, sample or template as the formatting source, or supply a cover. The Agent can also arrange the outline, use book details you type, and open the export review. Press Enter to send, Shift+Enter for a line break. Inspect the before and after values and check individual changes before applying. You can discard or undo them. Proposals expire after 30 minutes or a project change. A request for line spacing alone filters out other formatting fields. Cancel a pending request or switch chapters to ignore a late reply.
+Send one instruction at a time. Use **+** to select a chapter, sample or template as the formatting source, or supply a cover. The Agent can also arrange the outline, use book details you type, and open the export dialog. Press Enter to send, Shift+Enter for a line break. Inspect the before and after values and check individual changes before applying. You can discard or undo them. Proposals expire after 30 minutes or a project change. A request for line spacing alone filters out other formatting fields. Cancel a pending request or switch chapters to ignore a late reply.
 
-每次发送一条指令。用 **+** 选择章节、样本或模板作为排版来源，或上传备用封面。Agent 还可安排目录层级和顺序、使用你提供的书籍资料、打开导出核对。按 Enter 发送，Shift+Enter 换行。核对修改前后差异，逐项勾选后应用，也可放弃或撤销。提案在 30 分钟后或项目修改后失效。单独要求调整行距时会过滤其他排版字段。取消请求或切换章节后，迟到的回复会被忽略。
+每次发送一条指令。用 **+** 选择章节、样本或模板作为排版来源，或上传备用封面。Agent 还可安排目录层级和顺序、使用你提供的书籍资料、打开导出窗口。按 Enter 发送，Shift+Enter 换行。核对修改前后差异，逐项勾选后应用，也可放弃或撤销。提案在 30 分钟后或项目修改后失效。单独要求调整行距时会过滤其他排版字段。取消请求或切换章节后，迟到的回复会被忽略。
 
 The server accepts only supported production operations. It checks source positions and the saved revision. Automatic removal is limited to recognizable standalone site notices. Adjacent leaf chapters from the same source can be merged. The Agent cannot write new prose or supply replacement text, custom CSS, executable commands or arbitrary deletions. Manual editing is always available.
 
