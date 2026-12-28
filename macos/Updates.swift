@@ -6,14 +6,15 @@ import AppKit
 
     @objc func check(_ sender: Any?) {
         let version = Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String
+        let download = Release.assetStem(for: "v…")
         let alert = NSAlert()
         alert.messageText = "\(Release.appName) \(version)"
         alert.informativeText = """
             手动更新版采用临时签名，未经 Apple 公证。\n
-            在 GitHub Releases 选择标明“手动更新”的更高版本，下载以下两个文件：
-            \(Release.assetStem(for: "v<版本>")).dmg
-            \(Release.assetStem(for: "v<版本>")).sha256\n
-            核对 SHA-256 后，保存书稿并退出，再替换“应用程序”中的 \(Release.appName).app。书架保存在应用外。
+            在 GitHub Releases 选择标明“手动更新”的更高版本，下载配套的两个文件：
+            \(download).dmg
+            \(download).sha256\n
+            核对 SHA-256 后，保存书稿并退出，再替换已安装的 \(Release.appName).app 手动版。书架保存在应用外。
             """
         alert.addButton(withTitle: "打开发布页")
         alert.addButton(withTitle: "取消")
