@@ -7,7 +7,6 @@ const macStudio = (() => {
     prev: "上一章", next: "下一章", closePanel: "收起", reference: "参考", dismiss: "关闭",
   })) actionEl(action).append(label);
   $("chat").querySelector('[type="submit"]').append("发送");
-  panelNames.agent = "Agent 对话";
   $("location").classList.add("macLocation");
   $("desk").querySelector("article").prepend($("location"));
   function post(data) {
@@ -67,6 +66,7 @@ const macStudio = (() => {
   }
   async function send(action, value) {
     if (actionBusy || composingText || composing) return "请先完成当前操作。";
+    manuscript.close(true);
     if ($("modal").open && !["undo", "redo"].includes(action)) return "请先完成当前对话框。";
     actionBusy = true;
     try {
@@ -116,5 +116,5 @@ const macStudio = (() => {
     }
   }
   publish();
-  return {send, get composing() { return composingText; }};
+  return {send, historyAction, get composing() { return composingText; }};
 })();

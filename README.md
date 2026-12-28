@@ -67,9 +67,9 @@ Use ⌘O or Finder’s **Open With** to import. Double-click a book to edit it. 
 
 按 ⌘O 或在访达选择「打开方式」导入。双击书籍进入编辑。按住 ⌘ 或 Shift 点选多本，右键打开操作菜单。从「最近删除」恢复书籍。按 ⌘F 在书架查找书名或作者，进入书稿后查找卷章。拖动分隔条调整侧栏宽度，按 ⌃⌘S 切换侧栏。通过工具栏查看排版、书籍信息，按 ⌘, 打开 Agent 设置。
 
-Select one book and click **Agent 对话** on the shelf, or open it from the editor toolbar at any window width. With several books selected, choose one target. Use **配置模型…** to set the API address, optional key and model name. Saving returns to the input. Check the book and scope above it, send a request and compare each change before applying it. Use **撤销** to reverse it. Closing the panel returns to the manuscript. Opening another book clears the previous proposal.
+Select one book and click **Agent** on the shelf, or open it from the editor toolbar at any window width. With several books selected, choose one target. Use **配置模型…** to set the API address, optional key and model name. Saving returns to the input. Check the book and scope above it, send a request and compare each change before applying it. Use **撤销** to reverse it. Closing the panel returns to the manuscript. Opening another book clears the previous proposal.
 
-在书架选中一本书，点工具栏 **Agent 对话**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
+在书架选中一本书，点工具栏 **Agent**。也可在编辑器直接点，窄窗同样可见。多选时先选定一本目标书。在「配置模型…」填写 API 地址、按需填写密钥及模型名，保存后回到对话输入框。核对上方的书名和作用范围，发送指令，比较每一项差异后再应用。点击「撤销」可还原，「收起」回到正文。切换书籍时会清除上本书的提案。
 
 Save with ⌘S. Use ⌘Z and ⇧⌘Z to undo and redo, ⇧⌘P to preview, ⇧⌘E to review and export and ⌘L to return to the shelf. Closing the window keeps the session open. Click the Dock icon to return. Choose **Novel-Studio → 检查更新…** to see versions and release notes. Close that window to defer, or confirm the download and choose **安装并重启应用**. Quit and restart save pending book edits. Finish open dialogs and retry if saving fails. If a check or download fails, continue editing and check again later.
 
@@ -112,6 +112,10 @@ The launcher opens a private session in the default browser on a random loopback
 3. **Edit and arrange.** TXT import detects headings such as 第一卷, 序章 and 番外. Use 整理章节 (章节 on phones) to split, merge, move, group or exclude entries. Progress counts included chapters with content. Edit plain paragraphs directly and press Ctrl/Cmd+S or click 待保存. The editor protects formatted text, images, links and footnotes. Switch between 书稿 and 预览 to see the rendered chapter.
 
    **编辑与编排。** TXT 导入会识别「第一卷」「序章」「番外」等标题。点「整理章节」（窄屏下为「章节」）分章、合并、移动、分卷或排除。进度只统计已纳入且有正文的章。直接编辑普通段落，按 Ctrl/Cmd+S 或点「待保存」。富文本、插图、链接和脚注受保护。在「书稿」和「预览」之间切换可核对成书效果。
+
+   **Format a selection.** Select text in one or more editable paragraphs. Right-click inside the selection, Control-click on Mac or press Shift+F10. Use the arrow keys and Enter to choose an action, or Escape to return. Shift+right-click opens the system menu. A check means the entire selection has that style. A dash means part of it does. Use ⌘ (Ctrl on Windows/Linux) with B, I, U, Shift+X or backslash for bold, italic, underline, strikethrough or clear. Alignment affects the selected paragraphs. 本章排版 opens settings for this chapter. Formatting saves a revision you can undo and redo. EPUB keeps the formatting and TXT contains plain text.
+
+   **选区排版。** 在一个或多个可编辑段落中选字，在选区内右键、Mac 上按住 Control 点按，或按 Shift+F10。用方向键和回车选择，Esc 返回，Shift + 右键打开系统菜单。勾号表示全部选中文字已应用该样式，短横表示部分已应用。按 ⌘（Windows/Linux 用 Ctrl）配合 B、I、U、Shift+X 或反斜杠，可加粗、倾斜、加下划线、加删除线或清除文字格式。对齐作用于所选段落，「本章排版」打开当前章的设置。格式保存为可撤销、重做的修订版。EPUB 保留格式，TXT 只含纯文本。
 
 4. **Set the design.** Use 排版 to choose an EPUB template and sample, set book defaults or override individual chapter styles. Use 书籍 for metadata and a PNG or JPEG cover. Shelf illustrations are placeholders. Switching tools, chapters or returning to the shelf saves changed fields. If saving fails, your draft stays open. Retry or download the draft text in the editor before reloading. Escape closes a dialog or tool.
 
@@ -304,9 +308,14 @@ From a source checkout, run the offline tests below. With Node.js, Playwright an
 
 从源码仓库执行以下离线测试。如已安装 Node.js、Playwright 和 Chromium，可用 `node tests/collection.cjs` 无头复测追加采集和重试。测试使用合成书籍和本机模拟网关。
 
+Run `node tests/format.cjs` with Playwright Chromium or `node tests/format.cjs webkit` with Playwright WebKit to test selection and formatting.
+
+安装 Playwright 的 Chromium 或 WebKit 后，分别运行 `node tests/format.cjs` 或 `node tests/format.cjs webkit` 复测选区与排版。
+
 ```sh
 python3 -m unittest discover -s tests -v
 node --check web/static/app.js
+node --check web/static/format.js
 node --check web/static/transfer.js
 ```
 

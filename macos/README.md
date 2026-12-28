@@ -4,9 +4,9 @@ Build on Apple silicon with current Xcode command line tools, Python 3.9+, Git a
 
 在 Apple 芯片 Mac 上使用新版本 Xcode 命令行工具、Python 3.9+、Git 和 GitHub CLI 构建。脚本从上游获取 CPython 3.13.18，支持应用内更新的构建还会获取 Sparkle 2.11.1，均核对固定的 SHA-256 后再解包。应用目标平台为 macOS 13+ arm64。以下命令在仓库根目录执行。
 
-The packager scales the transparent artwork in `macos/Studio.png` directly to standard 1× and 2× icon sizes, then assembles `Studio.icns` using iconutil. Check Finder and the Dock before and after updating. Verify **Agent 对话** from the library with zero, one and multiple selections and from a narrow editor. With an isolated gateway check settings return, scope, retry, proposal review, undo and switching books.
+The packager scales the transparent artwork in `macos/Studio.png` directly to standard 1× and 2× icon sizes, then assembles `Studio.icns` using iconutil. Check Finder and the Dock before and after updating. Verify **Agent** from the library with zero, one and multiple selections and from a narrow editor. With an isolated gateway check settings return, scope, retry, proposal review, undo and switching books.
 
-打包工具将透明原稿 `macos/Studio.png` 直接缩放为标准 1× 和 2× 图标，用 iconutil 合成为 `Studio.icns`。升级前后在访达和程序坞检查图标。书架空选、单选、多选及窄窗编辑器都要测试 **Agent 对话**。用隔离网关验证设置返回、作用范围、重试、核对提案、撤销与切书。
+打包工具将透明原稿 `macos/Studio.png` 直接缩放为标准 1× 和 2× 图标，用 iconutil 合成为 `Studio.icns`。升级前后在访达和程序坞检查图标。书架空选、单选、多选及窄窗编辑器都要测试 **Agent**。用隔离网关验证设置返回、作用范围、重试、核对提案、撤销与切书。
 
 AppKit owns the window, toolbar, menu commands, library table, chapter outline, search and file panels. WebKit hosts the manuscript, EPUB preview, inspector forms, Agent and task dialogs. The Mac build appends a small bridge and stylesheet only to its bundled copy. Commands and shortcuts use the editor’s existing save, validation and revision logic. The editor loads bundled resources from `studio://app/`. Private stdin/stdout pipes connect it to the packaged Python engine. The shelf lock also protects the same data from older clients.
 

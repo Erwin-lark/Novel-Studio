@@ -762,6 +762,35 @@ def scene_break(el):
     return local(el.tag) == 'p' and re.fullmatch(r'[＊*·•◆◇❖✦✧※—~～⁂\s]{1,40}', text_of(el).strip())
 
 
+MARKS = ('bold', 'italic', 'underline', 'strike')
+ALIGNMENTS = ('left', 'center', 'right', 'justify')
+
+
+def render_manual_styles(body):
+    # Apply only known properties, after template and source styling. Internal
+    # editing attributes do not belong in the publication.
+    for el in body.iter():
+        marks = el.attrib.pop('data-ns-marks', '').split()
+        align = el.attrib.pop('data-ns-align', '')
+        styles = []
+        if local(el.tag) == 'span' and marks:
+            if 'bold' in marks:
+                styles.append('font-weight: bold')
+            if 'italic' in marks:
+                styles.append('font-style: italic')
+            lines = [line for key, line in [('underline', 'underline'), ('strike', 'line-through')] if key in marks]
+            if lines:
+                styles.append('text-decoration: ' + ' '.join(lines))
+        if align in ALIGNMENTS:
+            styles.append('text-align: ' + align)
+            if align in ('center', 'right'):
+                styles.append('text-indent: 0')
+        if styles:
+            original = el.get('style', '').rstrip('; ')
+            el.set('style', (original + '; ' if original else '') + '; '.join(s + ' !important' for s in styles))
+    return body
+
+
 def effective_segments(source, state):
     """Substitute the current revision's immutable XHTML pieces for edited originals."""
     parts = state.get("pieces", {})
@@ -1073,7 +1102,9 @@ class Renderer:
             outer.text, body.text = body.text, None
             outer.extend(list(body))
             body[:] = [outer]
-        return self.edition.chapter(n, body, preview) if self.edition else body
+        if self.edition:
+            body = self.edition.chapter(n, body, preview)
+        return render_manual_styles(body)
 
     def document(self, title, body, css, preview=False, attributes=None):
         root = x("html", {"lang": self.state["metadata"].get("language", "zh-CN"), "{" + XML + "}lang": self.state["metadata"].get("language", "zh-CN")})

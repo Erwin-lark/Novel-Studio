@@ -106,7 +106,7 @@ let pendingShelfDelete = [],
   pendingShelfRestore = [],
   deletedBooks = [];
 const folded = new Set(),
-  panelNames = { agent: "制作助手", style: "排版", info: "书籍信息" };
+  panelNames = { agent: "Agent", style: "排版", info: "书籍信息" };
 const project = (path) => "/projects/" + state.id + (path ? "/" + path : "");
 const nodeById = (id) => flattened.find((n) => n.id === id),
   node = () => nodeById(current);
@@ -186,6 +186,7 @@ function modal(title, html, big = false) {
 function dismiss() {
   if (!$("modal").open) return;
   if (binding?.saving) return;
+  selectedLine = selection;
   if (binding) endBinding();
   if (transfer) endTransfer();
   ++dialogVersion;
@@ -354,6 +355,7 @@ async function changeShelf(items, restore) {
 $("search").oninput = shelf;
 $("sort").onchange = shelf;
 async function home() {
+  manuscript.close();
   await save();
   const [list, jobs] = await Promise.all([
     api("/projects"),
@@ -576,6 +578,7 @@ function locationBar() {
   scopeText();
 }
 async function select(id, keep = false) {
+  manuscript.close();
   const version = ++generation,
     scroll = $("paper").scrollTop;
   if (turn || proposal) {
@@ -621,7 +624,7 @@ async function select(id, keep = false) {
       .map((r, i) => {
         if (!i && r.heading && (r.text.trim() === n.title || n.body_title))
           return "";
-        return `<p data-line="${i}" ${r.editable ? `role="textbox" aria-multiline="true" aria-label="正文第 ${i + 1} 段" contenteditable="plaintext-only" spellcheck="false"` : 'title="原书富文本、链接或脚注"'} class="${r.heading ? "heading" : ""}">${esc(r.text)}</p>`;
+        return manuscript.paragraph(r, i);
       })
       .join("");
   if (!data.rows.length)
@@ -659,7 +662,10 @@ function markDraft(body) {
   }
   status();
 }
-$("page").oninput = () => markDraft(true);
+$("page").oninput = () => {
+  manuscript.close();
+  markDraft(true);
+};
 $("details").oninput = (e) => {
   if (e.target.id !== "styleScope") markDraft(false);
 };
@@ -677,10 +683,7 @@ function pending() {
   const ops = [];
   if (dirty && chapter) {
     const changes = all("#page [contenteditable]")
-      .map((el) => ({
-        line: +el.dataset.line,
-        text: el.innerText.replace(/\r/g, "").replace(/\n$/, ""),
-      }))
+      .map(manuscript.read)
       .filter((x) => chapter.rows[x.line].text !== x.text);
     if (changes.length) ops.push({ op: "paragraphs", id: current, changes });
   }
@@ -796,13 +799,16 @@ async function update(action, payload = {}, focus) {
     revision: state.revision,
     ...payload,
   });
+  return applyUpdate(result, focus);
+}
+async function applyUpdate(result, focus, keepDialog = false) {
   if (result.revision !== state.revision) {
     stopTurn();
     proposal = null;
     welcome();
   }
   refresh(result);
-  dismiss();
+  if (!keepDialog) dismiss();
   const id = nodeById(focus)
     ? focus
     : node()
@@ -1070,7 +1076,6 @@ function capture() {
       clearSelection();
       resetContext();
     }
-    if (p && !p.contains(range.endContainer)) notify("请在同一段内选择文字。");
     return;
   }
   const prefix = range.cloneRange();
@@ -1095,7 +1100,9 @@ function capture() {
   p.classList.add("marked");
   resetContext();
 }
-$("page").onmouseup = capture;
+$("page").onmouseup = (event) => {
+  if (!event.button && !event.ctrlKey) capture();
+};
 $("page").onkeyup = capture;
 $("page").ontouchend = () => setTimeout(capture, 100);
 
@@ -1433,6 +1440,155 @@ async function collectPages() {
   if (pendingCollections.get(target) === request) pendingCollections.delete(target);
   if (collecting(target, token)) await monitor(created.id);
 }
+async function cleanup() {
+  const pid = state.id;
+  const token = modal("噪声处理", '<p role="status">正在读取采集记录…</p>');
+  let history;
+  try {
+    history = await api(project("cleanup"));
+    if (history.revision !== state?.revision) throw Error("书稿已更新，请重新打开。");
+  } catch (e) {
+    if (collecting(pid, token)) modal("噪声处理", `<p role="alert">${esc(collectionError(e))}</p>`);
+    return;
+  }
+  if (!collecting(pid, token)) return;
+  const rows = history.chapters;
+  const count = rows.reduce((total, row) => total + row.items.length, 0);
+  const incomplete = history.missing || rows.some(row => row.missing);
+  const first = rows.find(row => row.id === current && row.items.length) || rows.find(row => row.items.length);
+  const summary = count ? `采集时已移除 ${count} 条噪声` :
+    rows.length && !incomplete ? "采集时未移除噪声。" : "";
+  const missing = incomplete ? "部分章节缺少可核对的历史记录。" :
+    !rows.length ? "本书没有可核对的采集去噪记录。" : "";
+  const sections = rows.map(row => {
+    const label = row.items.length ? `移除 ${row.items.length} 条` : row.missing ? "记录缺失" : "未移除";
+    const items = row.items.map((item, index) => {
+      const action = item.restored ? '<span role="status">已恢复</span>' : button("restoreText", "恢复原文");
+      const reason = `<small>${esc(item.reason)}</small>`;
+      const choice = item.restored ? reason : `<label class="inline"><input type="checkbox"
+        aria-label="选择${esc(row.title)}第 ${index + 1} 条">${reason}</label>`;
+      return `<li data-record="${esc(item.id)}">${choice}
+        <p class="sampleText">${esc(item.text)}</p>${action}</li>`;
+    }).join("");
+    const title = `${esc(row.title)} <small>· ${label}</small>`;
+    if (!items) return `<p class="cleanupEmpty">${title}</p>`;
+    return `<section><input type="checkbox" aria-label="全选本章 · ${esc(row.title)}">
+      <details ${row === first ? "open" : ""}><summary>${title}</summary><ol>${items}</ol></details></section>`;
+  }).join("");
+  const controls = count ? `<div class="cleanupBar">
+    <label class="inline"><input type="checkbox" id="allNoise">全书全选</label>
+    ${button("clearNoise", "取消选择")}${button("restoreSelected", "恢复所选（0 条）", "primary")}
+    <small id="restoreResult" role="status"></small></div>` : "";
+  modal("噪声处理", `<h3>${esc(state.metadata.title)}</h3>${summary ? `<p>${summary}</p>` : ""}
+    ${missing ? `<p class="muted">${missing}</p>` : ""}<div class="cleanupHistory">${controls}${sections}</div>`, true);
+  if (count) {
+    $("dialogbody").querySelector(".cleanupHistory").onchange = ({target}) => {
+      if (!target.matches('input[type="checkbox"]')) return;
+      if (!target.closest("li")) {
+        const group = target.closest("section, .cleanupHistory");
+        for (const box of group.querySelectorAll('li input[type="checkbox"]')) box.checked = target.checked;
+      }
+      noiseSelection();
+    };
+    noiseSelection();
+  }
+}
+function noiseSelection() {
+  function summarize(box, choices) {
+    const selected = choices.filter(el => el.checked).length;
+    box.disabled = !choices.length;
+    box.checked = selected > 0 && selected === choices.length;
+    box.indeterminate = selected > 0 && selected < choices.length;
+    return selected;
+  }
+  const boxes = [];
+  for (const section of all(".cleanupHistory section")) {
+    const choices = [...section.querySelectorAll('li input[type="checkbox"]')];
+    summarize(section.firstElementChild, choices);
+    boxes.push(...choices);
+  }
+  const count = summarize($("allNoise"), boxes);
+  actionEl("clearNoise").disabled = actionEl("restoreSelected").disabled = !count;
+  actionEl("restoreSelected").textContent = `恢复所选（${count} 条）`;
+}
+function choosePlacement(li, result) {
+  const rows = result.placement;
+  const context = result.context.map(text => `<p class="sampleText">${esc(text)}</p>`);
+  const options = rows.map((row, i) => option(i, `${i + 1} · ${row.title} · ${row.text.slice(0, 60)}`)).join("");
+  const form = document.createElement("fieldset");
+  form.dataset.revision = state.revision;
+  form.innerHTML = `<legend>原位置无法确定，请选择插入点</legend>
+    ${context[0] ? `<small>原位置之前</small>${context[0]}` : ""}
+    ${context[1] ? `<small>原位置之后</small>${context[1]}` : ""}
+    <label>当前书稿中的段落<select><option value="">请选择…</option>${options}</select></label>
+    <p class="sampleText"></p><label hidden>段内插入位置（留空则另起一段）
+    <input type="number" min="0" step="1" placeholder="在第几个字符后，0 表示段首"></label>
+    <div class="actions">${button("cancelRestore", "取消")}${button("insertText", "在此段后恢复", "primary")}</div>`;
+  const select = form.querySelector("select"), offset = form.querySelector("input");
+  const insert = actionEl("insertText", form);
+  offset.oninput = () => { insert.textContent = offset.value ? "在段内恢复" : "在此段后恢复"; };
+  select.onchange = () => {
+    const row = rows[select.value];
+    offset.parentElement.hidden = !row?.inline;
+    offset.value = "";
+    offset.max = [...(row?.text || "")].length;
+    offset.oninput();
+    form.querySelector("label + p").textContent = row?.text || "";
+    insert.disabled = !row;
+  };
+  select.onchange();
+  actionEl("restoreText", li).hidden = true;
+  li.append(form);
+  select.focus();
+}
+async function restoreText(b) {
+  const li = b.closest("[data-record]");
+  const selected = li ? [li] : all('.cleanupHistory li:has(input[type="checkbox"]:checked)');
+  const records = selected.map(el => el.dataset.record), pid = state.id, token = dialogVersion;
+  const form = li?.querySelector("fieldset");
+  let placement;
+  if (form) {
+    const offset = form.querySelector("input");
+    if (!offset.reportValidity()) return;
+    placement = { line: +form.querySelector("select").value, offset: offset.value ? offset.valueAsNumber : null };
+  }
+  await save();
+  if (!collecting(pid, token)) return;
+  if (form && +form.dataset.revision !== state.revision) throw Error("书稿已更改，请取消后重新选择插入位置。");
+  const result = await mutate(project("cleanup"), { revision: state.revision, records, placement });
+  if (state?.id !== pid) return;
+  if (result.placement) {
+    if (collecting(pid, token)) {
+      const entry = selected[0];
+      entry.closest("details").open = true;
+      if (!entry.querySelector("fieldset")) choosePlacement(entry, result);
+    }
+    return;
+  }
+  if (result.book.revision !== state.revision) await applyUpdate(result.book, current, true);
+  if (!collecting(pid, token)) return;
+  const pending = new Set(result.pending);
+  for (const entry of selected) {
+    const restore = actionEl("restoreText", entry);
+    if (pending.has(entry.dataset.record)) {
+      entry.closest("details").open = true;
+      restore.textContent = "待定位 · 恢复原文";
+      continue;
+    }
+    entry.querySelector("fieldset")?.remove();
+    const label = entry.querySelector("label");
+    label.replaceWith(label.querySelector("small"));
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    status.tabIndex = -1;
+    status.textContent = "已恢复";
+    restore.replaceWith(status);
+    if (li) status.focus();
+  }
+  noiseSelection();
+  $("restoreResult").textContent = `已恢复 ${selected.length - pending.size} 条` +
+    (pending.size ? `，${pending.size} 条待定位，请逐条选择插入位置。` : "");
+}
 async function historyList() {
   const target = state?.id, token = dialogVersion;
   const jobs = await api(state ? project("collections") : "/collections");
@@ -1485,7 +1641,7 @@ async function monitor(id) {
   }
   const ready = job.status === "ready";
   const records = job.chapters
-    .map((c) => `<details data-chapter="${c.index}"><summary>${esc(c.title)} · ${c.chars} 字</summary><p class="sampleText"></p></details>`)
+    .map((c) => `<details data-chapter="${c.index}"><summary>${esc(c.title)} <small>· ${c.chars} 字</small></summary><p class="sampleText"></p></details>`)
     .join("");
   const edited = planDraft?.id === id && planDraft.text !== job.plan;
   modal(
@@ -1798,6 +1954,20 @@ const actions = {
       else notify("已追加 " + files.length + " 份内容，可在目录中调整顺序。");
     }, true),
   history: historyList,
+  cleanup,
+  restoreText,
+  restoreSelected: restoreText,
+  clearNoise: () => {
+    for (const box of all('.cleanupHistory li input[type="checkbox"]')) box.checked = false;
+    noiseSelection();
+  },
+  insertText: restoreText,
+  cancelRestore: (b) => {
+    const restore = actionEl("restoreText", b.closest("li"));
+    b.closest("fieldset").remove();
+    restore.hidden = false;
+    restore.focus();
+  },
   jobs: historyList,
   job: async (b) => {
     if (!state) {
@@ -1969,4 +2139,5 @@ document.onkeydown = (e) => {
     perform(() => changePane(null));
   }
 };
+const manuscript = manuscriptEditor($("page"));
 home().catch(error);

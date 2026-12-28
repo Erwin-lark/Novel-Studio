@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="./style.css" />
     <script defer src="./transfer.js"></script>
     <script defer src="./binding.js"></script>
+    <script defer src="./format.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
@@ -150,6 +151,7 @@
             ><button data-do="rename" data-icon="edit" title="改标题">
               <span class="wide">改标题</span></button
             ><button data-do="structure" data-icon="scissors">整理章节</button>
+            <button data-do="cleanup" data-icon="list">噪声处理</button>
           </div>
           <div id="paper" role="region" tabindex="0" aria-label="书稿正文">
             <div id="page" tabindex="-1"></div>
@@ -229,7 +231,7 @@
             排版</button
           ><button data-do="info" data-icon="book" aria-controls="right">
             书籍</button
-          ><button data-do="agent" data-icon="spark" aria-controls="right">
+          ><button data-do="agent" data-icon="spark" aria-controls="right" aria-description="核对处理范围与修改建议">
             Agent
           </button>
         </nav>
