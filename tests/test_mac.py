@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -26,7 +27,9 @@ class MacReleaseTests(unittest.TestCase):
         self.assertEqual(signing.identity, '-')
         self.assertNotIn('CandidateOrigin', info)
         self.assertFalse(any(key.startswith('SU') for key in info))
-        self.assertEqual(info['CFBundleName'], 'Novel Studio Preview')
+        self.assertEqual(info['CFBundleName'], 'Novel-Studio')
+        self.assertEqual(info['CFBundleDisplayName'], 'Novel-Studio')
+        self.assertEqual(info['CFBundleExecutable'], 'Novel-Studio')
 
     def test_manual_assets_match_and_are_excluded_from_signed_publication(self):
         def create_image(*args):
@@ -35,7 +38,7 @@ class MacReleaseTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            app = root / 'Novel-Studio Preview.app'
+            app = root / 'Novel-Studio.app'
             (app / 'Contents').mkdir(parents=True)
             dest = root / 'MacPreview' / 'v1.2.1'
             with patch('macos.package.command', side_effect=create_image), patch('macos.package.verify_image'):
@@ -52,6 +55,13 @@ class MacReleaseTests(unittest.TestCase):
 
     def test_feed_and_build(self):
         tag = 'v1.10.0'
+        signing = SimpleNamespace(identifier=BUNDLE, preview=False, public='test')
+        info = metadata(tag, 'a' * 40, signing, None)
+        self.assertEqual(info['CFBundleIdentifier'], BUNDLE)
+        self.assertTrue(info['SURequireSignedFeed'])
+        self.assertTrue(info['SURequireFeedBundleIdentifier'])
+        self.assertTrue(info['SUVerifyUpdateBeforeExtraction'])
+        self.assertEqual(info['SUSignedFeedFailureExpirationInterval'], 0)
         self.assertGreater(int(build_number(tag)), int(build_number('v1.9.99')))
         for invalid in ['v0.0.0', 'v1.2.100', 'v1.100.0', 'v10000.0.0', 'v1.0.0-rc1']:
             with self.assertRaises(ValueError):

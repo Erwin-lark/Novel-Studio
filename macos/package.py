@@ -16,6 +16,7 @@ from release import FILES, REPO, ROOT, digest, numbers, run
 
 CACHE = ROOT / '.mac-build' / 'cache'
 BUNDLE = 'com.github.erwin-lark.NovelStudio'
+APP_NAME = 'Novel-Studio'
 MINIMUM = '13.0'
 FEED = 'mac-arm64.xml'
 CHECKSUMS = 'mac-arm64.sha256'
@@ -62,7 +63,7 @@ def build_number(tag):
 
 
 def dmg_name(tag):
-    return f'Novel-Studio-{tag}-arm64.dmg'
+    return f'{APP_NAME}-{tag}-arm64.dmg'
 
 
 def origin(tag):
@@ -73,10 +74,10 @@ def feed(tag, base, identifier, signature, size):
     xml = ET.Element('rss', version='2.0')
     channel = ET.SubElement(xml, 'channel')
     ns = '{' + NAMESPACE + '}'
-    ET.SubElement(channel, 'title').text = 'Novel Studio'
+    ET.SubElement(channel, 'title').text = APP_NAME
     ET.SubElement(channel, ns + 'bundleIdentifier').text = identifier
     item = ET.SubElement(channel, 'item')
-    ET.SubElement(item, 'title').text = 'Novel Studio ' + tag
+    ET.SubElement(item, 'title').text = f'{APP_NAME} {tag}'
     ET.SubElement(item, ns + 'version').text = build_number(tag)
     ET.SubElement(item, ns + 'shortVersionString').text = tag[1:]
     ET.SubElement(item, ns + 'minimumSystemVersion').text = MINIMUM
@@ -170,8 +171,7 @@ def install_sparkle(directory, contents, signing):
 
 
 def prepare(directory, signing):
-    name = 'Novel-Studio Preview.app' if signing.preview else 'Novel-Studio.app'
-    contents = directory / 'image' / name / 'Contents'
+    contents = directory / 'image' / f'{APP_NAME}.app' / 'Contents'
     resources = contents / 'Resources'
     (contents / 'MacOS').mkdir(parents=True)
     studio = resources / 'studio'
@@ -203,15 +203,15 @@ def prepare(directory, signing):
 
 
 def metadata(tag, commit, signing, local):
-    info = dict(CFBundleIdentifier=signing.identifier, CFBundleName='Novel Studio',
-                CFBundleExecutable='Novel-Studio', CFBundleIconFile='Studio', CFBundlePackageType='APPL',
+    info = dict(CFBundleIdentifier=signing.identifier, CFBundleName=APP_NAME,
+                CFBundleExecutable=APP_NAME, CFBundleIconFile='Studio', CFBundlePackageType='APPL',
                 CFBundleVersion=build_number(tag), CFBundleShortVersionString=tag[1:],
                 CFBundleDevelopmentRegion='zh_CN', CFBundleLocalizations=['zh-Hans', 'en'],
                 NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
                 NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
                 StudioCommit=commit)
     if signing.preview:
-        info['CFBundleName'] = 'Novel Studio Preview'
+        info['CFBundleDisplayName'] = APP_NAME
     else:
         info.update(SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
                     SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
@@ -239,8 +239,7 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     command('codesign', '--verify', '--deep', '--strict', app)
     signing.notarize(app, directory)
     dmg = dest / dmg_name(tag)
-    volume = 'Novel Studio Preview ' if signing.preview else 'Novel Studio '
-    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', volume + tag,
+    command('hdiutil', 'create', '-fs', 'HFS+', '-volname', f'{APP_NAME} {tag}',
             '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
     signing.sign(dmg)
     signing.notarize(dmg, directory)

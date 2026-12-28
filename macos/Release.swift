@@ -1,10 +1,11 @@
 import Foundation
 
 struct Release: Decodable {
+    static let appName = "Novel-Studio"
     static let repo = "Erwin-lark/Novel-Studio"
 
     static func assetStem(for tag: String) -> String {
-        "Novel-Studio-\(tag)-arm64"
+        "\(appName)-\(tag)-arm64"
     }
 
     #if !MANUAL_PREVIEW

@@ -12,11 +12,11 @@ AppKit owns the window, toolbar, menu commands, library table, chapter outline, 
 
 AppKit 负责窗口、工具栏、菜单命令、书架列表、卷章树、搜索与系统文件面板。WebKit 承载正文、EPUB 预览、检查器表单、Agent 和任务对话框。只在 Mac 包内附加通信脚本和样式。菜单和快捷键复用编辑器的保存、核对与修订逻辑。本地服务使用随机回环端口，应用关闭管道时服务退出。
 
-## Manual Mac preview · 手动更新的 Mac 预览版
+## Manual Mac downloads · Mac 手动更新版
 
-Use a clean checkout. Select the release version explicitly. This mode packages the pinned Python runtime, uses a stable `.Preview` bundle identifier and signs locally with an ad hoc identity. The preview contains the manual update dialog and a fixed link to this repository’s Releases page. Sparkle, update feeds and signing keys are excluded.
+Use a clean checkout. Select the release version explicitly. This mode packages the pinned Python runtime, uses a stable `.Preview` bundle identifier and signs locally with an ad hoc identity. The manual build contains the manual update dialog and a fixed link to this repository’s Releases page. Sparkle, update feeds and signing keys are excluded.
 
-使用干净检出并明确指定版本。此模式打包固定版本的 Python 运行环境，使用以 `.Preview` 结尾的独立稳定标识和本地临时签名。预览版内置手动更新说明及指向本仓库发布页的固定链接，不包含 Sparkle、更新清单或签名密钥。
+使用干净检出并明确指定版本。此模式打包固定版本的 Python 运行环境，使用以 `.Preview` 结尾的独立稳定标识和本地临时签名。手动更新版内置手动更新说明及指向本仓库发布页的固定链接，不包含 Sparkle、更新清单或签名密钥。
 
 ```sh
 python3 -m macos.package v1.2.1 --preview
@@ -25,17 +25,17 @@ shasum -a 256 -c Novel-Studio-v1.2.1-arm64.sha256
 hdiutil verify Novel-Studio-v1.2.1-arm64.dmg
 ```
 
-Verify the mounted app and its embedded Python components. Copy the app to an isolated Applications folder, eject, and launch the copy. Verify the shelf, an anthology export, Agent and **手动更新…**. Test first launch with download quarantine and record Gatekeeper’s decision separately from code integrity. The app is unnotarized and Gatekeeper may block it. [Installation instructions](../README.md#mac-preview--mac-预览版)
+Verify **Novel-Studio.app** and its embedded Python components on the mounted image. Copy the app to an isolated Applications folder, eject, and launch the copy. Verify the shelf, an anthology export, Agent and **手动更新…**. Test first launch with download quarantine and record Gatekeeper’s decision separately from code integrity. The app is unnotarized and Gatekeeper may block it. [Installation instructions](../README.md#mac-manual-updates--mac-手动更新版)
 
-核对挂载应用和内置 Python 组件，将应用复制到隔离的 Applications 目录，推出镜像后启动副本。验证书架、合订导出、Agent 和 **手动更新…**。使用带下载隔离标记的副本检查首次启动，分别记录 Gatekeeper 评估和签名完整性。此版未经公证，Gatekeeper 可能阻止打开。[安装说明](../README.md#mac-preview--mac-预览版)
+核对镜像内的 **Novel-Studio.app** 和内置 Python 组件，将应用复制到隔离的 Applications 目录，推出镜像后启动副本。验证书架、合订导出、Agent 和 **手动更新…**。使用带下载隔离标记的副本检查首次启动，分别记录 Gatekeeper 评估和签名完整性。此版未经公证，Gatekeeper 可能阻止打开。[安装说明](../README.md#mac-manual-updates--mac-手动更新版)
 
 Both channels use the same DMG filename. Keep manual builds in `dist/MacPreview/<tag>/` and signed updates in `dist/Mac/<tag>/`. Publish one Mac channel per tag. The manual build prints the planned DMG and checksum links under `https://github.com/Erwin-lark/Novel-Studio/releases/download/<tag>/`. For older downloads, use the names listed on that release.
 
 两个通道的 DMG 同名。手动版输出到 `dist/MacPreview/<标签>/`，签名更新版输出到 `dist/Mac/<标签>/`。每个标签只发布一种 Mac 版本。手动版构建完成后会输出发布时使用的镜像和校验文件链接。旧版以对应发布页所列文件为准。
 
-For a public preview, build again from the approved merged source. Record that exact commit and verify the new files. Check the current release, tag and existing assets before attaching just the Preview DMG and its matching checksum with `gh release upload`. Publish the manual installation steps, source revision and signing status alongside the download. Preserve Web assets, existing tags and signed update channels. Download anonymously, check the digest and repeat the installation test.
+For a public manual download, build again from the approved merged source. Record that exact commit and verify the new files. Check the current release, tag and existing assets before attaching just the manual DMG and its matching checksum with `gh release upload`. Publish the manual installation steps, source revision and signing status alongside the download. Preserve Web assets, existing tags and signed update channels. Download anonymously, check the digest and repeat the installation test.
 
-公开预览版须从已批准合并的源码重新构建，记录准确提交并验证新产物。先核对目标发布、标签和已有资产，再使用 `gh release upload` 仅附加 Preview DMG 和对应校验文件。在下载处标明手动安装步骤、源码提交和签名状态。保留 Web 资产、现有标签和签名更新通道，匿名下载后复核哈希并重复安装测试。
+公开手动版须从已批准合并的源码重新构建，记录准确提交并验证新产物。先核对目标发布、标签和已有资产，再使用 `gh release upload` 仅附加手动版 DMG 和对应校验文件。在下载处标明手动安装步骤、源码提交和签名状态。保留 Web 资产、现有标签和签名更新通道，匿名下载后复核哈希并重复安装测试。
 
 ## Candidate rehearsal · 候选版演练
 
@@ -56,9 +56,9 @@ python3 -m http.server 61787 --bind 127.0.0.1 --directory dist/rehearsal/v1.2.1
    python3 -m macos.smoke seed dist/Applications/Novel-Studio.app dist/evidence
    ```
 
-2. Quit and reopen. Check **我的书架** for four books. Open **山海来信**, append **升级前的草稿** to the first paragraph and leave it unsaved. Choose **Novel Studio → 检查更新…**. Close to defer or cancel during download and verify the draft survives. Check again, install, restart and confirm that the shelf reopens. Run the verification command and check both exported EPUBs with EPUBCheck.
+2. Quit and reopen. Check **我的书架** for four books. Open **山海来信**, append **升级前的草稿** to the first paragraph and leave it unsaved. Choose **Novel-Studio → 检查更新…**. Close to defer or cancel during download and verify the draft survives. Check again, install, restart and confirm that the shelf reopens. Run the verification command and check both exported EPUBs with EPUBCheck.
 
-   退出重开，确认「我的书架」有四本书。打开《山海来信》，在正文第一段末尾追加「升级前的草稿」，保留待保存状态。选择「Novel Studio → 检查更新…」。关窗延后或在下载中取消，确认草稿仍在。再次检查、安装、重启，确认回到书架。执行验证命令，再用 EPUBCheck 校验两份成书。
+   退出重开，确认「我的书架」有四本书。打开《山海来信》，在正文第一段末尾追加「升级前的草稿」，保留待保存状态。选择「Novel-Studio → 检查更新…」。关窗延后或在下载中取消，确认草稿仍在。再次检查、安装、重启，确认回到书架。执行验证命令，再用 EPUBCheck 校验两份成书。
 
    ```sh
    python3 -m macos.smoke verify dist/Applications/Novel-Studio.app dist/evidence
