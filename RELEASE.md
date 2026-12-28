@@ -1,5 +1,17 @@
 ## Novel-Studio · 合页
 
+The Mac toolbar uses evenly spaced controls. Look for **Agent** with the sparkle icon on Mac and Web. Collection cleanup history stays local when exporting EPUB, TXT or a project backup.
+
+Mac 工具栏按钮等距排列，Mac 和网页版均可通过星芒图标旁的 **Agent** 打开对话。采集去噪明细仅保存在本地，导出 EPUB、TXT 或项目备份时会排除明细。
+
+Open **噪声处理** in the editor to see the text removed during collection, grouped by chapter with counts and reasons. Restore a passage with **恢复原文** or select multiple items across chapters and choose **恢复所选**. If a location is unclear, select a paragraph and optionally a character position. Undo and redo apply to the batch and its status together. Older books show when a record is missing.
+
+在编辑器中点 **噪声处理**，可按章节查看采集时移除的原文、数量和原因。点 **恢复原文** 可逐条放回书稿，也可按章或跨章勾选后点 **恢复所选**。位置不明确时可选择段落和段内位置。撤销和重做同时更新整批正文和恢复状态。旧书缺少可核对的记录时会显示提示。
+
+The Mac and Web collection previews show character counts in smaller, lighter text beside chapter titles. Standalone forum edit notices at chapter ends now appear in the cleanup plan. Change **删除** to **保留** and choose **重新校对** to restore a notice. In an existing book, review the Agent’s proposed removals before applying them.
+
+Mac 和网页版的采集预览在章名旁用较小、较浅的文字显示字数。章末独立的论坛编辑记录会列入去噪方案，默认删除。如需保留，将对应项改为 **保留**，再点 **重新校对**。已有书稿可通过 Agent 查看去噪提案，勾选后再应用。
+
 The Mac client opens its local shelf directly. **采页 · 采集小说** reads a public index from its source, lets you select pages and preview the text, and saves an editable project after review. Merging, editing, layout and export work offline. If the engine is interrupted, keep the manuscript open, choose **重试** and save after checking your latest change.
 
 Mac 客户端直接打开本地书架。**采页 · 采集小说** 直连原站读取公开目录，可选择页面、预览正文，核对后加入本地书稿。合书、编辑、排版和导出可离线使用。引擎中断时保留书稿窗口，点 **重试**，核对最后一次修改后保存。

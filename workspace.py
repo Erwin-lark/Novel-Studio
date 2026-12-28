@@ -109,6 +109,8 @@ class Workspace:
             elif action == 'collections':
                 projects.load(project_id)
                 reply([j for j in self.jobs.list() if j.get('project_id') == project_id])
+            elif action == 'cleanup':
+                reply(projects.cleanup_history(project_id, self.jobs))
             elif action == 'collection':
                 jobs = self.jobs
                 job = jobs.get(query['job'][0])
@@ -142,6 +144,9 @@ class Workspace:
             reply(self.assistant.propose(project_id, body))
         elif action == 'agent/decide':
             reply(self.assistant.decide(project_id, body))
+        elif action == 'cleanup':
+            reply(projects.restore_cleanup(project_id, body.get('revision'), self.jobs,
+                                           body.get('records'), body.get('placement')))
         elif action == 'collection':
             jobs = self.jobs
             projects.load(project_id)

@@ -7,7 +7,6 @@ const macStudio = (() => {
     prev: "上一章", next: "下一章", closePanel: "收起", reference: "参考", dismiss: "关闭",
   })) actionEl(action).append(label);
   $("chat").querySelector('[type="submit"]').append("发送");
-  panelNames.agent = "Agent 对话";
   $("location").classList.add("macLocation");
   $("desk").querySelector("article").prepend($("location"));
   function post(data) {

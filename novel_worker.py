@@ -27,8 +27,52 @@ def capture_review(core, run_dir, metadata, chapters, **kwargs):
     candidates = list(kwargs.get("cleanup_candidates", []))
     decisions = kwargs.get("cleanup_decisions") or {}
     source = kwargs.get("source_chapters") or chapters
-    resolved = core.position_author_notes(core.apply_cleanup_decisions(chapters, candidates, decisions))
-    resolved, merge_reports = core.apply_merge_operations(resolved, kwargs.get("merge_operations", []))
+    removed = []
+    cleaned = core.apply_cleanup_decisions(chapters, candidates, decisions, removed=removed)
+    resolved = core.position_author_notes(cleaned)
+    for (_, before), (_, after), items in zip(cleaned, resolved, removed):
+        if before != after:
+            for item in items:
+                item['after'] = None  # Moving author notes changes paragraph positions.
+    merge_reports = []
+    for operation in kwargs.get("merge_operations", []):
+        previous = resolved
+        resolved, reports = core.apply_merge_operations(previous, [operation])
+        merge_reports.extend(reports)
+        if isinstance(operation, core.MergeOperation):
+            first, end = min(operation.positions) - 1, max(operation.positions)
+            combined, offset = [], 0
+            for (_, body), items in zip(previous[first:end], removed[first:end]):
+                offset += 1  # Each merged chapter gains a subheading.
+                for item in items:
+                    if item['after'] is not None:
+                        item['after'] += offset
+                    combined.append(item)
+                # Each author-note group also renders a label paragraph in the XHTML.
+                in_note = False
+                for line in body.splitlines():
+                    note = line.startswith((core.AUTHOR_NOTE_HEAD_PREFIX, core.AUTHOR_NOTE_TAIL_PREFIX))
+                    if note and not in_note:
+                        offset += 1
+                    if line.strip():
+                        offset += 1
+                    in_note = note
+            removed[first:end] = [combined]
+        else:
+            index = operation.position - 1
+            pieces = resolved[index:index + len(operation.titles)]
+            counts = [sum(bool(line.strip()) for line in body.splitlines()) for _, body in pieces]
+            groups = [[] for _ in pieces]
+            for item in removed[index]:
+                position = item['after'] or 0
+                part = 0
+                while part < len(pieces) - 1 and position > counts[part]:
+                    position -= counts[part]
+                    part += 1
+                # Splitting can consume headings. Ask before inserting at a guessed boundary.
+                item['after'] = None
+                groups[part].append(item)
+            removed[index:index + 1] = groups
     split_sources = {r.source_hint for r in kwargs.get("manual_requests") or []
                      if r.source_hint is not None and r.source_subindex is not None}
     self_reports = kwargs.pop("fetch_failures", [])
@@ -43,7 +87,8 @@ def capture_review(core, run_dir, metadata, chapters, **kwargs):
         core.write_chapter_plan(run_dir / "plan.txt", metadata, run_dir / "source.json",
             [title for title, _ in chapters], candidates, decisions, source_chapters=source, review_reports=reports)
     core.write_chapter_preview(run_dir / "preview.txt", metadata, resolved, reports, candidates, decisions)
-    payload = {"metadata": asdict(metadata), "chapters": resolved, "paths": core.chapter_toc_paths(resolved),
+    payload = {"metadata": asdict(metadata), "chapters": resolved, "removed": removed,
+               "paths": core.chapter_toc_paths(resolved),
                "reports": reports, "blockers": [r for r in reports if r.startswith("⛔")],
                "cleanup": [{**asdict(c), "action": decisions.get(c.key, "删除")} for c in candidates]}
     atomic_json(run_dir / "result.json", payload)

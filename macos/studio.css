@@ -32,6 +32,8 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
   background-color: var(--paper);
 }
 #modal, #drawer { color: var(--ink); }
+/* Switch dialog button fills and labels together when the appearance changes. */
+#modal:has(.cleanupHistory, [data-chapter]) button { transition-property: transform; }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;

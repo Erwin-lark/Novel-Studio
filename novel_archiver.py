@@ -23,6 +23,7 @@ import unicodedata
 import uuid
 import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from http.client import HTTPException
 from html.parser import HTMLParser
 from pathlib import Path
@@ -176,16 +177,21 @@ DROP_LINE_RE = re.compile(
     r"原创[：:].{0,160}?\d{4}[-_/]\d{1,2}[-_/]\d{1,2}.{0,160}?首发[：:].{1,160}|"
     r"送交者\s*:.+?已读\d+次.*|"
     r"回复\s*:.{1,300}|"
-    r"(?:[*＊]{1,2}\s*)?"
-    r"(?:(?:版主|贴主)\s*[:：].{1,100}?于\s*)?"
-    r"\d{4}[/_-]\d{1,2}[/_-]\d{1,2}"
-    r"\s+\d{1,2}:\d{2}:\d{2}\s*编辑"
-    r"(?:\s*[*＊]{1,2})?|"
     r"\[\s*(?:手机扫描浏览分享|返回主帖|返回.+?首页|联系我们|Contact us)\s*\]|"
     r"(?:上一[章页]\s*[|｜/]\s*下一[章页]|"
     r"上一[章页]|下一[章页]|返回目录|打印|收藏|回复|举报|分享)"
     r")",
     re.IGNORECASE,
+)
+FORUM_EDIT_PREFIX_RE = re.compile(r"(?:[*＊]{1,2}\s*)?[贴貼帖版]\s*主\s*[:：]")
+FORUM_EDIT_RE = re.compile(
+    FORUM_EDIT_PREFIX_RE.pattern + r"\s*"
+    r"(?=\S)[^:。！？“”「」『』\r\n]{1,100}?[于於]\s*"
+    r"(?P<stamp>\d{4}\s*(?:"
+    r"(?P<sep>[-_/.])\s*\d{1,2}\s*(?P=sep)\s*\d{1,2}\s+|"
+    r"年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*)"
+    r"\d{1,2}\s*:\s*\d{1,2}\s*:\s*\d{1,2})\s*"
+    r"[编編]\s*[辑輯](?:\s*\*{1,2})?"
 )
 ALICESW_INFO_LINE_RE = re.compile(
     r"[\ue000-\uf8ff]\s*.{1,160}?[\ue000-\uf8ff]\s*.{1,100}?"
@@ -217,7 +223,7 @@ AUTHOR_NOTE_HEAD_PREFIX = "[[_NOVEL_ARCHIVER_AUTHOR_NOTE_HEAD_]]"
 AUTHOR_NOTE_TAIL_PREFIX = "[[_NOVEL_ARCHIVER_AUTHOR_NOTE_TAIL_]]"
 CLEANUP_MARKER_PREFIX = "[[_NOVEL_ARCHIVER_CLEANUP_"
 CLEANUP_MARKER_RE = re.compile(
-    r"^\[\[_NOVEL_ARCHIVER_CLEANUP_(?P<key>[0-9a-f]{16})_\]\]$"
+    r"^\[\[_NOVEL_ARCHIVER_CLEANUP_(?P<key>[0-9a-f]{16})(?P<inline>_inline)?_\]\]$"
 )
 AUTHOR_NOTE_RE = re.compile(
     r"^(?:P\s*\.?\s*S\s*\.?|作者(?:有)?话|作者的话|作者按|笔者按|题外话)\s*[：:]",
@@ -770,6 +776,20 @@ def detect_hard_wrap_width(lines: list[str]) -> int | None:
     return width if density >= 0.16 else None
 
 
+def is_forum_edit(line: str) -> bool:
+    """Match a complete edit notice without normalizing the stored text."""
+    if len(line) > 160 or "主" not in line or len(line.splitlines()) != 1:
+        return False
+    match = FORUM_EDIT_RE.fullmatch(unicodedata.normalize("NFKC", line).strip())
+    if not match:
+        return False
+    try:
+        datetime(*map(int, re.findall(r"\d+", match["stamp"])))
+    except ValueError:
+        return False
+    return True
+
+
 def is_structural_line(line: str) -> bool:
     """Return True for headings and metadata that must never join prose."""
     if (
@@ -777,6 +797,7 @@ def is_structural_line(line: str) -> bool:
         or line.startswith(AUTHOR_NOTE_HEAD_PREFIX)
         or line.startswith(AUTHOR_NOTE_TAIL_PREFIX)
         or CLEANUP_MARKER_RE.fullmatch(line)
+        or FORUM_EDIT_PREFIX_RE.match(line)
     ):
         return True
     if (
@@ -1221,9 +1242,8 @@ def cleanup_reason(line: str, *, terminal: bool = False) -> str:
 
 
 def make_cleanup_candidate(text: str, reason: str) -> CleanupCandidate:
-    normalized = re.sub(r"\s+", " ", text).strip()
-    key = hashlib.sha256(f"{reason}\0{normalized}".encode("utf-8")).hexdigest()[:16]
-    return CleanupCandidate(key, normalized, reason)
+    key = hashlib.sha256(f"{reason}\0{text}".encode("utf-8")).hexdigest()[:16]
+    return CleanupCandidate(key, text, reason)
 
 
 def analyze_clean_text(
@@ -1237,7 +1257,7 @@ def analyze_clean_text(
     last = ""
     source_nonempty_position = 0
 
-    def record_cleanup(value: str, reason: str) -> None:
+    def record_cleanup(value: str, reason: str, *, inline: bool = False) -> None:
         candidate = make_cleanup_candidate(value, reason)
         existing = candidates.get(candidate.key)
         if existing:
@@ -1245,9 +1265,16 @@ def analyze_clean_text(
         else:
             candidates[candidate.key] = candidate
         if preserve_cleanup_markers:
-            lines.append(f"{CLEANUP_MARKER_PREFIX}{candidate.key}_]]")
+            suffix = "_inline" if inline else ""
+            lines.append(f"{CLEANUP_MARKER_PREFIX}{candidate.key}{suffix}_]]")
 
     for raw_line in text.splitlines():
+        # Keep each timestamp intact until we know where its chapter ends.
+        if is_forum_edit(raw_line):
+            last = raw_line.strip()
+            lines.append(last)
+            source_nonempty_position += 1
+            continue
         line = html.unescape(re.sub(r"\s+", " ", raw_line)).strip()
         # Many forum posts were authored as fixed-width text. HTML collapses
         # their hard line breaks into visible spaces inside Chinese sentences.
@@ -1262,6 +1289,7 @@ def analyze_clean_text(
             continue
         source_nonempty_position += 1
         if line == last:
+            record_cleanup(html.unescape(raw_line).strip(), "相邻重复行")
             continue
         # Cool18 repeats upload metadata before the story. Restrict these
         # deliberately narrow rules to the opening region so a similarly
@@ -1271,7 +1299,7 @@ def analyze_clean_text(
             FORUM_ARTICLE_TITLE_LINE_RE.fullmatch(line)
             or FORUM_ARTICLE_METADATA_LINE_RE.fullmatch(line)
         ):
-            record_cleanup(line, cleanup_reason(line))
+            record_cleanup(html.unescape(raw_line).strip(), cleanup_reason(line))
             last = line
             continue
         if AUTHOR_NOTE_RE.match(line):
@@ -1287,11 +1315,29 @@ def analyze_clean_text(
                 lines.append(prefix)
             removed = line[terminal.start():].strip()
             if removed:
-                record_cleanup(removed, cleanup_reason(removed, terminal=True))
+                original = html.unescape(raw_line).strip()
+                boundary = TERMINAL_NOISE_RE.search(original)
+                if boundary:
+                    start = boundary.start()
+                    if prefix:
+                        start = len(original[:start].rstrip())
+                    removed = original[start:]
+                # A paragraph can end with several independent footer controls. Keep
+                # the space preceding each control with that fragment for restoration.
+                reason = cleanup_reason(removed, terminal=True)
+                if prefix:
+                    start = 0
+                    for match in TERMINAL_NOISE_RE.finditer(removed):
+                        fragment = removed[start:match.start()].rstrip()
+                        if fragment:
+                            record_cleanup(fragment, reason, inline=True)
+                            start += len(fragment)
+                    removed = removed[start:]
+                record_cleanup(removed, reason, inline=bool(prefix))
             break
         # Exclude obvious page chrome while retaining ordinary novel prose.
         if DROP_LINE_RE.fullmatch(line) or ALICESW_INFO_LINE_RE.fullmatch(line):
-            record_cleanup(line, cleanup_reason(line))
+            record_cleanup(html.unescape(raw_line).strip(), cleanup_reason(line))
             continue
         lines.append(line)
         last = line
@@ -3493,6 +3539,21 @@ def merge_cleanup_candidates(
             )
 
 
+def mark_forum_edits(body: str, candidates: dict[str, CleanupCandidate]) -> str:
+    """Only decide after splitting chapters, including for verbatim standalone posts."""
+    lines = body.splitlines()
+    for index in reversed(range(len(lines))):
+        line = lines[index].strip()
+        if not line or CLEANUP_MARKER_RE.fullmatch(line):
+            continue
+        if not is_forum_edit(line):
+            break
+        candidate = make_cleanup_candidate(line, "章末论坛编辑记录")
+        merge_cleanup_candidates(candidates, [candidate])
+        lines[index] = f"{CLEANUP_MARKER_PREFIX}{candidate.key}_]]"
+    return "\n".join(lines)
+
+
 def position_author_notes(
     chapters: list[tuple[str, str]],
 ) -> list[tuple[str, str]]:
@@ -3619,6 +3680,7 @@ def apply_cleanup_decisions(
     chapters: list[tuple[str, str]],
     candidates: Iterable[CleanupCandidate],
     decisions: dict[str, str] | None = None,
+    *, removed: list[list[dict]] | None = None,
 ) -> list[tuple[str, str]]:
     """Delete candidates by default, or restore those marked 保留."""
     lookup = {candidate.key: candidate for candidate in candidates}
@@ -3626,15 +3688,33 @@ def apply_cleanup_decisions(
     revised: list[tuple[str, str]] = []
     for title, body in chapters:
         output: list[str] = []
+        paragraphs = 0
+        if removed is not None:
+            removed.append([])
         for line in body.splitlines():
             marker = CLEANUP_MARKER_RE.fullmatch(line.strip())
             if not marker:
                 output.append(line)
+                if line.strip():
+                    paragraphs += 1
                 continue
             key = marker.group("key")
             candidate = lookup.get(key)
+            inline = bool(marker['inline'])
+            if inline and paragraphs:
+                while not output[-1].strip():
+                    output.pop()
             if candidate and choices.get(key, "删除") == "保留":
-                output.append(candidate.text)
+                if inline and paragraphs:
+                    output[-1] += candidate.text
+                else:
+                    output.append(candidate.text)
+                    paragraphs += 1
+            elif candidate and removed is not None:
+                record = dict(key=key, after=paragraphs, inline=inline)
+                if inline and paragraphs:
+                    record['offset'] = len(output[-1])
+                removed[-1].append(record)
         revised.append((title, "\n".join(output).strip()))
     return revised
 
@@ -4212,13 +4292,13 @@ def read_chapter_source_cache(
             if not isinstance(item, dict):
                 raise RuntimeError(f"正文缓存中的清理项无效：{path}")
             key = str(item.get("key", "")).strip()
-            text = str(item.get("text", "")).strip()
+            text = str(item.get("text", ""))
             reason = str(item.get("reason", "")).strip()
             try:
                 occurrences = max(1, int(item.get("occurrences", 1)))
             except (TypeError, ValueError):
                 occurrences = 1
-            if not re.fullmatch(r"[0-9a-f]{16}", key) or not text or not reason:
+            if not re.fullmatch(r"[0-9a-f]{16}", key) or not text.strip() or not reason:
                 raise RuntimeError(f"正文缓存中的清理项不完整：{path}")
             cleanup_candidates.append(
                 CleanupCandidate(key, text, reason, occurrences)
@@ -4318,11 +4398,12 @@ def parse_manual_link_page(
             )
             for title, body in parts
         ]
+    candidates = {item.key: item for item in cleaned_page.cleanup_candidates}
     parts = [
-        (normalize_chapter_title_spacing(title), body)
+        (normalize_chapter_title_spacing(title), mark_forum_edits(body, candidates))
         for title, body in parts
     ]
-    return parts, list(cleaned_page.cleanup_candidates), page.title or url
+    return parts, list(candidates.values()), page.title or url
 
 
 def insert_manual_link_chapter(
@@ -6943,7 +7024,7 @@ def main(selected=None) -> int:
     if duplicate_count:
         print(f"已合并或移除 {duplicate_count} 个重叠章节条目。")
     chapters = [
-        (normalize_chapter_title_spacing(title), body)
+        (normalize_chapter_title_spacing(title), mark_forum_edits(body, cleanup_candidate_map))
         for title, body in chapters
     ]
     review_reports.extend(chapter_gap_reports(chapters))
