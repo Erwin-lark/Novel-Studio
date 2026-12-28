@@ -11,6 +11,20 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
+### In-app updates on Mac · Mac 应用内更新
+
+On Apple silicon with macOS 13+, choose a release containing **mac-direct-arm64.xml**. Download the matching `Novel-Studio-v<version>-arm64.dmg` and `.sha256`, then compare the SHA-256 digest. This edition bundles Python, uses ad hoc code signing and has no Apple notarization. Sparkle independently validates the signed feed and download with the app’s pinned public key. [Apple’s first launch guide](https://support.apple.com/en-us/102445)
+
+Apple 芯片 Mac 需 macOS 13 或更高版本。选择带有 **mac-direct-arm64.xml** 的版本，下载同版 `Novel-Studio-v<版本>-arm64.dmg` 和同名 `.sha256`，核对 SHA-256。应用内置 Python，采用临时签名，未经 Apple 公证。Sparkle 使用应用内固定的公钥独立验证清单和下载签名。[Apple 首次启动指引](https://support.apple.com/zh-cn/102445)
+
+**One-time installation for manual builds including v1.2.2 and v1.2.3.** Save, back up and quit. Drag **Novel-Studio.app** into Applications, replace the manual copy, eject and open the installed app. The bundle ID and storage under `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/` carry over. Check the shelf, drafts, settings and Dock shortcut. Older builds only know how to open the release page.
+
+**v1.2.2 和 v1.2.3 等手动版需要手动换装一次。** 保存、备份并退出，拖动 **Novel-Studio.app** 到「应用程序」替换手动版，推出镜像并打开安装好的应用。沿用原标识和 `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/` 目录。核对书架、草稿、设置与程序坞快捷方式。旧版更新菜单只能打开发行页。
+
+For later releases choose **Novel-Studio → 检查更新…**. Review the version and notes, confirm the download, then install and restart. Cancel to defer. If saving fails, finish the edit first. After a network or verification error, keep working and check again later. [Signing and release instructions](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+此后选择 **Novel-Studio → 检查更新…**，查看版本与说明，确认下载后点「安装并重启应用」。取消可稍后安装。保存失败时先处理书稿。遇到网络或签名错误可继续使用当前版本，稍后重试。[签名和发布说明](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
 ### Mac manual updates · Mac 手动更新版
 
 For Apple silicon and macOS 13 or later, choose a release marked for manual updates. Download `Novel-Studio-v<version>-arm64.dmg` and `Novel-Studio-v<version>-arm64.sha256` from the same release. Compare the SHA-256 digest, open the disk image, drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. Python is bundled.
@@ -29,7 +43,7 @@ Use **Novel-Studio → 手动更新…** to visit Releases. Follow the current d
 
 **从 v1.2.1 升级。** 改名后访达可能保留两个应用。退出 **Novel-Studio Preview.app**，安装 **Novel-Studio.app**，在访达中直接打开新副本。确认版本、书架和设置后，仅移除旧应用并重新固定程序坞图标。若已有同名的签名更新版，请将手动更新版放入独立子文件夹。
 
-### Mac app with signed updates · 支持签名更新的 Mac 正式版
+### Developer ID edition · Developer ID 公证版
 
 On Apple silicon with macOS 13 or later, choose the signed-update edition with `mac-arm64.xml` and `mac-arm64.sha256` alongside the DMG. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
 
@@ -281,12 +295,16 @@ Submit changes through a pull request. For each verified change, update `RELEASE
 python3 release.py major
 ```
 
+For a Mac release, follow the direct or Developer ID commands in [the Mac guide](macos/README.md). The command below publishes Web only.
+
+发布 Mac 版时，按 [Mac 指南](macos/README.md) 选择独立签名更新或 Developer ID 流程。下例仅发布 Web 版。
+
 Preparation reads the highest numeric stable release and builds a ZIP from a fixed list of committed files. It prints the version, commit, SHA-256 and path. Extract the ZIP into a clean directory and verify launch, save, reopen and export. Once authorized to publish, supply those exact values with the same increment level.
 
 准备命令按数字读取最高正式版本，从已提交的指定文件生成 ZIP，输出版本、提交、SHA-256 和路径。在干净目录中解压，验证启动、保存、重开与导出。获准发布后，沿用相同的增量类型并传入刚验证的三个值。
 
 ```sh
-python3 release.py major --publish VERIFIED_COMMIT --version VERIFIED_VERSION --sha256 VERIFIED_SHA256
+python3 release.py major --web-only --publish VERIFIED_COMMIT --version VERIFIED_VERSION --sha256 VERIFIED_SHA256
 ```
 
 Publishing checks for a clean checkout at the current remote main commit, rebuilds the package and compares the checksum. It stops on a conflicting tag or draft. A retry of the same published commit rechecks the existing release and downloaded ZIP. The launch package omits developer tools and tests.

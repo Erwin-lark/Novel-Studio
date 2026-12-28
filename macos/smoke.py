@@ -1,9 +1,11 @@
 """Seed a fresh candidate's private service, then verify it after a real Sparkle restart."""
 import argparse
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -14,7 +16,42 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from test_migration import illustrated_master
-from macos.package import BUNDLE
+from macos.package import BUNDLE, NAMESPACE, asset_paths
+
+
+def serve(folder):
+    """Expose one local candidate as a GitHub-shaped release, never an entire directory."""
+    tag = folder.name
+    dmg, hashes, xml = asset_paths(folder, tag, direct=True)
+    channel = ElementTree.parse(xml).find('channel')
+    identifier = channel.findtext('{' + NAMESPACE + '}bundleIdentifier', '')
+    url = urllib.parse.urlsplit(channel.find('item/enclosure').attrib['url'])
+    if not identifier.startswith(BUNDLE + '.candidate.') or url.hostname != '127.0.0.1' or not url.port:
+        raise SystemExit('Expected a direct candidate pair with a loopback appcast')
+    files = {f'/releases/download/{tag}/{p.name}': p for p in (dmg, hashes, xml)}
+    catalog = json.dumps([dict(tag_name=tag, draft=False, prerelease=False,
+                               assets=[dict(name=p.name, state='uploaded') for p in files.values()])]).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == '/releases':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(catalog)
+            elif path in files:
+                asset = files[path]
+                self.send_response(200)
+                self.send_header('Content-Length', str(asset.stat().st_size))
+                self.end_headers()
+                with asset.open('rb') as data:
+                    shutil.copyfileobj(data, self.wfile)
+            else:
+                self.send_error(404)
+
+    with ThreadingHTTPServer(('127.0.0.1', url.port), Handler) as server:
+        server.serve_forever()
 
 
 def run(app, output, phase):
@@ -108,8 +145,13 @@ def run(app, output, phase):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=['seed', 'verify'])
+    parser.add_argument('phase', choices=['seed', 'verify', 'serve'])
     parser.add_argument('app', type=Path)
-    parser.add_argument('output', type=Path)
+    parser.add_argument('output', type=Path, nargs='?')
     args = parser.parse_args()
-    run(args.app, args.output, args.phase)
+    if args.phase == 'serve':
+        serve(args.app)
+    elif args.output is None:
+        parser.error('Supply the evidence directory for seed or verify')
+    else:
+        run(args.app, args.output, args.phase)

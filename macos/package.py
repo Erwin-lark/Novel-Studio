@@ -1,4 +1,4 @@
-"""Build a manual preview, a local update rehearsal or a Developer ID signed release."""
+"""Build direct Sparkle updates, Developer ID releases or isolated rehearsals."""
 import argparse
 import base64
 import hashlib
@@ -19,6 +19,7 @@ BUNDLE = 'com.github.erwin-lark.NovelStudio'
 APP_NAME = 'Novel-Studio'
 MINIMUM = '13.0'
 FEED = 'mac-arm64.xml'
+DIRECT_FEED = 'mac-direct-arm64.xml'
 CHECKSUMS = 'mac-arm64.sha256'
 SPARKLE = 'https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz'
 PYTHON = ('https://github.com/astral-sh/python-build-standalone/releases/download/20261215/'
@@ -91,16 +92,16 @@ def feed(tag, base, identifier, signature, size):
 
 
 class Signing:
-    def __init__(self, directory, candidate=False, preview=False):
-        if candidate and preview:
-            raise ValueError('A manual preview cannot use the candidate update channel')
+    def __init__(self, directory, candidate=False, preview=False, direct=False):
+        if preview and (candidate or direct):
+            raise ValueError('A manual preview cannot use an update channel')
         self.preview = preview
+        self.direct = direct
         self.bin = directory / 'bin'
         self.seed = None
-        self.identifier = BUNDLE
+        self.identifier = BUNDLE + '.Preview' if preview or (direct and not candidate) else BUNDLE
         if preview:
             self.identity = '-'
-            self.identifier += '.Preview'
             return
         if candidate:
             self.seed = base64.b64encode(secrets.token_bytes(32))
@@ -113,6 +114,15 @@ class Signing:
             ''', stdin=self.seed)
             self.identifier += '.candidate.' + hashlib.sha256(self.public.encode()).hexdigest()[:12]
             self.identity = '-'
+        elif direct:
+            self.identity = '-'
+            self.args = ['--account', 'Novel-Studio-direct']
+            pin = os.environ.get('NOVEL_DIRECT_KEY_SHA256')
+            if not pin:
+                raise SystemExit('Pin the owner’s Sparkle public key with NOVEL_DIRECT_KEY_SHA256')
+            self.public = command(self.bin / 'generate_keys', *self.args, '-p')
+            if hashlib.sha256(base64.b64decode(self.public, validate=True)).hexdigest() != pin:
+                raise SystemExit('Novel-Studio-direct does not match the pinned Sparkle key')
         else:
             self.args = ['--account', 'Novel-Studio-production']
             self.public = command(self.bin / 'generate_keys', *self.args, '-p')
@@ -158,7 +168,7 @@ def install_sparkle(directory, contents, signing):
     shutil.copyfile(directory / 'LICENSE', contents / 'Resources/licenses/Sparkle.txt')
     framework = contents / 'Frameworks/Sparkle.framework'
     shutil.copytree(directory / 'Sparkle.framework', framework, symlinks=True)
-    if not signing.seed:
+    if signing.identity != '-':
         version = framework / 'Versions/B'
         for service in (version / 'XPCServices').glob('*.xpc'):
             signing.sign(service, '--preserve-metadata=entitlements')
@@ -166,6 +176,8 @@ def install_sparkle(directory, contents, signing):
         signing.sign(version / 'Updater.app')
         signing.sign(framework)
     flags = ['-D', 'CANDIDATE'] if signing.seed else []
+    if signing.direct:
+        flags.extend(['-D', 'DIRECT_UPDATES'])
     return ['-F', directory, '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker',
             '@executable_path/../Frameworks', *flags]
 
@@ -210,12 +222,12 @@ def metadata(tag, commit, signing, local):
                 NSHighResolutionCapable=True, LSMinimumSystemVersion=MINIMUM,
                 NSAppTransportSecurity={'NSAllowsLocalNetworking': True},
                 StudioCommit=commit)
-    if signing.preview:
+    if signing.identifier == BUNDLE + '.Preview':
         info['CFBundleDisplayName'] = APP_NAME
-    else:
+    if not signing.preview:
         info.update(SUPublicEDKey=signing.public, SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
                     SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SURequireFeedBundleIdentifier=True,
-                    SUSignedFeedFailureExpirationInterval=0)
+                    SUSignedFeedFailureExpirationInterval=0, SUAllowsKeyRotationBeforeExtraction=False)
     info['CFBundleDocumentTypes'] = [dict(CFBundleTypeName='Novel Studio import', CFBundleTypeRole='Viewer',
                                           LSHandlerRank='Alternate', LSItemContentTypes=[
                                               'public.plain-text', 'org.idpf.epub-container', BUNDLE + '.project'])]
@@ -223,12 +235,26 @@ def metadata(tag, commit, signing, local):
                                               UTTypeConformsTo=['public.data'],
                                               UTTypeTagSpecification={'public.filename-extension': ['epubstudio']})]
     if local and not signing.preview:
-        info.update(CandidateOrigin=local, CFBundleName='Novel Studio Candidate')
+        info['CandidateOrigin'] = local
+        if not signing.direct:
+            info['CFBundleName'] = 'Novel Studio Candidate'
     return info
 
 
-def checksums(dmg, xml):
-    return ''.join(f'{digest(path)}  {path.name}\n' for path in (dmg, xml))
+def checksums(*paths):
+    return ''.join(f'{digest(path)}  {path.name}\n' for path in paths)
+
+
+def asset_paths(folder, tag, direct):
+    dmg = folder / dmg_name(tag)
+    if direct:
+        return dmg, dmg.with_suffix('.sha256'), folder / DIRECT_FEED
+    return dmg, folder / CHECKSUMS, folder / FEED
+
+
+def set_digest(dmg, xml):
+    # Bind approval to both signed artifacts. The direct sidecar still works with just the DMG.
+    return hashlib.sha256(checksums(dmg, xml).encode('ascii')).hexdigest()
 
 
 def build(directory, app, signing, tag, commit, dest, local=None):
@@ -238,7 +264,7 @@ def build(directory, app, signing, tag, commit, dest, local=None):
     signing.sign(app)
     command('codesign', '--verify', '--deep', '--strict', app)
     signing.notarize(app, directory)
-    dmg = dest / dmg_name(tag)
+    dmg, hashes, xml = asset_paths(dest, tag, signing.direct)
     command('hdiutil', 'create', '-fs', 'HFS+', '-volname', f'{APP_NAME} {tag}',
             '-srcfolder', app.parent, '-format', 'UDZO', '-quiet', dmg)
     signing.sign(dmg)
@@ -255,27 +281,34 @@ def build(directory, app, signing, tag, commit, dest, local=None):
             print('URL after publication:', origin(tag) + '/' + asset.name)
         return
     signature = signing.update('-p', dmg)
-    xml = dest / FEED
-    tree = feed(tag, local or origin(tag), signing.identifier, signature, dmg.stat().st_size)
+    base = local or origin(tag)
+    if local and signing.direct:
+        base += '/releases/download/' + tag
+    tree = feed(tag, base, signing.identifier, signature, dmg.stat().st_size)
     xml.write_bytes(ET.tostring(tree, encoding='utf-8', xml_declaration=True))
     signing.update(xml)
     signing.update('--verify', xml)
     signing.update('--verify', dmg, signature)
-    (dest / CHECKSUMS).write_text(checksums(dmg, xml), encoding='ascii')
+    hashes.write_text(checksums(dmg) if signing.direct else checksums(dmg, xml), encoding='ascii')
     print(tag, 'build', build_number(tag), 'SHA256', digest(dmg), dmg)
 
 
-def verify_image(directory, dmg, name, expected, preview=False):
+def verify_image(directory, dmg, name, expected, preview=False, direct=False):
     mount = directory / 'mount'
     mount.mkdir()
     command('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg)
     try:
         app = mount / name
         command('codesign', '--verify', '--deep', '--strict', app)
+        if os.readlink(mount / 'Applications') != '/Applications':
+            raise SystemExit('Unexpected Applications link')
+        frameworks = app / 'Contents/Frameworks'
         if preview:
-            if (app / 'Contents/Frameworks').exists() or os.readlink(mount / 'Applications') != '/Applications':
-                raise SystemExit('Unexpected preview framework or Applications link')
-        else:
+            if frameworks.exists():
+                raise SystemExit('Unexpected preview framework')
+        elif not (frameworks / 'Sparkle.framework/Sparkle').is_file():
+            raise SystemExit('Sparkle is missing from this update')
+        if not preview and not direct:
             command('xcrun', 'stapler', 'validate', app)
             command('spctl', '--assess', '--type', 'execute', app)
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
@@ -287,29 +320,30 @@ def verify_image(directory, dmg, name, expected, preview=False):
         command('hdiutil', 'detach', mount)
 
 
-def verify_release(folder, tag, commit, checksum):
+def verify_release(folder, tag, commit, checksum, direct=False):
     """Bind the tested DMG, signed feed and sealed app to the precise Web release."""
-    dmg = folder / dmg_name(tag)
-    if dmg.with_suffix('.sha256').exists():
-        raise SystemExit('Manual Mac downloads cannot be published as Sparkle updates')
-    xml = folder / FEED
-    hashes = folder / CHECKSUMS
-    if digest(hashes) != checksum or hashes.read_text(encoding='ascii') != checksums(dmg, xml):
+    dmg, hashes, xml = asset_paths(folder, tag, direct)
+    if set(folder.iterdir()) != {dmg, hashes, xml} or any(p.is_symlink() for p in (dmg, hashes, xml)):
+        raise SystemExit('Manual Mac downloads, mixed or incomplete update sets cannot be published')
+    expected_hashes = checksums(dmg) if direct else checksums(dmg, xml)
+    if set_digest(dmg, xml) != checksum or hashes.read_bytes() != expected_hashes.encode('ascii'):
         raise SystemExit('Mac release checksums do not match the verified set')
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE.parent) as tmp:
         directory = Path(tmp)
         sparkle(directory)
-        signing = Signing(directory)
+        signing = Signing(directory, direct=direct)
         signing.update('--verify', xml)
         actual = ET.parse(xml).getroot()
         signature = actual.find('./channel/item/enclosure').attrib['{' + NAMESPACE + '}edSignature']
         signing.update('--verify', dmg, signature)
-        expected = feed(tag, origin(tag), BUNDLE, signature, dmg.stat().st_size)
+        expected = feed(tag, origin(tag), signing.identifier, signature, dmg.stat().st_size)
         if ET.tostring(expected) != ET.tostring(actual):
             raise SystemExit('Unexpected Mac release metadata or asset URL')
-        command('xcrun', 'stapler', 'validate', dmg)
-        verify_image(directory, dmg, 'Novel-Studio.app', metadata(tag, commit, signing, None))
+        command('codesign', '--verify', '--strict', dmg)
+        if not direct:
+            command('xcrun', 'stapler', 'validate', dmg)
+        verify_image(directory, dmg, 'Novel-Studio.app', metadata(tag, commit, signing, None), direct=direct)
     return [dmg, hashes, xml]
 
 
@@ -319,11 +353,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--candidate-pair', metavar='SECOND_TAG')
     mode.add_argument('--preview', action='store_true', help='Ad hoc arm64 preview with manual updates only')
+    parser.add_argument('--direct', action='store_true', help='Signed Sparkle updates for the original manual shelf')
     parser.add_argument('--port', type=int)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    if args.direct and args.preview:
+        parser.error('Choose either direct updates or a legacy manual preview')
     if args.output is None:
-        args.output = ROOT / ('dist/MacPreview' if args.preview else 'dist/Mac')
+        target = 'MacPreview' if args.preview else 'Mac'
+        if args.direct:
+            target = 'MacDirectRehearsal' if args.candidate_pair else 'MacDirect'
+        args.output = ROOT / 'dist' / target
     commit = run('git', 'rev-parse', 'HEAD')
     tags = [args.tag]
     local = None
@@ -343,13 +383,14 @@ def main():
         directory = Path(tmp)
         if not args.preview:
             sparkle(directory)
-        signing = Signing(directory, candidate=bool(local), preview=args.preview)
+        signing = Signing(directory, candidate=bool(local), preview=args.preview, direct=args.direct)
         app = prepare(directory, signing)
         for tag in tags:
             build(directory, app, signing, tag, commit, args.output / tag, local)
             if not local and not args.preview:
-                checksum = digest(args.output / tag / CHECKSUMS)
-                verify_release(args.output / tag, tag, commit, checksum)
+                dmg, _, xml = asset_paths(args.output / tag, tag, args.direct)
+                checksum = set_digest(dmg, xml)
+                verify_release(args.output / tag, tag, commit, checksum, direct=args.direct)
                 print('Verified Mac asset set SHA256', checksum)
 
 

@@ -1,26 +1,18 @@
-## Novel Studio · 合页
+## Novel-Studio · 合页
 
-EPUB export now includes the linked table of contents in the spine for single books and anthologies. Its entry is non-linear unless a full template already places it in reading order. This resolves EPUBCheck RSC-011 for links from pages such as the title page.
+### In-app updates for the original Mac shelf · 原书架支持应用内升级
 
-单本和合订本导出时，若扉页等内容链接到目录，程序会将目录列为非线性阅读项，解决 EPUBCheck 的 RSC-011 报错。完整母版已指定目录位置时沿用原阅读顺序。
+On Apple silicon with macOS 13+, look for the DMG, matching .sha256 and mac-direct-arm64.xml together. The app uses an ad hoc code signature and has no Apple notarization. Sparkle verifies the signed release notes and disk image with a separate pinned key.
 
-For manual updates on Apple silicon (macOS 13+), download `Novel-Studio-v<version>-arm64.dmg` and its matching `.sha256` file from the same release. Python is bundled. Verify the SHA-256 digest, open the disk image, drag **Novel-Studio.app** to Applications, eject and launch the installed copy. This ad hoc signed build is unnotarized. If macOS cannot verify it and you trust the checked download, look for **Open Anyway** in **System Settings → Privacy & Security** after attempting to open it. Use **Novel-Studio → 手动更新…** for future downloads. When upgrading from v1.2.1, save and quit the old app, open the new copy in Finder and verify your shelf before removing the old application. [Apple’s instructions](https://support.apple.com/en-us/102445)
+Apple 芯片 Mac 需 macOS 13 或更高版本。请认准同时提供 DMG、同名 .sha256 和 mac-direct-arm64.xml 的版本。应用采用临时签名，未经 Apple 公证。Sparkle 使用独立的内置公钥验证更新说明与镜像签名。
 
-手动更新版适用于 Apple 芯片和 macOS 13 及以上，内置 Python。请从同一发布页下载 `Novel-Studio-v<版本>-arm64.dmg` 和同名 `.sha256` 文件。核对 SHA-256 后，打开镜像，将 **Novel-Studio.app** 拖入「应用程序」，推出镜像后打开已安装的副本。手动更新版采用临时签名，未经 Apple 公证。如 macOS 无法验证应用，且你已确认下载来源和校验值可信，请在首次尝试打开后查看 **系统设置 → 隐私与安全性 → 仍要打开**。通过 **Novel-Studio → 手动更新…** 查找新版本。从 v1.2.1 升级时，先保存书稿并退出旧版，从访达打开新版，核对书架后再移除旧应用。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
+For v1.2.2, v1.2.3 or another manual build, save your work and quit. Verify the downloaded DMG against the matching SHA-256, drag Novel-Studio.app into Applications, replace the old copy, eject and open the installed app. Check your shelf, drafts and settings. If the old name remains in the Dock, replace that shortcut. If macOS blocks first launch, follow Apple’s guidance for a trusted download.
 
-### Mac edition with signed updates · 支持签名更新的 Mac 正式版
+从 v1.2.2、v1.2.3 等手动版升级，先保存并退出，核对下载镜像的 SHA-256，将 Novel-Studio.app 拖入「应用程序」替换旧版。推出镜像，从安装位置打开，核对书架、草稿和设置。若程序坞仍指向旧名称，请更新快捷方式。首次打开受阻时，请按 Apple 的可信下载指引操作。
 
-The Mac edition for Apple silicon now bundles the editor and Python in a standalone window. Use **Novel-Studio → 检查更新…** to review and install signed releases. Closing the update window defers installation. Pending book edits save before restart and the updated app returns to your shelf.
+After that one installation, use Novel-Studio → 检查更新… to compare versions and read the notes. Confirm the download, then install and restart. You can cancel or retry. A pending save or an open task can delay restart. Finish it and check again.
 
-Apple 芯片 Mac 版内置编辑器与 Python，使用独立窗口。选择 **Novel-Studio → 检查更新…** 查看并安装签名版本。关闭更新窗口可稍后处理。重启前会保存待处理的书稿修改，更新后返回书架。
-
-Look for the turning-page icon in Finder and the Dock. Choose **Agent 对话** from the shelf or editor, including narrow windows. Pick a target, configure the model and review the proposed changes before applying them.
-
-在访达和程序坞认准翻页图标。书架和编辑器均可直接打开 **Agent 对话**，窄窗保留入口。选定目标书、配置模型，核对差异后再应用。
-
-The native Mac shelf supports Finder import, search, multiple selection and recovery. Double-click to open a book, resize the chapter sidebar, then use the toolbar to preview, adjust typography and export. Press ⌘O to import, ⌘F to search, ⌘S to save and ⇧⌘E to review and export.
-
-Mac 原生书架支持访达导入、搜索、多选和恢复。双击打开作品，拖动调整卷章侧栏宽度，通过工具栏预览、排版和导出。按 ⌘O 导入，⌘F 查找，⌘S 保存，⇧⌘E 核对与导出。
+仅需手动换装一次。此后从 Novel-Studio → 检查更新… 查看版本和说明，确认下载后点「安装并重启应用」。可取消或重试。若保存失败或操作尚未完成，请先处理，再检查更新。
 
 ### Bookshelf and editor · 书架与编辑器
 
@@ -50,9 +42,7 @@ The bookshelf now separates importing from web collection. The editor keeps the 
 
 ## Run · 运行
 
-For macOS 13 or newer on Apple silicon, when the release includes the signed `mac-arm64.xml` appcast and its DMG, drag **Novel-Studio.app** to Applications and launch it there. Transfer books from the Web shelf with **.epubstudio** backups. The Mac and Web editions keep separate shelves and Agent settings.
-
-在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上，如本次发布提供签名更新清单 `mac-arm64.xml` 和配套镜像，请把 **Novel-Studio.app** 拖入「应用程序」后从那里打开。使用 **.epubstudio** 备份迁入网页书架中的书籍。Mac 和网页版各自保存书架及 Agent 设置。
+[Apple’s first launch guide](https://support.apple.com/en-us/102445) · [Apple 首次启动指引](https://support.apple.com/zh-cn/102445)
 
 ### Web edition · 网页版
 
