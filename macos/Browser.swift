@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-@MainActor private final class Bridge: NSObject, WKScriptMessageHandler, WKURLSchemeHandler {
+@MainActor private final class Bridge: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
     weak var owner: Browser?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let owner,
@@ -15,6 +15,22 @@ import WebKit
         }
         owner.receive?(Data(json.utf8))
     }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "app",
+              message.frameInfo.securityOrigin.protocol == "studio", let save = owner?.saveBatch,
+              let batch = message.body as? [[String: Any]],
+              let data = try? JSONSerialization.data(withJSONObject: batch),
+              let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
+            replyHandler(nil, "无法读取所选书籍的版本。")
+            return
+        }
+        Task {
+            do { replyHandler(try await save(items), nil) }
+            catch { replyHandler(nil, error.localizedDescription) }
+        }
+    }
+
     private var tasks = [ObjectIdentifier: Task<Void, Never>]()
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -70,6 +86,7 @@ import WebKit
     let view: WKWebView
     let engine = Service()
     var receive: ((Data) -> Void)?
+    var saveBatch: (([BatchExportFiles.Item]) async throws -> [[String: String]]?)?
     private(set) var workingDirectory: URL?
     private let bootstrap = URL(string: "studio://app/")!
     private var destinations = [ObjectIdentifier: (temporary: URL, target: URL)]()
@@ -80,6 +97,7 @@ import WebKit
         let configuration = WKWebViewConfiguration()
         let bridge = Bridge()
         configuration.userContentController.add(bridge, name: "studio")
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "batchExport")
         configuration.setURLSchemeHandler(bridge, forURLScheme: "studio")
         configuration.websiteDataStore = .nonPersistent()
         view = WKWebView(frame: .zero, configuration: configuration)

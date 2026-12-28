@@ -76,6 +76,8 @@ const macStudio = (() => {
         await save();
         await open(await api("/projects/" + value));
         if (action === "openAgent") await actions.agent();
+      } else if (action === "batchExport") {
+        await exportShelf(value);
       } else if (action === "bind") {
         await beginBinding(value);
       } else if (action === "moveNode") {
@@ -116,5 +118,12 @@ const macStudio = (() => {
     }
   }
   publish();
-  return {send, historyAction, get composing() { return composingText; }};
+  function progress(index, total) {
+    const bar = $("dialogbody").querySelector("progress");
+    if (!bar || !shelfBatch?.writing) return;
+    bar.max = total;
+    bar.value = index;
+    bar.previousElementSibling.textContent = "正在导出第 " + (index + 1) + " / " + total + " 本…";
+  }
+  return {send, historyAction, progress, get composing() { return composingText; }};
 })();

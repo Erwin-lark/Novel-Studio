@@ -56,6 +56,7 @@ private struct Snapshot: Decodable {
         let main = NSViewController()
         main.view = NSView()
         browser.view.fill(main.view)
+        browser.saveBatch = { [weak self] items in try await self?.saveBatch(items) }
         library.browser = browser
         library.view.fill(main.view)
         splitView.isVertical = true
@@ -333,7 +334,7 @@ private struct Snapshot: Decodable {
         case "bind": run("bind", library.selection)
         case "selectAll": library.selectVisibleResults()
         case "clearSelection": library.clearSelectionNow()
-        case "batchExport": batchExport()
+        case "batchExport": run(name, library.selection)
         case "open": run("open", library.selection[0])
         case "restore": run("restore", library.selection)
         case "remove": remove()
@@ -346,11 +347,19 @@ private struct Snapshot: Decodable {
         }
     }
 
-    private func batchExport() {
-        let ids = library.selection
-        guard !ids.isEmpty else {
-            message("批量导出", "请先在书架中选择要导出的书籍。")
-            return
+    private func saveBatch(_ items: [BatchExportFiles.Item]) async throws -> [[String: String]]? {
+        let ids = Set(items.map(\.id))
+        guard let window = view.window, !editor, !library.trash, !terminating,
+              !items.isEmpty, ids.count == items.count, ids.isSubset(of: library.selection),
+              ids.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+            throw Browser.StudioError(reason: "书架选择已变化，请重新选书。")
+        }
+        let wasWorking = working
+        working = true
+        updateAvailability()
+        defer {
+            working = wasWorking
+            updateAvailability()
         }
         let panel = NSOpenPanel()
         panel.title = "选择 EPUB 保存文件夹"
@@ -359,70 +368,33 @@ private struct Snapshot: Decodable {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = browser.workingDirectory
-        guard let window = view.window else { return }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let folder = panel.url else { return }
-            self?.writeBatch(ids, to: folder)
-        }
+        guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url else { return nil }
+        return await writeBatch(items, to: folder)
     }
 
-    private func writeBatch(_ ids: [String], to folder: URL) {
-        guard !working, let window = view.window else { return }
-        working = true
-        updateAvailability()
-        let progress = NSProgressIndicator()
-        progress.style = .bar
-        progress.minValue = 0
-        progress.maxValue = Double(ids.count)
-        progress.isIndeterminate = false
-        let status = NSTextField(labelWithString: "准备导出 \(ids.count) 本书…")
-        let stack = NSStackView(views: [status, progress])
-        stack.orientation = .vertical
-        stack.spacing = 12
-        stack.frame = NSRect(x: 0, y: 0, width: 340, height: 58)
-        let sheet = NSAlert()
-        sheet.messageText = "正在批量导出"
-        sheet.accessoryView = stack
-        sheet.addButton(withTitle: "后台继续")
-        sheet.beginSheetModal(for: window)
-        Task { @MainActor in
-            defer {
-                working = false
-                sheet.window.sheetParent?.endSheet(sheet.window)
-                sheet.window.orderOut(nil)
-                updateAvailability()
-                sidebar.sync()
-            }
-            var failures = [String]()
-            var succeeded = 0
-            for (index, id) in ids.enumerated() {
-                status.stringValue = "正在处理第 \(index + 1) / \(ids.count) 本…"
-                progress.doubleValue = Double(index)
-                do {
-                    let response = try await browser.engine.request("/api/projects/\(id)")
-                    guard response.header.status == 200,
-                          let body = try? BatchExportFiles.exportBody(for: response.data) else {
-                        throw Browser.StudioError(reason: "无法读取书籍当前版本。")
-                    }
-                    let exported = try await browser.engine.request("/api/projects/\(id)/export", method: "POST", data: body)
-                    guard exported.header.status == 200, let raw = exported.header.name else {
-                        let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
-                        throw Browser.StudioError(reason: info?["error"] as? String ?? "导出接口未返回 EPUB。")
-                    }
-                    let safe = BatchExportFiles.safeName(raw, id: id)
-                    try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
-                    succeeded += 1
-                } catch {
-                    failures.append("《\(library.titleForBook(id))》：\(error.localizedDescription)")
+    private func writeBatch(_ items: [BatchExportFiles.Item], to folder: URL) async -> [[String: String]] {
+        var results = [[String: String]]()
+        for (index, item) in items.enumerated() {
+            _ = try? await browser.view.evaluateJavaScript("macStudio.progress(\(index), \(items.count))")
+            do {
+                let exported = try await browser.engine.request("/api/projects/\(item.id)/export",
+                    method: "POST", data: item.exportBody())
+                guard exported.header.status == 200, let raw = exported.header.name else {
+                    let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
+                    throw Browser.StudioError(reason: info?["error"] as? String ?? "导出接口未返回 EPUB。")
                 }
-                progress.doubleValue = Double(index + 1)
+                let safe = BatchExportFiles.safeName(raw, id: item.id)
+                do {
+                    let name = try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                    results.append(["id": item.id, "name": name])
+                } catch {
+                    results.append(["id": item.id, "error": BatchExportFiles.writeError(error)])
+                }
+            } catch {
+                results.append(["id": item.id, "error": error.localizedDescription])
             }
-            status.stringValue = "已完成：成功 \(succeeded) 本，失败 \(failures.count) 本。"
-            var detail = "成功保存 \(succeeded) 本 EPUB。"
-            if !failures.isEmpty { detail += "\n\n失败项目：\n" + failures.joined(separator: "\n") }
-            if succeeded == 0 { detail += "\n请检查所选书籍是否已完成核对并确认，以及目标文件夹权限。" }
-            message("批量导出完成", detail)
         }
+        return results
     }
 
     private func enabled(_ name: String) -> Bool {

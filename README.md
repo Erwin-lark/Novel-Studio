@@ -125,6 +125,10 @@ The launcher opens a private session in the default browser on a random loopback
 
    **核对与导出。** 在「核对与导出」查看统计、排除项、疑似重复内容与资源错误。处理阻止导出的错误后，确认并下载 EPUB 或 TXT。修改后需重新确认。`.epubstudio` 备份会恢复为独立项目，含原始素材、模板、封面与当前修改，请妥善保管。撤销历史、采集任务与 Agent 设置留在服务器端。
 
+**Batch export on Mac and Web.** Select books on the shelf and choose **导出**. For each pending book, choose **核对**, inspect the report and chapters, then confirm that revision. Collection review covers the import plan. A saved change requires fresh confirmation. Export all confirmed books together or start with those already confirmed. Keep the list open to retry only unfinished books. Mac saves individual EPUBs and numbers duplicate filenames. Web downloads a ZIP for each export.
+
+**Mac 和网页批量导出。** 在书架选书，点 **导出**。点待确认书籍旁的 **核对**，检查报告和章节后逐本确认。采集时核对的是导入方案，保存修改后也需重新确认书稿。可全部确认后一起导出，也可先导出已确认的书。在当前清单中重试只处理未完成的书。Mac 逐本保存 EPUB，遇到同名文件自动编号。网页每次导出下载一个 ZIP。
+
 ## Combine books · 合页合订
 
 1. On the Mac shelf choose **合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.
