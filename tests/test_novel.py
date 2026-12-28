@@ -503,9 +503,64 @@ class VirtualAddressTests(unittest.TestCase):
             '/dns-query?name=reader.example.org&type=A', '/dns-query?name=reader.example.org&type=AAAA',
             '/index?section=text&mode=read&id=9'])
 
-    def test_no_fallback_for_literals_mixed_private_local_http_or_proxy(self):
+    def test_virtual_http_upgrades_before_connecting_and_uses_https_redirect_base(self):
+        url = 'http://reader.example.org:80/index?section=text&id=9&from=a%2Bb&id=8#top'
+        redirect = mock.Mock(status=302)
+        redirect.getheader.return_value = '//www.example.org/post?id=9'
+        page = mock.Mock(status=200)
+        page.getheader.side_effect = lambda name, default='': default
+        page.read.side_effect = [ONE.encode(), b'']
+        self.resolve.side_effect = [[self.virtual], [self.virtual], [self.public]]
+        self.conn.getresponse.side_effect = [self.response(1, self.public[4][0]), self.response(28), redirect, page]
+        self.raw.getpeername.side_effect = [(DNS_IP, 443), (DNS_IP, 443), self.public[4], self.public[4]]
+        with mock.patch('novel_network.time.sleep'):
+            self.assertEqual(PublicFetcher(load_core()).fetch(url, 2, 0), ONE)
+        self.assertEqual(self.resolve.call_args_list, [mock.call(self.host, 80), mock.call(self.host, 443),
+                                                      mock.call('www.example.org', 443)])
+        self.assertEqual([c.args[0] for c in self.raw.connect.call_args_list],
+                         [(DNS_IP, 443), (DNS_IP, 443), self.public[4], self.public[4]])
+        self.assertEqual([c.kwargs['server_hostname'] for c in self.tls.wrap_socket.call_args_list],
+                         [DNS_HOST, DNS_HOST, self.host, 'www.example.org'])
+        requests = self.conn.request.call_args_list[-2:]
+        self.assertEqual([(c.kwargs['headers']['Host'], c.args[1]) for c in requests], [
+            (self.host, '/index?section=text&id=9&from=a%2Bb&id=8'), ('www.example.org', '/post?id=9')])
+
+    def test_http_only_upgrades_for_exclusively_virtual_answers(self):
+        url = self.url.replace('https:', 'http:')
+        public_http = (*self.public[:4], (self.public[4][0], 80))
+        self.resolve.return_value = [public_http]
+        parts, host, port, addresses = public_target(url)
+        self.assertEqual((parts.geturl(), host, port, addresses), (url, self.host, 80, [public_http]))
+        self.resolve.side_effect = [[self.virtual], [self.public]]
+        parts, host, port, addresses = public_target(url)
+        self.assertEqual((parts.geturl(), host, port, addresses), (self.url, self.host, 443, [self.public]))
+
+    def test_virtual_http_rechecks_https_and_never_retries_in_cleartext(self):
+        url = self.url.replace('https:', 'http:')
+        private = (*self.public[:4], ('10.0.0.1', 443))
+        for answers in ([[self.virtual, self.public]], [[self.virtual, private]], [[self.virtual], [private]]):
+            self.resolve.side_effect = answers
+            with self.assertRaisesRegex(RuntimeError, '非公网'):
+                public_target(url)
+        self.raw.connect.assert_not_called()
+        self.resolve.side_effect = [[self.virtual], [self.public]]
+        self.raw.getpeername.return_value = self.public[4]
+        self.tls.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        with self.assertRaisesRegex(RuntimeError, '证书'):
+            PublicFetcher(load_core()).fetch(url)
+        self.conn.request.assert_not_called()
+        self.tls.wrap_socket.side_effect = None
+        self.resolve.side_effect = [[self.virtual], [self.public]]
+        self.conn.getresponse.return_value = mock.Mock(status=301)
+        self.conn.getresponse.return_value.getheader.return_value = 'http://www.example.org/post'
+        with self.assertRaisesRegex(RuntimeError, 'HTTPS'):
+            PublicFetcher(load_core()).fetch(url)
+        self.conn.request.assert_called_once()
+
+    def test_no_fallback_for_literals_mixed_private_local_nonstandard_ports_or_proxy(self):
         for url in ('https://198.18.0.3', 'https://printer.local', 'https://localhost',
-                    'https://intranet', 'http://reader.example.org', 'https://reader.example.org:80'):
+                    'https://intranet', 'http://reader.example.org:443', 'https://reader.example.org:80',
+                    'http://198.18.0.3', 'http://printer.local', 'http://intranet'):
             with self.assertRaises(RuntimeError):
                 public_target(url)
         for ip in ('127.0.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '::1', 'fe80::1',
@@ -517,6 +572,8 @@ class VirtualAddressTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'NOVEL_HTTP_PROXY': 'http://proxy.example.org'}):
             with self.assertRaises(RuntimeError):
                 public_target(self.url)
+            with self.assertRaises(RuntimeError):
+                public_target(self.url.replace('https:', 'http:'))
         self.raw.connect.assert_not_called()
 
     def test_ipv6_only_and_redirect_to_unverified_virtual_destination(self):
