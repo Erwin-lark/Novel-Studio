@@ -4,9 +4,12 @@ Resolve each hop once, reject non-public destinations, and pin the connection to
 that IP. Never forward cookies, credentials, or system proxy settings.
 """
 from __future__ import annotations
+from contextlib import closing
 import http.client
 import ipaddress
+import json
 import os
+import re
 import socket
 import ssl
 import time
@@ -15,6 +18,12 @@ from urllib.parse import urlsplit, urljoin, urlunsplit, quote
 MAX_PAGE = 8 * 1024 * 1024
 MAX_TOTAL = 150 * 1024 * 1024
 MAX_REQUESTS = 3000
+BENCHMARK = ipaddress.ip_network('198.18.0.0/15')
+DNS_HOST = 'cloudflare-dns.com'
+DNS_IP = '1.1.1.1'
+DNS_LIMIT = 64 * 1024
+
+
 def proxy_address():
     value = os.environ.get("NOVEL_HTTP_PROXY", "")
     if not value:
@@ -27,6 +36,90 @@ def proxy_address():
 
 def resolve_public(host, port):
     return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+
+def public_ip(value):
+    ip = ipaddress.ip_address(value)
+    if (not ip.is_global or ip.is_reserved or ip.is_multicast or ip.is_unspecified or ip.is_link_local
+            or getattr(ip, 'ipv4_mapped', None) or getattr(ip, 'sixtofour', None)):
+        raise RuntimeError('网页读取不允许访问局域网或其他非公网地址，请使用公开网页网址。')
+    return ip
+
+
+def direct_socket(family, socktype, proto, address, timeout):
+    expected = public_ip(address[0])
+    raw = socket.socket(family, socktype, proto)
+    try:
+        raw.settimeout(timeout)
+        raw.connect(address)
+        peer = raw.getpeername()
+        if public_ip(peer[0]) != expected or peer[1] != address[1]:
+            raise RuntimeError('网页连接目标与解析结果不符，请检查网络后重试。')
+        return raw
+    except BaseException:
+        raw.close()
+        raise
+
+
+def public_hostname(host):
+    # Never forward literals, search-domain names or local/special-use suffixes.
+    if len(host) > 253 or host.rsplit('.', 1)[-1] in {
+        'arpa', 'local', 'localdomain', 'localhost', 'home', 'lan', 'internal', 'onion',
+        'test', 'invalid', 'example', 'alt'
+    }:
+        return False
+    return re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host) is not None
+
+
+def dns_answers(document, host, record_type):
+    question, = document['Question']
+    if (document['Status'] != 0 or document['TC'] is not False or question['type'] != record_type
+            or question['name'].lower().rstrip('.') != host):
+        raise ValueError('Invalid DNS response')
+    addresses = []
+    name = host
+    for answer in document.get('Answer', []):
+        if answer['name'].lower().rstrip('.') != name:
+            raise ValueError('Unrelated DNS answer')
+        if answer['type'] == 5:  # CNAME
+            name = answer['data'].lower().rstrip('.')
+            if not public_hostname(name) or addresses:
+                raise ValueError('Invalid alias')
+            continue
+        if not isinstance(answer['data'], str) or '%' in answer['data']:
+            raise ValueError('Invalid DNS address')
+        ip = public_ip(answer['data'])
+        if answer['type'] != record_type or ip.version != (4 if record_type == 1 else 6):
+            raise ValueError('Wrong address family')
+        addresses.append(str(ip))
+    return addresses
+
+
+def resolve_virtual_host(host, port):
+    # A virtual DNS address is never a connection target. Ask only for the name,
+    # over authenticated TLS to a fixed public resolver. Validate both families.
+    addresses = []
+    context = ssl.create_default_context()
+    try:
+        for record_type, label in ((1, 'A'), (28, 'AAAA')):
+            with closing(http.client.HTTPConnection(DNS_HOST, 443, timeout=5)) as conn:
+                with direct_socket(socket.AF_INET, socket.SOCK_STREAM, 0, (DNS_IP, 443), 5) as raw:
+                    conn.sock = context.wrap_socket(raw, server_hostname=DNS_HOST)
+                    conn.request('GET', f'/dns-query?name={host}&type={label}',
+                                 headers={'Accept': 'application/dns-json'})
+                    response = conn.getresponse()
+                    if response.status != 200:
+                        raise ValueError('DNS service unavailable')
+                    data = response.read(DNS_LIMIT + 1)
+                    if len(data) > DNS_LIMIT:
+                        raise ValueError('Oversized DNS response')
+                    addresses.extend(dns_answers(json.loads(data), host, record_type))
+        if not addresses:
+            raise ValueError('No public addresses')
+        return [socket.getaddrinfo(ip, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)[0]
+                for ip in dict.fromkeys(addresses)]
+    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        raise RuntimeError('网络返回了虚拟地址，无法核实公网地址。请检查网络后重试，或换用可直连的公开 HTTPS 网址。') from exc
 
 
 def public_target(url):
@@ -48,10 +141,11 @@ def public_target(url):
         raise RuntimeError("无法解析网页地址，请检查网址或网络后重试。") from exc
     if not addresses:
         raise RuntimeError("无法解析网页地址。")
+    if (parts.scheme == 'https' and port == 443 and public_hostname(host) and not proxy_address()
+            and all(ipaddress.ip_address(row[4][0]) in BENCHMARK for row in addresses)):
+        addresses = resolve_virtual_host(host, port)
     for row in addresses:
-        address = ipaddress.ip_address(row[4][0].split("%", 1)[0])
-        if not address.is_global or address.is_multicast or address.is_unspecified or getattr(address, "ipv4_mapped", None):
-            raise RuntimeError("网页读取不允许访问 局域网或其他非公网地址。")
+        public_ip(row[4][0])
     return parts, host, port, addresses
 
 
@@ -67,6 +161,8 @@ class PublicFetcher:
                 return self.once(url, min(max(int(timeout), 1), 45))
             except self.core.ManualVerificationRequired:
                 raise
+            except ssl.SSLCertVerificationError as exc:
+                raise RuntimeError('网页 HTTPS 证书验证失败，请核对网址或稍后重试。') from exc
             except (OSError, http.client.HTTPException) as exc:
                 last = exc
                 if attempt < retries:
@@ -96,9 +192,7 @@ class PublicFetcher:
                         tunnel.connect()
                         raw, tunnel.sock = tunnel.sock, None
                     else:
-                        raw = socket.socket(family, socktype, proto)
-                        raw.settimeout(timeout)
-                        raw.connect(address)
+                        raw = direct_socket(family, socktype, proto, address, timeout)
                     connected = raw
                     break
                 except (OSError, http.client.HTTPException):
