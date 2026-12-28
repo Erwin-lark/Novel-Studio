@@ -1,5 +1,9 @@
 ## Novel Studio · 合页
 
+EPUB export now includes the linked table of contents in the spine for single books and anthologies. Its entry is non-linear unless a full template already places it in reading order. This resolves EPUBCheck RSC-011 for links from pages such as the title page.
+
+单本和合订本导出时，若扉页等内容链接到目录，程序会将目录列为非线性阅读项，解决 EPUBCheck 的 RSC-011 报错。完整母版已指定目录位置时沿用原阅读顺序。
+
 For manual updates on Apple silicon (macOS 13+), download `Novel-Studio-v<version>-arm64.dmg` and its matching `.sha256` file from the same release. Python is bundled. Verify the SHA-256 digest, open the disk image, drag **Novel-Studio.app** to Applications, eject and launch the installed copy. This ad hoc signed build is unnotarized. If macOS cannot verify it and you trust the checked download, look for **Open Anyway** in **System Settings → Privacy & Security** after attempting to open it. Use **Novel-Studio → 手动更新…** for future downloads. When upgrading from v1.2.1, save and quit the old app, open the new copy in Finder and verify your shelf before removing the old application. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
 手动更新版适用于 Apple 芯片和 macOS 13 及以上，内置 Python。请从同一发布页下载 `Novel-Studio-v<版本>-arm64.dmg` 和同名 `.sha256` 文件。核对 SHA-256 后，打开镜像，将 **Novel-Studio.app** 拖入「应用程序」，推出镜像后打开已安装的副本。手动更新版采用临时签名，未经 Apple 公证。如 macOS 无法验证应用，且你已确认下载来源和校验值可信，请在首次尝试打开后查看 **系统设置 → 隐私与安全性 → 仍要打开**。通过 **Novel-Studio → 手动更新…** 查找新版本。从 v1.2.1 升级时，先保存书稿并退出旧版，从访达打开新版，核对书架后再移除旧应用。[Apple 操作说明](https://support.apple.com/zh-cn/102445)

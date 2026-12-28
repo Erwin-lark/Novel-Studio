@@ -77,6 +77,22 @@ class BindingTests(unittest.TestCase):
         page = self.action('preview', review=review['review'], chapter=review['tree'][-1]['id'])
         self.assertIn('编辑后的正文', text_of(parse_xml(page)))
         self.assertEqual(self.shelf.load(book['id'])['state']['revision'], book['revision'])
+        bound = self.action('confirm', body=review)
+        self.assert_linked_navigation(bound['id'], 0)
+
+    def test_title_page_link_requires_navigation_in_spine(self):
+        book = self.shelf.create_from_file(illustrated_master(), 'title-link.epub')
+        self.assert_linked_navigation(book['id'], book['revision'])
+
+    def assert_linked_navigation(self, book, revision):
+        self.shelf.confirm(book, revision)
+        data, _ = self.shelf.render_export(book, revision)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            package = parse_xml(archive.read('EPUB/package.opf'))
+            refs = package.findall('.//{*}itemref[@idref="nav"]')
+            self.assertEqual([ref.get('linear') for ref in refs], ['no'])
+            self.assertTrue(any(parse_xml(archive.read(path)).find('.//{*}a[@href="nav.xhtml"]') is not None
+                                for path in archive.namelist() if path.endswith('.xhtml')))
 
     def test_missing_file_duplicate_retry_and_cancel(self):
         with self.assertRaises(BookError):

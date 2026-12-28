@@ -263,6 +263,9 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(len(batch.namelist()), 2)
             self.assertEqual(batch.read(batch.namelist()[0]), self.action('download')[0].read_bytes())
         with zipfile.ZipFile(self.action('download')[0]) as z:
+            package = parse_xml(z.read('EPUB/package.opf'))
+            refs = package.findall('.//{*}itemref[@idref="nav"]')
+            self.assertEqual([ref.get('linear', 'yes') for ref in refs], ['yes'])
             book = b''.join(z.read(path) for path in z.namelist()).decode(errors='ignore')
             book += ''.join(text_of(parse_xml(z.read(path))) for path in z.namelist() if path.endswith('.xhtml'))
             for missing in ['母版原文', '溪流', 'data-studio-slot', 'scripted()', '旧章名']:
