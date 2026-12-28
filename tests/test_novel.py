@@ -51,6 +51,39 @@ def seeded_jobs(root):
 
 
 class NovelTests(unittest.TestCase):
+    def test_lost_creation_reply_reuses_only_the_original_project_and_selection(self):
+        url = 'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1'
+        request = dict(url=url, selected=['f' * 64], request_id='c' * 32)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('novel_jobs.public_target') as check:
+            jobs = NovelJobs(tmp)
+            with mock.patch.object(jobs, 'start', side_effect=lambda jid, *_: jobs.get(jid)) as start:
+                created = jobs.create(request, 'original')
+                check.side_effect = OSError('offline')
+                self.assertEqual(jobs.create(request, 'original'), created)
+                self.assertEqual(created['url'], url)
+                for changes, target in [({}, 'other'), ({'selected': ['e' * 64]}, 'original'),
+                                        ({'url': url + '&page=2'}, 'original'), ({'request_id': '../'}, 'original')]:
+                    with self.assertRaises(BookError):
+                        jobs.create(dict(request, **changes), target)
+                self.assertEqual(len(jobs.list()), 1)
+                check.assert_called_once_with(url)
+                start.assert_called_once()
+
+    def test_single_chapter_and_forum_preserve_exact_fetch_url(self):
+        query = '?tid=17&author=甲&from=a%2Bb&x=2&x=1'
+        for url in ('https://www.gushiwen.cn/guwen/bookv_abcd.aspx', 'https://forum.example.test/thread'):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()), mock.patch.object(PublicFetcher, 'fetch', return_value=ONE) as fetch:
+                original = url + query
+                catalog = NovelJobs(Path(tmp) / 'jobs').catalog(original)
+                self.assertEqual(len(catalog['chapters']), 1)
+                atomic_json(Path(tmp) / 'request.json', dict(mode='download', url=original,
+                                                           selected=[catalog['chapters'][0]['id']]))
+                execute(tmp)
+                self.assertTrue(all(call.args[0] == original for call in fetch.call_args_list))
+                result = json.loads((Path(tmp) / 'result.json').read_bytes())
+                self.assertIn('第一章的独有正文', result['chapters'][0][1])
+
     def test_catalog_selection_is_revalidated_against_current_source(self):
         url = 'https://www.gushiwen.cn/guwen/book_1234.aspx'
         index = ('<h1>山间来信</h1><div class="book-tag"><span>测试作者</span></div>'

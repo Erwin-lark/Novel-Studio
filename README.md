@@ -17,6 +17,10 @@ Open the installed app to work directly on your Mac. It includes its own book en
 
 双击安装好的应用即可在本机工作。应用内置制书引擎和编辑器，离线可导入、合并、编辑及导出。书架点 **采页 · 采集小说**，粘贴获授权的公开 HTML 目录网址，点 **读取目录**，勾选要采集的页面。每页可能包含多章。展开章名预览正文，调整分章方案，核对后点 **加入当前项目**。从书架发起会新建本地书稿，在现有书内用 **添加内容** 可追加。通过 **采集记录** 停止或重试，再次加入时跳过已采集的相同正文。采集由本机直连原站，Agent 和检查更新仅在调用时访问各自的服务。
 
+For **添加内容 → 公开章节或目录网址**, verify the target title, read the index and select chapters. A lost progress response can be retried with **重新读取进度**. Check **采集记录** before submitting again. The current window keeps each book’s draft URL separately. Recent tasks retain their own link for retry. Chapter detection needs readable public HTML. A login, challenge or a site rendered entirely by JavaScript can prevent collection.
+
+在 **添加内容 → 公开章节或目录网址** 中，核对目标书名，读取目录并选章。进度暂时不可用时点 **重新读取进度**。重新提交前先查 **采集记录**。当前窗口按书保留待提交网址，已建立的任务可沿用原网址重试。采集需要可直接读取的公开 HTML；登录限制、验证码或完全依赖脚本加载的页面可能无法采集。
+
 If the engine stops, keep the editor open, click **重试**, verify the last edit and save. If another copy owns the shelf, return to that copy, save and quit before retrying. Keep the data directory and its lock intact.
 
 若本地引擎中断，请保留编辑窗口，点 **重试**，核对最后一次修改并保存。若书架被另一副本占用，请回到原窗口保存并退出后再试，保留数据目录和锁文件。
@@ -288,9 +292,9 @@ Start.command / Start.bat         Desktop launchers
 
 The app modules stay at the repository root so `python3 app.py`, both launchers and the self-hosted command remain unchanged. Tests use `tests/` and are discovered with the command below.
 
-From a source checkout, run the offline tests below. Node.js is optional for checking JavaScript syntax. Tests use synthetic books and a loopback mock gateway.
+From a source checkout, run the offline tests below. With Node.js, Playwright and Chromium available, run `node tests/collection.cjs` for the headless append and retry regression. Tests use synthetic books and a loopback mock gateway.
 
-从源码仓库执行以下离线测试。Node.js 仅用于检查 JavaScript 语法。测试使用合成书籍和本机模拟网关。
+从源码仓库执行以下离线测试。如已安装 Node.js、Playwright 和 Chromium，可用 `node tests/collection.cjs` 无头复测追加采集和重试。测试使用合成书籍和本机模拟网关。
 
 ```sh
 python3 -m unittest discover -s tests -v

@@ -4,6 +4,10 @@ The Mac client opens its local shelf directly. **采页 · 采集小说** reads 
 
 Mac 客户端直接打开本地书架。**采页 · 采集小说** 直连原站读取公开目录，可选择页面、预览正文，核对后加入本地书稿。合书、编辑、排版和导出可离线使用。引擎中断时保留书稿窗口，点 **重试**，核对最后一次修改后保存。
 
+When appending a URL, the editor keeps the target book and full address, including query parameters. After an interruption, open **采集记录** or retry progress for the existing task. Review the chapters before appending them at the end of the book. Use Undo to revert the addition.
+
+向当前书追加网址时，编辑器保留目标书和含查询参数的完整地址。中断后可打开 **采集记录** 或重读现有任务的进度。核对章节后追加到书末，可撤销本次追加。
+
 ### In-app updates for the original Mac shelf · 原书架支持应用内升级
 
 On Apple silicon with macOS 13+, look for the DMG, matching .sha256 and mac-direct-arm64.xml together. The app uses an ad hoc code signature and has no Apple notarization. Sparkle verifies the signed release notes and disk image with a separate pinned key.

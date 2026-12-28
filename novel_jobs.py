@@ -78,23 +78,42 @@ class NovelJobs:
         url = str(body.get("url", "")).strip()
         title = str(body.get("title", "")).strip()
         selected = body.get('selected')
+        request_id = body.get('request_id')
+        if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch('[0-9a-f]{32}', request_id)):
+            raise BookError('采集请求编号无效，请重新选择章节。')
         if selected is not None and (not isinstance(selected, list) or not 1 <= len(selected) <= 15000
                                      or not all(isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key)
                                                 for key in selected)):
             raise BookError('请选择要采集的目录章节。')
         if len(title) > 200:
             raise BookError("书名不能超过 200 字。")
+        request = dict(project_id=project_id, url=url, selected=selected, requested_title=title,
+                       external=body.get('external') is True)
+        # Resolve a replay before doing DNS again, including when the first reply was lost offline.
+        def replay():
+            if request_id and (self.directory(request_id) / 'job.json').is_file():
+                job = self.load(request_id)
+                if job.get('request_id') != request_id or any(job.get(k) != v for k, v in request.items()):
+                    raise BookError('采集请求与原任务不符，请重新选择章节。')
+                return job
+
+        with self.lock:
+            existing = replay()
+            if existing:
+                return existing
         try:
             public_target(url)
         except (RuntimeError, OSError, ValueError, UnicodeError) as exc:
             raise BookError(str(exc)) from exc
         with self.lock:
+            existing = replay()
+            if existing:
+                return existing
             if len(self.processes) >= 2:
                 raise BookError("已有两个任务在运行，请等待完成后再添加。")
             if len(self.list()) >= 200:
                 raise BookError("已达到 200 个任务上限，请先备份并整理任务目录。")
-            job = {"id": uuid.uuid4().hex, "title": title or "正在识别书名…", "url": url,
-                   "project_id": project_id, "selected": selected, "requested_title": title, "external": body.get("external") is True,
+            job = {**request, "id": request_id or uuid.uuid4().hex, "request_id": request_id, "title": title or "正在识别书名…",
                    "status": "new", "revision": 0, "run": None, "result_run": None,
                    "logs": [], "error": "", "chapters": [], "reports": [], "blockers": [], "exported": None}
             self.directory(job["id"]).mkdir(mode=0o700)

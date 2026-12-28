@@ -1317,31 +1317,54 @@ async function decide(apply) {
   if (result.review) await review();
 }
 
-let webAddress = "";
+// Keep unfinished URLs in memory, scoped to the book or the shelf.
+const collectionAddresses = new Map();
+const pendingCollections = new Map();
+let catalogRequest;
 function web() {
-  modal(
-    "采页 · 采集小说",
-    `<form id="collect"><label>目录或章节网址<input autofocus type="url" id="url" required placeholder="https://" value="${esc(webAddress)}"></label><p class="muted">只采集已获授权的公开页面。先读取目录并选择章节，核对后再加入书稿。稍后可从「采集记录」继续。</p><div class="actions">${button("dismiss", "取消")}<button class="primary">读取目录</button></div></form>`,
-  );
-  $("collect").onsubmit = (event) => {
-    event.preventDefault();
-    readCatalog($("url").value);
-  };
+  const target = state?.id;
+  const address = collectionAddresses.get(target) || "";
+  if (target) {
+    modal(
+      "向当前书添加内容",
+      `<p>将内容追加到《${esc(state.metadata.title)}》的目录末尾。可逐次撤销。要另存为一本新书，请从书架选择「合页 · 合并书籍」。</p>${button("source", icon("upload") + "添加 TXT 或 EPUB，可多选")}${field("公开章节或目录网址", "extraURL", address, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "读取目录", "primary")}</div>`,
+    );
+  } else {
+    modal(
+      "采页 · 采集小说",
+      `<form id="collect"><label>目录或章节网址<input autofocus type="url" id="url" required placeholder="https://" value="${esc(address)}"></label><p class="muted">只采集已获授权的公开页面。先读取目录并选择章节，核对后再加入书稿。稍后可从「采集记录」继续。</p><div class="actions">${button("dismiss", "取消")}<button class="primary">读取目录</button></div></form>`,
+    );
+    $("collect").onsubmit = (event) => {
+      event.preventDefault();
+      readCatalog($("url").value);
+    };
+  }
+  const input = $(target ? "extraURL" : "url");
+  input.oninput = () => collectionAddresses.set(target, input.value);
+}
+function collecting(target, token) {
+  return target === state?.id && token === dialogVersion && $("modal").open;
+}
+function collectionError(e) {
+  return e instanceof TypeError ? "连接中断，请检查网络后重试。" : e.message;
 }
 async function readCatalog(address) {
-  webAddress = address.trim();
-  const token = modal("采页 · 读取目录", `<p role="status">正在读取公开页面…</p>${button("dismiss", "返回")}`);
+  const pid = state?.id, url = address.trim();
+  collectionAddresses.set(pid, url);
+  if (!url) return notify("请输入公开目录或章节的网址。");
+  const token = modal("采页 · 读取目录", `<p role="status">正在读取公开页面…</p>${button("web", "返回")}`);
   let catalog;
   try {
-    catalog = await api("/catalog", { url: webAddress });
+    catalog = await api("/catalog", { url });
   } catch (e) {
-    if (token === dialogVersion) {
+    if (collecting(pid, token)) {
       web();
-      error(e);
+      notify(collectionError(e));
     }
     return;
   }
-  if (token !== dialogVersion) return;
+  if (!collecting(pid, token)) return;
+  catalogRequest = { pid, url };
   const entries = catalog.chapters.map((c) =>
     `<label class="inline"><input type="checkbox" value="${esc(c.id)}" checked>${esc(c.title)}</label>`,
   ).join("");
@@ -1366,22 +1389,46 @@ async function readCatalog(address) {
   pages.onchange();
 }
 async function collectPages() {
+  const { pid, url } = catalogRequest;
+  if (pid !== state?.id) return;
   const selected = Array.from($("catalogPages").querySelectorAll(":checked"), (input) => input.value);
-  if (!state) await open(await api("/projects", {}));
-  await save();
-  const token = modal("采页 · 采集小说", "正在建立采集任务…");
-  try {
-    const created = await api(project("collection"), { task: "create", url: webAddress, selected });
-    if (token === dialogVersion) await monitor(created.id);
-  } catch (e) {
-    if (token === dialogVersion) {
-      web();
-      error(e);
-    }
+  const guard = dialogVersion;
+  if (!pid) {
+    const book = await api("/projects", {});
+    if (!collecting(pid, guard)) return;
+    await open(book);
+  } else {
+    await save();
+    if (!collecting(pid, guard)) return;
   }
+  const target = state.id;
+  collectionAddresses.set(target, url);
+  // A lost POST reply may hide a job that is already running. Retry it by ID.
+  let request = pendingCollections.get(target);
+  if (!request || request.url !== url || request.selected.join() !== selected.join()) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const request_id = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    request = { task: "create", url, selected, request_id };
+    pendingCollections.set(target, request);
+  }
+  const token = modal("采页 · 采集小说", "正在建立采集任务…");
+  let created;
+  try {
+    created = await api(project("collection"), request);
+  } catch (e) {
+    if (collecting(target, token)) {
+      web();
+      notify(collectionError(e) + " 请先查看采集记录，或用原网址和相同选章重试。");
+    }
+    return;
+  }
+  if (pendingCollections.get(target) === request) pendingCollections.delete(target);
+  if (collecting(target, token)) await monitor(created.id);
 }
 async function historyList() {
+  const target = state?.id, token = dialogVersion;
   const jobs = await api(state ? project("collections") : "/collections");
+  if (target !== state?.id || token !== dialogVersion) return;
   const names = {
     ready: "可核对",
     failed: "失败",
@@ -1400,11 +1447,21 @@ async function historyList() {
   );
 }
 async function monitor(id) {
-  const pid = state.id,
-    guard = dialogVersion,
+  const pid = state.id, guard = dialogVersion;
+  let result;
+  try {
     result = await api(project("collection?job=" + id));
-  if (state?.id !== pid || guard !== dialogVersion || !$("modal").open) return;
+  } catch (e) {
+    if (collecting(pid, guard)) {
+      modal("采集任务已建立", `<p>暂时无法读取进度。可稍后从「采集记录」继续。</p>
+        <div class="actions">${button("history", "采集记录")}<button class="primary" data-do="job" data-project="${esc(pid)}" data-id="${esc(id)}">重新读取进度</button></div>`);
+      notify(collectionError(e));
+    }
+    return;
+  }
+  if (!collecting(pid, guard) || result.project_id !== pid || result.id !== id) return;
   job = result;
+  collectionAddresses.set(pid, job.url);
   if (job.status === "running") {
     if (!$("log"))
       modal(
@@ -1412,7 +1469,10 @@ async function monitor(id) {
         `<p>${esc(job.title)}</p><progress aria-label="采集进度"></progress><p id="log" role="status"></p><small>关闭后仍会采集，可从「采集记录」继续查看。</small><div class="actions">${button("cancelJob", "停止采集")}</div>`,
       );
     $("log").textContent = job.logs.at(-1) || "正在读取章节…";
-    clock = setTimeout(() => monitor(id).catch(error), 900);
+    const token = dialogVersion;
+    clock = setTimeout(() => {
+      if (collecting(pid, token)) monitor(id).catch(error);
+    }, 900);
     return;
   }
   const ready = job.status === "ready";
@@ -1422,10 +1482,10 @@ async function monitor(id) {
   const edited = planDraft?.id === id && planDraft.text !== job.plan;
   modal(
     ready ? "核对采集内容" : "采集未完成",
-    `<h3>${esc(job.title)} · ${job.chapters.length} 章</h3><div class="danger">${esc(job.error)}</div>${job.reports.map((t) => `<p>${esc(t)}</p>`).join("")}
+    `<h3>${esc(job.title)} · ${job.chapters.length} 章</h3><p>目标书稿 · ${esc(state.metadata.title)}</p><div class="danger">${esc(job.error)}</div>${job.reports.map((t) => `<p>${esc(t)}</p>`).join("")}
  ${records ? `<details open><summary>当前章节及顺序</summary>${records}</details>` : ""}
  ${job.plan ? `<details id="planPanel" ${edited ? "open" : ""}><summary>修改分章方案与去噪选择 · ${job.cleanup.length} 项清理</summary><p>保留段落编号，修改标题或移动整行。可将清理项的「删除」改为「保留」。修改后请重新校对。</p><textarea aria-label="分章与去噪方案" id="plan" spellcheck="false">${esc(edited ? planDraft.text : job.plan)}</textarea></details>` : ""}
- <p class="muted">加入时会跳过已有的相同正文。之后可在工作台修改标题和顺序。</p><div class="actions">${button("retry", "重新采集")}${job.plan ? button("recheck", "重新校对") : ""}${ready && !job.blockers.length ? button("adopt", "加入当前项目", "primary") : ""}</div>`,
+ <p class="muted">加入时会跳过已有的相同正文。之后可在工作台修改标题和顺序。</p><div class="actions">${button("web", "修改网址")}${button("retry", "重新采集")}${job.plan ? button("recheck", "重新校对") : ""}${ready && !job.blockers.length ? button("adopt", "加入当前项目", "primary") : ""}</div>`,
     true,
   );
   for (const section of $("dialogbody").querySelectorAll("[data-chapter]")) {
@@ -1451,6 +1511,8 @@ async function monitor(id) {
   }
 }
 async function jobAction(task) {
+  const pid = state?.id;
+  if (!pid || job?.project_id !== pid) throw Error("请从当前书的采集记录重新打开任务。");
   const payload = {
     task,
     job: job.id,
@@ -1469,7 +1531,7 @@ async function jobAction(task) {
   clearTimeout(clock);
   const token = dialogVersion;
   const next = await api(project("collection"), payload);
-  if (token === dialogVersion) {
+  if (collecting(pid, token)) {
     if (task === "review") planDraft = null;
     await monitor(next.id);
   }
@@ -1702,11 +1764,9 @@ const actions = {
   txt: () => download("txt"),
   backup: () => download("bundle"),
   add: async () => {
+    const pid = state.id;
     await save();
-    modal(
-      "向当前书添加内容",
-      `<p>将内容追加到《${esc(state.metadata.title)}》的目录末尾。可逐次撤销。要另存为一本新书，请从书架选择「合页 · 合并书籍」。</p>${button("source", icon("upload") + "添加 TXT 或 EPUB，可多选")}${field("公开章节或目录网址", "extraURL", webAddress, "url")}<div class="actions">${button("history", "采集记录")}${button("extra", "读取目录", "primary")}</div>`,
-    );
+    if (state?.id === pid) web();
   },
   extra: () => { readCatalog($("extraURL").value); },
   collectPages,
@@ -1724,10 +1784,13 @@ const actions = {
   jobs: historyList,
   job: async (b) => {
     if (!state) {
-      await open(await api("/projects/" + b.dataset.project));
+      const token = dialogVersion;
+      const book = await api("/projects/" + b.dataset.project);
+      if (!collecting(undefined, token)) return;
+      await open(book);
       modal("采集记录", "正在读取…");
     }
-    await monitor(b.dataset.id);
+    if (state.id === b.dataset.project) await monitor(b.dataset.id);
   },
   retry: () => jobAction("download"),
   recheck: () => jobAction("review"),

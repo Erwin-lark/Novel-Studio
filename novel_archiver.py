@@ -1092,6 +1092,10 @@ def discover_links(html_text: str, base_url: str, pattern: str | None, external:
     custom = re.compile(pattern, re.I) if pattern else None
     base_host = urlsplit(base_url).netloc.lower()
     classical = not custom and classical_catalog(base_url)
+    parts = urlsplit(base_url)
+    if (not custom and parts.hostname in {'www.gushiwen.cn', 'www.guwendao.net', 'www.guwendao.cn'}
+            and re.fullmatch(r'/guwen/bookv_[0-9a-f]+\.aspx', parts.path)):
+        return [Link(base_url, parser.title.split('_')[0], -1, 'base')]
     reply_header_urls = forum_reply_header_urls(html_text, base_url)
     found: list[Link] = []
     seen: set[str] = set()
@@ -1124,7 +1128,8 @@ def discover_links(html_text: str, base_url: str, pattern: str | None, external:
     )
     include_base = is_chapter_label(parser.title) or len(local_parts) >= 2
     if not custom and include_base and canonical_base not in seen:
-        found.append(Link(canonical_base, parser.title, -1, "base"))
+        # Keep duplicate query parameters, their order and exact escaping for the actual request.
+        found.append(Link(base_url, parser.title, -1, "base"))
     return sort_links(found)
 
 
