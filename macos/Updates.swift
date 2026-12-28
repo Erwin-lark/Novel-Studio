@@ -57,7 +57,7 @@ import Sparkle
         task = Task {
             defer { checking = false }
             do {
-                #if CANDIDATE
+                #if CANDIDATE && !DIRECT_UPDATES
                 base = Bundle.main.infoDictionary!["CandidateOrigin"] as! String
                 #else
                 tag = try await Release.latest()
@@ -67,7 +67,7 @@ import Sparkle
                     message("暂无 Mac 发行版", "当前版本 \(version)。请稍后再检查。")
                     return
                 }
-                base = "https://github.com/\(Release.repo)/releases/download/\(tag)"
+                base = "\(Release.downloads)/\(tag)"
                 #endif
                 window?.endSheet(alert.window, returnCode: .stop)
                 if controller == nil {
@@ -92,7 +92,7 @@ import Sparkle
         guard let build = Release.build(item.displayVersionString), String(build) == item.versionString,
               let current = Release.build(version), build > current,
               tag == nil || tag == nextTag, item.fileURL?.absoluteString == base + "/" + file,
-              item.hardwareRequirements.contains("arm64") else {
+              item.hardwareRequirements.contains("arm64"), item.minimumSystemVersion != nil else {
             throw NSError(domain: "NovelStudio", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "更新来源、平台或版本不匹配。请稍后重试。"])
         }

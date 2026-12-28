@@ -51,6 +51,66 @@ def seeded_jobs(root):
 
 
 class NovelTests(unittest.TestCase):
+    def test_lost_creation_reply_reuses_only_the_original_project_and_selection(self):
+        url = 'https://forum.example.test/thread?tid=17&author=甲&from=a%2Bb&x=2&x=1'
+        request = dict(url=url, selected=['f' * 64], request_id='c' * 32)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('novel_jobs.public_target') as check:
+            jobs = NovelJobs(tmp)
+            with mock.patch.object(jobs, 'start', side_effect=lambda jid, *_: jobs.get(jid)) as start:
+                created = jobs.create(request, 'original')
+                check.side_effect = OSError('offline')
+                self.assertEqual(jobs.create(request, 'original'), created)
+                self.assertEqual(created['url'], url)
+                for changes, target in [({}, 'other'), ({'selected': ['e' * 64]}, 'original'),
+                                        ({'url': url + '&page=2'}, 'original'), ({'request_id': '../'}, 'original')]:
+                    with self.assertRaises(BookError):
+                        jobs.create(dict(request, **changes), target)
+                self.assertEqual(len(jobs.list()), 1)
+                check.assert_called_once_with(url)
+                start.assert_called_once()
+
+    def test_single_chapter_and_forum_preserve_exact_fetch_url(self):
+        query = '?tid=17&author=甲&from=a%2Bb&x=2&x=1'
+        for url in ('https://www.gushiwen.cn/guwen/bookv_abcd.aspx', 'https://forum.example.test/thread'):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()), mock.patch.object(PublicFetcher, 'fetch', return_value=ONE) as fetch:
+                original = url + query
+                catalog = NovelJobs(Path(tmp) / 'jobs').catalog(original)
+                self.assertEqual(len(catalog['chapters']), 1)
+                atomic_json(Path(tmp) / 'request.json', dict(mode='download', url=original,
+                                                           selected=[catalog['chapters'][0]['id']]))
+                execute(tmp)
+                self.assertTrue(all(call.args[0] == original for call in fetch.call_args_list))
+                result = json.loads((Path(tmp) / 'result.json').read_bytes())
+                self.assertIn('第一章的独有正文', result['chapters'][0][1])
+
+    def test_catalog_selection_is_revalidated_against_current_source(self):
+        url = 'https://www.gushiwen.cn/guwen/book_1234.aspx'
+        index = ('<h1>山间来信</h1><div class="book-tag"><span>测试作者</span></div>'
+                 '<a href="/guwen/bookv_01.aspx">山路第一</a><a href="/other">推荐阅读</a>'
+                 '<a href="/guwen/bookv_02.aspx">归途第二</a>')
+        chapter = '<aside>推荐阅读</aside><div class="contson">' + '溪边的灯火。' * 12 + '</div>'
+        pages = {url: index, 'https://www.gushiwen.cn/guwen/bookv_02.aspx': chapter}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, link, *args: pages[link]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            info = jobs.catalog(url)
+            self.assertEqual((info['title'], info['author']), ('山间来信', '测试作者'))
+            self.assertEqual([entry['title'] for entry in info['chapters']], ['山路第一', '归途第二'])
+            key = info['chapters'][1]['id']
+            with self.assertRaises(BookError):
+                jobs.create(dict(url=url, selected=['https://example.org']))
+            request = dict(mode='download', url=url, selected=[key, key])
+            atomic_json(Path(tmp) / 'request.json', request)
+            execute(tmp)
+            result = json.loads((Path(tmp) / 'result.json').read_bytes())
+            self.assertEqual(len(result['chapters']), 1)
+            self.assertIn('溪边的灯火', result['chapters'][0][1])
+            self.assertNotIn('推荐阅读', result['chapters'][0][1])
+            pages[url] = index.replace('bookv_02', 'bookv_03')
+            with self.assertRaisesRegex(RuntimeError, '目录已变化'):
+                execute(tmp)
+
     def test_original_parser_preserves_text_and_edited_plan_changes_reading_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

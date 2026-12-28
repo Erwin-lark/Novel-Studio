@@ -42,7 +42,10 @@ def public_target(url):
     if port not in {80, 443}:
         raise RuntimeError("网页读取仅支持标准 HTTP/HTTPS 端口。")
     host = parts.hostname.encode("idna").decode("ascii")
-    addresses = resolve_public(host, port)
+    try:
+        addresses = resolve_public(host, port)
+    except socket.gaierror as exc:
+        raise RuntimeError("无法解析网页地址，请检查网址或网络后重试。") from exc
     if not addresses:
         raise RuntimeError("无法解析网页地址。")
     for row in addresses:
@@ -68,7 +71,7 @@ class PublicFetcher:
                 last = exc
                 if attempt < retries:
                     time.sleep(min(2 ** attempt, 4))
-        raise RuntimeError("网页连接失败：" + type(last).__name__)
+        raise RuntimeError("网页连接失败，请检查网络和源站状态后重试。") from last
 
     def once(self, url, timeout):
         for _ in range(6):

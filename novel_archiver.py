@@ -447,7 +447,7 @@ class PageParser(HTMLParser):
         marker = " ".join((attrs.get("id", ""), attrs.get("class", "")))
         return bool(
             re.search(
-                r"(?:^|\s)(?:j_readContent|read-content)(?:\s|$)",
+                r"(?:^|\s)(?:j_readContent|read-content|contson)(?:\s|$)",
                 marker,
                 re.IGNORECASE,
             )
@@ -1080,11 +1080,22 @@ def forum_reply_header_urls(html_text: str, base_url: str) -> set[str]:
     return urls
 
 
+def classical_catalog(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.hostname in {'www.gushiwen.cn', 'www.guwendao.net', 'www.guwendao.cn'} and bool(
+        re.fullmatch(r'/guwen/book_[0-9a-f]+\.aspx', parts.path))
+
+
 def discover_links(html_text: str, base_url: str, pattern: str | None, external: bool) -> list[Link]:
     parser = PageParser()
     parser.feed(html_text)
     custom = re.compile(pattern, re.I) if pattern else None
     base_host = urlsplit(base_url).netloc.lower()
+    classical = not custom and classical_catalog(base_url)
+    parts = urlsplit(base_url)
+    if (not custom and parts.hostname in {'www.gushiwen.cn', 'www.guwendao.net', 'www.guwendao.cn'}
+            and re.fullmatch(r'/guwen/bookv_[0-9a-f]+\.aspx', parts.path)):
+        return [Link(base_url, parser.title.split('_')[0], -1, 'base')]
     reply_header_urls = forum_reply_header_urls(html_text, base_url)
     found: list[Link] = []
     seen: set[str] = set()
@@ -1096,6 +1107,8 @@ def discover_links(html_text: str, base_url: str, pattern: str | None, external:
             continue
         candidate = f"{link.text} {absolute}"
         matches = bool(custom.search(candidate)) if custom else is_chapter_label(link.text)
+        if classical:
+            matches = re.fullmatch(r'/guwen/bookv_[0-9a-f]+\.aspx', urlsplit(absolute).path)
         if not matches or BAD_LINK_TEXT.fullmatch(link.text.strip()):
             continue
         if not external and urlsplit(absolute).netloc.lower() != base_host:
@@ -1103,6 +1116,8 @@ def discover_links(html_text: str, base_url: str, pattern: str | None, external:
         if absolute not in seen:
             found.append(Link(absolute, link.text or absolute, link.order))
             seen.add(absolute)
+    if classical:
+        return found
     # On forum sites the supplied URL may itself contain several early chapters
     # below the link directory. Include it when either its title is chapter-like
     # or its readable body can be split into multiple local chapters.
@@ -1113,7 +1128,8 @@ def discover_links(html_text: str, base_url: str, pattern: str | None, external:
     )
     include_base = is_chapter_label(parser.title) or len(local_parts) >= 2
     if not custom and include_base and canonical_base not in seen:
-        found.append(Link(canonical_base, parser.title, -1, "base"))
+        # Keep duplicate query parameters, their order and exact escaping for the actual request.
+        found.append(Link(base_url, parser.title, -1, "base"))
     return sort_links(found)
 
 
@@ -1413,6 +1429,10 @@ def extract_book_metadata(
     html_text: str = "",
 ) -> BookMetadata:
     site_title, site_author = extract_alicesw_metadata(html_text, source_url)
+    if classical_catalog(source_url):
+        author = re.search(r'<div class="book-tag">\s*<span>([^<>]{1,100})</span>', html_text)
+        if author:
+            site_author = html.unescape(author[1]).strip()
     return BookMetadata(
         title=re.sub(
             r"\s+",
@@ -6476,7 +6496,57 @@ def write_final_outputs(
     return txt_path, epub_path
 
 
-def main() -> int:
+def read_directory(url, timeout, retries, title=None, pattern=None, external=False):
+    """Use identical discovery rules for previews, collection and the CLI."""
+    index_html = fetch(url, timeout, retries)
+    index = PageParser()
+    index.feed(index_html)
+    index_content = clean_text(index.readable_text)
+    metadata = extract_book_metadata(
+        index.title or "未命名小说",
+        index_content,
+        url,
+        title,
+        index_html,
+    )
+    inline_links = discover_links(
+        index_html,
+        url,
+        pattern,
+        external,
+    )
+    reply_links = discover_reply_links(
+        index_html,
+        url,
+        pattern,
+        timeout,
+        retries,
+    )
+    links: list[Link] = []
+    seen_links: set[str] = set()
+    for link in inline_links + reply_links:
+        if link.url not in seen_links:
+            links.append(link)
+            seen_links.add(link.url)
+    if not classical_catalog(url):
+        links = sort_links(links)
+    return index_html, metadata, links, reply_links
+
+
+def link_id(link: Link) -> str:
+    return hashlib.sha256(link.url.encode()).hexdigest()
+
+
+def select_links(links: list[Link], selected: list[str]) -> list[Link]:
+    # Re-discover trusted destinations even when the directory changed after preview.
+    keys = set(selected)
+    result = [link for link in links if link_id(link) in keys]
+    if not result or len(result) != len(keys):
+        raise RuntimeError("目录已变化，请重新读取目录并选择章节。")
+    return result
+
+
+def main(selected=None) -> int:
     cli = argparse.ArgumentParser(description="从章节目录页下载小说，生成 TXT 和 EPUB（仅标准库）。")
     cli.add_argument("url", nargs="?", help="第一章或含完整章节目录的网页 URL")
     cli.add_argument("--title", help="书名；省略时取页面标题")
@@ -6585,37 +6655,11 @@ def main() -> int:
         cli.error("请提供第一章/目录页 URL，或使用 --import-plan 导入已有分章方案。")
 
     print(f"读取目录页：{args.url}")
-    index_html = fetch(args.url, args.timeout, args.retries)
-    index = PageParser()
-    index.feed(index_html)
-    index_content = clean_text(index.readable_text)
-    metadata = extract_book_metadata(
-        index.title or "未命名小说",
-        index_content,
-        args.url,
-        args.title,
-        index_html,
+    index_html, metadata, links, reply_links = read_directory(
+        args.url, args.timeout, args.retries, args.title, args.chapter_link_pattern, args.allow_external_links,
     )
-    inline_links = discover_links(
-        index_html,
-        args.url,
-        args.chapter_link_pattern,
-        args.allow_external_links,
-    )
-    reply_links = discover_reply_links(
-        index_html,
-        args.url,
-        args.chapter_link_pattern,
-        args.timeout,
-        args.retries,
-    )
-    links: list[Link] = []
-    seen_links: set[str] = set()
-    for link in inline_links + reply_links:
-        if link.url not in seen_links:
-            links.append(link)
-            seen_links.add(link.url)
-    links = sort_links(links)
+    if selected is not None:
+        links = select_links(links, selected)
     if not links:
         hint = "--chapter-link-pattern '正则'" if not args.chapter_link_pattern else "请检查你提供的正则"
         raise RuntimeError(f"页面正文及跟帖区都没有识别到章节链接。可使用 {hint} 指定匹配条件。")

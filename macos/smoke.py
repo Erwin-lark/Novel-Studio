@@ -1,20 +1,57 @@
-"""Seed a fresh candidate's private service, then verify it after a real Sparkle restart."""
+"""Exercise the installed engine while the isolated candidate app is closed."""
 import argparse
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
 import urllib.parse
-import urllib.request
+import struct
 from xml.etree import ElementTree
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from test_migration import illustrated_master
-from macos.package import BUNDLE
+from macos.package import BUNDLE, NAMESPACE, asset_paths
+
+
+def serve(folder):
+    """Expose one local candidate as a GitHub-shaped release, never an entire directory."""
+    tag = folder.name
+    dmg, hashes, xml = asset_paths(folder, tag, direct=True)
+    channel = ElementTree.parse(xml).find('channel')
+    identifier = channel.findtext('{' + NAMESPACE + '}bundleIdentifier', '')
+    url = urllib.parse.urlsplit(channel.find('item/enclosure').attrib['url'])
+    if not identifier.startswith(BUNDLE + '.candidate.') or url.hostname != '127.0.0.1' or not url.port:
+        raise SystemExit('Expected a direct candidate pair with a loopback appcast')
+    files = {f'/releases/download/{tag}/{p.name}': p for p in (dmg, hashes, xml)}
+    catalog = json.dumps([dict(tag_name=tag, draft=False, prerelease=False,
+                               assets=[dict(name=p.name, state='uploaded') for p in files.values()])]).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == '/releases':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(catalog)
+            elif path in files:
+                asset = files[path]
+                self.send_response(200)
+                self.send_header('Content-Length', str(asset.stat().st_size))
+                self.end_headers()
+                with asset.open('rb') as data:
+                    shutil.copyfileobj(data, self.wfile)
+            else:
+                self.send_error(404)
+
+    with ThreadingHTTPServer(('127.0.0.1', url.port), Handler) as server:
+        server.serve_forever()
 
 
 def run(app, output, phase):
@@ -23,21 +60,43 @@ def run(app, output, phase):
     if not identifier.startswith(BUNDLE + '.candidate.') or '/' in identifier or 'CandidateOrigin' not in info:
         raise SystemExit('Only disposable candidate builds are supported')
     data = Path.home() / 'Library/Application Support' / identifier
-    runtime = json.loads((data / 'runtime.json').read_bytes())
-    url = urllib.parse.urlsplit(runtime['url'])
-    if url.scheme != 'http' or url.hostname != '127.0.0.1' or not url.port:
-        raise SystemExit('Expected loopback candidate service')
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    resources = app.resolve() / 'Contents/Resources'
+    engine = resources / 'runtime/bin/python3.13'
+    with subprocess.Popen([engine, '-I', '-B', '-S', resources / 'studio/desktop.py', data],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        try:
+            smoke(process, data, info, output, phase)
+        finally:
+            process.stdin.close()
+
+
+def smoke(process, data, info, output, phase):
+    def receive():
+        length, = struct.unpack('>I', process.stdout.read(4))
+        header = json.loads(process.stdout.read(length))
+        result = process.stdout.read(header['size'])
+        if header['status'] == 409:
+            raise SystemExit('Quit the candidate before running the offline check')
+        if header['status'] != 200:
+            raise SystemExit(json.loads(result)['error'])
+        return result
+
+    identifier = info['CFBundleIdentifier']
+    if receive() != b'ready':
+        raise SystemExit('Expected an exclusive engine on the test shelf')
 
     def api(path, payload=None, binary=False, **params):
         if params:
             path += '?' + urllib.parse.urlencode(params)
+        method = 'GET' if payload is None else 'POST'
         if payload is not None and not isinstance(payload, bytes):
             payload = json.dumps(payload).encode()
-        req = urllib.request.Request(runtime['url'] + '/api/' + path, data=payload,
-                                     headers={'Cookie': 'epub_studio=' + runtime['key'], 'X-Studio-Request': '1'})
-        with opener.open(req, timeout=30) as response:
-            return response.read() if binary else json.load(response)
+        body = payload or b''
+        header = json.dumps(dict(id=1, method=method, path='/api/' + path, size=len(body))).encode()
+        process.stdin.write(struct.pack('>I', len(header)) + header + body)
+        process.stdin.flush()
+        result = receive()
+        return result if binary else json.loads(result)
 
     output.mkdir(parents=True, exist_ok=True)
     record = output / 'seed.json'
@@ -84,7 +143,7 @@ def run(app, output, phase):
         api(path + 'confirm', {'revision': saved['revision']})
         (output / 'edited.epub').write_bytes(api(path + 'export', {'revision': saved['revision']}, True))
         api('settings', {'url': 'http://127.0.0.1:1/v1', 'model': 'synthetic-offline'})
-        seed = dict(identifier=identifier, build=info['CFBundleVersion'], pid=runtime['pid'],
+        seed = dict(identifier=identifier, build=info['CFBundleVersion'],
                     text=txt['id'], node=node, full=result['id'],
                     revisions={book['id']: book['revision'] for book in api('projects')},
                     settings=hashlib.sha256((data / 'settings.json').read_bytes()).hexdigest())
@@ -93,7 +152,6 @@ def run(app, output, phase):
         seed = json.loads(record.read_bytes())
         assert seed['identifier'] == identifier
         assert int(info['CFBundleVersion']) > int(seed['build'])
-        assert seed['pid'] != runtime['pid']
         for project, revision in seed['revisions'].items():
             current = api('projects/' + project)['revision']
             assert current >= revision
@@ -102,14 +160,19 @@ def run(app, output, phase):
         chapter = api('projects/' + seed['text'] + '/chapter', node=seed['node'])
         assert '城楼' in chapter['text'] and '升级前的草稿' in chapter['text']
         print('Recovered draft at revision', chapter['revision'])
-    print(phase, info['CFBundleShortVersionString'], info['CFBundleVersion'], 'service pid', runtime['pid'],
+    print(phase, info['CFBundleShortVersionString'], info['CFBundleVersion'],
           'shelf', len(api('projects')), 'settings', api('settings')['model'], 'OK')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=['seed', 'verify'])
+    parser.add_argument('phase', choices=['seed', 'verify', 'serve'])
     parser.add_argument('app', type=Path)
-    parser.add_argument('output', type=Path)
+    parser.add_argument('output', type=Path, nargs='?')
     args = parser.parse_args()
-    run(args.app, args.output, args.phase)
+    if args.phase == 'serve':
+        serve(args.app)
+    elif args.output is None:
+        parser.error('Supply the evidence directory for seed or verify')
+    else:
+        run(args.app, args.output, args.phase)

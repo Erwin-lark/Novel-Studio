@@ -1,6 +1,9 @@
 """Release invariants shared by the command line packager and the native updater."""
 from contextlib import redirect_stdout
+import base64
+import hashlib
 from io import StringIO
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,12 +13,56 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from macos.package import (BUNDLE, CHECKSUMS, FEED, NAMESPACE, Signing, build, build_number,
-                           dmg_name, feed, metadata, origin, verify_release)
+from macos.package import (BUNDLE, CHECKSUMS, DIRECT_FEED, FEED, NAMESPACE, Signing, asset_paths,
+                           build, build_number, checksums, dmg_name, feed, metadata, origin,
+                           set_digest, verify_release)
 from release import digest
 
 
 class MacReleaseTests(unittest.TestCase):
+    def test_direct_update_requires_pinned_owner_key_and_continues_manual_shelf(self):
+        with patch.dict(os.environ, clear=True), patch('macos.package.command') as lookup:
+            with self.assertRaisesRegex(SystemExit, 'NOVEL_DIRECT_KEY_SHA256'):
+                Signing(Path('.'), direct=True)
+            lookup.assert_not_called()
+            public = os.urandom(32)
+            lookup.return_value = base64.b64encode(public).decode()
+            os.environ['NOVEL_DIRECT_KEY_SHA256'] = '0' * 64
+            with self.assertRaisesRegex(SystemExit, 'pinned'):
+                Signing(Path('.'), direct=True)
+            os.environ['NOVEL_DIRECT_KEY_SHA256'] = hashlib.sha256(public).hexdigest()
+            signing = Signing(Path('.'), direct=True)
+            lookup.assert_called_with(Path('bin/generate_keys'), '--account', 'Novel-Studio-direct', '-p')
+            info = metadata('v1.3.0', 'a' * 40, signing, None)
+            self.assertEqual(info['CFBundleIdentifier'], Signing(Path('.'), preview=True).identifier)
+            self.assertEqual(info['CFBundleDisplayName'], 'Novel-Studio')
+            self.assertEqual(info['SUPublicEDKey'], lookup.return_value)
+            self.assertNotIn('CandidateOrigin', info)
+            for key in ('SURequireSignedFeed', 'SUVerifyUpdateBeforeExtraction', 'SURequireFeedBundleIdentifier'):
+                self.assertTrue(info[key])
+            self.assertEqual(info['SUSignedFeedFailureExpirationInterval'], 0)
+            self.assertFalse(info['SUAllowsKeyRotationBeforeExtraction'])
+
+    def test_direct_publication_binds_both_signatures_and_checksum_to_approved_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            tag = 'v1.3.0'
+            dmg, sidecar, xml = asset_paths(folder, tag, True)
+            dmg.write_bytes(b'image')
+            sidecar.write_text(checksums(dmg))
+            with self.assertRaisesRegex(SystemExit, 'incomplete'):
+                verify_release(folder, tag, 'a' * 40, digest(sidecar), direct=True)
+            xml.write_bytes(b'first signed feed')
+            approved = set_digest(dmg, xml)
+            with self.assertRaisesRegex(SystemExit, 'mixed'):
+                verify_release(folder, tag, 'a' * 40, approved)
+            xml.write_bytes(b'other feed')
+            with self.assertRaisesRegex(SystemExit, 'checksums'):
+                verify_release(folder, tag, 'a' * 40, approved, direct=True)
+            sidecar.write_text('wrong name')
+            with self.assertRaisesRegex(SystemExit, 'checksums'):
+                verify_release(folder, tag, 'a' * 40, set_digest(dmg, xml), direct=True)
+
     def test_manual_preview_has_no_update_channel(self):
         with self.assertRaises(ValueError):
             Signing(Path('.'), candidate=True, preview=True)
@@ -90,8 +137,20 @@ let dmg = CommandLine.arguments[2]
 let production = [feed, dmg, CommandLine.arguments[3]]
 let manual = [dmg, "Novel-Studio-v1.10.0-arm64.sha256"]
 let legacy = ["Novel-Studio-v1.10.0-Preview-arm64.dmg", "Novel-Studio-v1.10.0-Preview-arm64.sha256"]
+let direct = manual + [CommandLine.arguments[4]]
+#if DIRECT_UPDATES
+precondition(build(assets: direct) == 11000)
+precondition(build(assets: production) == nil)
+precondition(build(assets: [feed, dmg]) == nil)
+precondition(build(assets: [CommandLine.arguments[4], dmg]) == nil)
+#else
+precondition(build(assets: direct) == nil)
 precondition(build(assets: production) == 11000)
 precondition(build(assets: [feed, dmg]) == 11000)
+#endif
+precondition(build(assets: direct + [feed]) == nil)
+precondition(build(draft: true, assets: direct) == nil)
+precondition(build(pre: true, assets: direct) == nil)
 precondition(build(assets: ["Novel-Studio-v1.10.0.zip", "SHA256SUMS"]) == nil)
 precondition(build(assets: [feed]) == nil)
 precondition(build(assets: [dmg]) == nil)
@@ -106,5 +165,6 @@ precondition(Release.build("1.010.0") == nil)
 ''')
             binary = Path(tmp) / 'filter'
             source = Path(__file__).resolve().parents[1] / 'macos/Release.swift'
-            subprocess.run(['swiftc', source, main, '-o', binary], check=True)
-            subprocess.run([binary, FEED, dmg_name('v1.10.0'), CHECKSUMS], check=True)
+            for flags in ([], ['-D', 'DIRECT_UPDATES']):
+                subprocess.run(['swiftc', *flags, source, main, '-o', binary], check=True)
+                subprocess.run([binary, FEED, dmg_name('v1.10.0'), CHECKSUMS, DIRECT_FEED], check=True)

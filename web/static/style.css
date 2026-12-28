@@ -2235,3 +2235,11 @@ progress {
   .binding button { min-height: 44px; }
   .libraryTitle button { min-width: 42%; }
 }
+
+#catalogPages {
+  max-height: 42vh;
+  overflow: auto;
+  border-block: 1px solid var(--border);
+}
+#catalogPages label { padding: 8px 0; overflow-wrap: anywhere; }
+.sampleText { white-space: pre-wrap; overflow-wrap: anywhere; }

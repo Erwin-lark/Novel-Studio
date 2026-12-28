@@ -11,6 +11,34 @@ Turn a web serial, TXT file or reflowable EPUB into a finished book in one brows
 **下载与启动：**[版本下载](https://github.com/Erwin-lark/Novel-Studio/releases) · [快速启动](#start-locally--本地启动)  
 **参与开发：**[开发与发布](#development-and-releases--开发与发布) · [仓库目录](#repository-map--仓库目录)
 
+### Standalone Mac client · 独立 Mac 客户端
+
+Open the installed app to work directly on your Mac. It includes its own book engine and local editor. Import files, merge, edit and export offline. In **采页 · 采集小说**, paste an authorized public HTML index, choose **读取目录**, select chapters and start collection. Each selected page may contain multiple chapters. Expand titles for a text preview, adjust the plan, then choose **加入当前项目**. On the shelf this creates a local book. Within a book, **添加内容** appends to it. Use **采集记录** to stop or retry. Repeating the same import skips previously collected text. Collection contacts the source directly. Agent requests and updates use their own network connections when invoked.
+
+双击安装好的应用即可在本机工作。应用内置制书引擎和编辑器，离线可导入、合并、编辑及导出。书架点 **采页 · 采集小说**，粘贴获授权的公开 HTML 目录网址，点 **读取目录**，勾选要采集的页面。每页可能包含多章。展开章名预览正文，调整分章方案，核对后点 **加入当前项目**。从书架发起会新建本地书稿，在现有书内用 **添加内容** 可追加。通过 **采集记录** 停止或重试，再次加入时跳过已采集的相同正文。采集由本机直连原站，Agent 和检查更新仅在调用时访问各自的服务。
+
+For **添加内容 → 公开章节或目录网址**, verify the target title, read the index and select chapters. A lost progress response can be retried with **重新读取进度**. Check **采集记录** before submitting again. The current window keeps each book’s draft URL separately. Recent tasks retain their own link for retry. Chapter detection needs readable public HTML. A login, challenge or a site rendered entirely by JavaScript can prevent collection.
+
+在 **添加内容 → 公开章节或目录网址** 中，核对目标书名，读取目录并选章。进度暂时不可用时点 **重新读取进度**。重新提交前先查 **采集记录**。当前窗口按书保留待提交网址，已建立的任务可沿用原网址重试。采集需要可直接读取的公开 HTML；登录限制、验证码或完全依赖脚本加载的页面可能无法采集。
+
+If the engine stops, keep the editor open, click **重试**, verify the last edit and save. If another copy owns the shelf, return to that copy, save and quit before retrying. Keep the data directory and its lock intact.
+
+若本地引擎中断，请保留编辑窗口，点 **重试**，核对最后一次修改并保存。若书架被另一副本占用，请回到原窗口保存并退出后再试，保留数据目录和锁文件。
+
+### In-app updates on Mac · Mac 应用内更新
+
+On Apple silicon with macOS 13+, choose a release containing **mac-direct-arm64.xml**. Download the matching `Novel-Studio-v<version>-arm64.dmg` and `.sha256`, then compare the SHA-256 digest. This edition bundles Python, uses ad hoc code signing and has no Apple notarization. Sparkle independently validates the signed feed and download with the app’s pinned public key. [Apple’s first launch guide](https://support.apple.com/en-us/102445)
+
+Apple 芯片 Mac 需 macOS 13 或更高版本。选择带有 **mac-direct-arm64.xml** 的版本，下载同版 `Novel-Studio-v<版本>-arm64.dmg` 和同名 `.sha256`，核对 SHA-256。应用内置 Python，采用临时签名，未经 Apple 公证。Sparkle 使用应用内固定的公钥独立验证清单和下载签名。[Apple 首次启动指引](https://support.apple.com/zh-cn/102445)
+
+**One-time installation for manual builds including v1.2.2 and v1.2.3.** Save, back up and quit. Drag **Novel-Studio.app** into Applications, replace the manual copy, eject and open the installed app. The bundle ID and storage under `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/` carry over. Check the shelf, drafts, settings and Dock shortcut. Older builds only know how to open the release page.
+
+**v1.2.2 和 v1.2.3 等手动版需要手动换装一次。** 保存、备份并退出，拖动 **Novel-Studio.app** 到「应用程序」替换手动版，推出镜像并打开安装好的应用。沿用原标识和 `~/Library/Application Support/com.github.erwin-lark.NovelStudio.Preview/` 目录。核对书架、草稿、设置与程序坞快捷方式。旧版更新菜单只能打开发行页。
+
+For later releases choose **Novel-Studio → 检查更新…**. Review the version and notes, confirm the download, then install and restart. Cancel to defer. If saving fails, finish the edit first. After a network or verification error, keep working and check again later. [Signing and release instructions](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
+此后选择 **Novel-Studio → 检查更新…**，查看版本与说明，确认下载后点「安装并重启应用」。取消可稍后安装。保存失败时先处理书稿。遇到网络或签名错误可继续使用当前版本，稍后重试。[签名和发布说明](https://github.com/Erwin-lark/Novel-Studio/blob/main/macos/README.md)
+
 ### Mac manual updates · Mac 手动更新版
 
 For Apple silicon and macOS 13 or later, choose a release marked for manual updates. Download `Novel-Studio-v<version>-arm64.dmg` and `Novel-Studio-v<version>-arm64.sha256` from the same release. Compare the SHA-256 digest, open the disk image, drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. Python is bundled.
@@ -29,7 +57,7 @@ Use **Novel-Studio → 手动更新…** to visit Releases. Follow the current d
 
 **从 v1.2.1 升级。** 改名后访达可能保留两个应用。退出 **Novel-Studio Preview.app**，安装 **Novel-Studio.app**，在访达中直接打开新副本。确认版本、书架和设置后，仅移除旧应用并重新固定程序坞图标。若已有同名的签名更新版，请将手动更新版放入独立子文件夹。
 
-### Mac app with signed updates · 支持签名更新的 Mac 正式版
+### Developer ID edition · Developer ID 公证版
 
 On Apple silicon with macOS 13 or later, choose the signed-update edition with `mac-arm64.xml` and `mac-arm64.sha256` alongside the DMG. Drag **Novel-Studio.app** into Applications, eject the disk and double-click the installed copy. The app includes Python and opens the same editor in its own window. Use **导入书籍** or drop a TXT, EPUB or `.epubstudio` file onto the shelf. Choose a destination when exporting. Layout transfer detects the optional Calibre converter for MOBI.
 
@@ -250,7 +278,8 @@ Use reflowable, unencrypted EPUB files. ZIP imports allow up to 350 MiB expanded
 
 ```text
 app.py, agent.py, books.py, ...   Python application modules (kept at root for direct launch)
-web/static/                       Browser interface assets served by app.py
+workspace.py                      Shared book operations for desktop and Web
+web/static/                       Shared editor resources packaged locally on Mac
 macos/                            Native window, Sparkle updater, DMG build and rehearsal
 tests/                            Offline unittest suite
 release.py                        Deterministic ZIP preparation and publishing
@@ -263,9 +292,9 @@ Start.command / Start.bat         Desktop launchers
 
 The app modules stay at the repository root so `python3 app.py`, both launchers and the self-hosted command remain unchanged. Tests use `tests/` and are discovered with the command below.
 
-From a source checkout, run the offline tests below. Node.js is optional for checking JavaScript syntax. Tests use synthetic books and a loopback mock gateway.
+From a source checkout, run the offline tests below. With Node.js, Playwright and Chromium available, run `node tests/collection.cjs` for the headless append and retry regression. Tests use synthetic books and a loopback mock gateway.
 
-从源码仓库执行以下离线测试。Node.js 仅用于检查 JavaScript 语法。测试使用合成书籍和本机模拟网关。
+从源码仓库执行以下离线测试。如已安装 Node.js、Playwright 和 Chromium，可用 `node tests/collection.cjs` 无头复测追加采集和重试。测试使用合成书籍和本机模拟网关。
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -281,12 +310,16 @@ Submit changes through a pull request. For each verified change, update `RELEASE
 python3 release.py major
 ```
 
+For a Mac release, follow the direct or Developer ID commands in [the Mac guide](macos/README.md). The command below publishes Web only.
+
+发布 Mac 版时，按 [Mac 指南](macos/README.md) 选择独立签名更新或 Developer ID 流程。下例仅发布 Web 版。
+
 Preparation reads the highest numeric stable release and builds a ZIP from a fixed list of committed files. It prints the version, commit, SHA-256 and path. Extract the ZIP into a clean directory and verify launch, save, reopen and export. Once authorized to publish, supply those exact values with the same increment level.
 
 准备命令按数字读取最高正式版本，从已提交的指定文件生成 ZIP，输出版本、提交、SHA-256 和路径。在干净目录中解压，验证启动、保存、重开与导出。获准发布后，沿用相同的增量类型并传入刚验证的三个值。
 
 ```sh
-python3 release.py major --publish VERIFIED_COMMIT --version VERIFIED_VERSION --sha256 VERIFIED_SHA256
+python3 release.py major --web-only --publish VERIFIED_COMMIT --version VERIFIED_VERSION --sha256 VERIFIED_SHA256
 ```
 
 Publishing checks for a clean checkout at the current remote main commit, rebuilds the package and compares the checksum. It stops on a conflicting tag or draft. A retry of the same published commit rechecks the existing release and downloaded ZIP. The launch package omits developer tools and tests.

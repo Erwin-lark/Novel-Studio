@@ -12,7 +12,7 @@ func message(_ title: String, _ text: String) {
     private let studio = Studio()
     private var browser: Browser { studio.browser }
     private let updates = Updates()
-    private let service = Service()
+    private var service: Service { browser.engine }
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1220, height: 810),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
@@ -35,19 +35,49 @@ func message(_ title: String, _ text: String) {
         window.setFrameAutosaveName("Studio")
         showWindow()
         studio.restoreSidebar()
-        service.onReady = browser.connect
+        service.onReady = { [weak self] in
+            self?.failed = false
+            self?.browser.connect()
+        }
+        service.onDuplicate = { [weak self] in
+            self?.failed = true
+            NSApp.terminate(nil)
+        }
         service.onFailure = { [weak self] reason in self?.failure(reason) }
         service.onStopped = { NSApp.reply(toApplicationShouldTerminate: true) }
-        do { try service.start() } catch { failure("请重新安装完整的应用程序。") }
+        startEngine()
+    }
+
+    private func startEngine() {
+        do { try service.start() } catch { failure("无法打开内置引擎。请检查应用是否完整。") }
     }
 
     private func failure(_ reason: String) {
         failed = true
+        guard window.attachedSheet == nil else { return }
         showWindow()
-        message("本地服务不可用", reason + " 请复制尚未保存的文字，再退出并重新打开应用。")
+        let alert = NSAlert()
+        alert.messageText = "需要重新连接制书引擎"
+        alert.informativeText = reason
+        alert.addButton(withTitle: "重试")
+        let editing = browser.loaded
+        alert.addButton(withTitle: editing ? "返回书稿" : "退出")
+        if editing { alert.addButton(withTitle: "放弃未保存修改并退出").hasDestructiveAction = true }
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self else { return }
+            if result == .alertFirstButtonReturn { self.startEngine() }
+            else if !editing || result == .alertThirdButtonReturn {
+                self.discardOnExit = true
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     @objc private func showWindow() { window.makeKeyAndOrderFront(nil) }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !window.isVisible { showWindow() }
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         studio.open(urls)
@@ -55,7 +85,8 @@ func message(_ title: String, _ text: String) {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if failed || !browser.loaded { return true }
+        if !browser.loaded { return true }
+        if failed { failure("请先重新连接，保存未完成的书稿。"); return false }
         guard !studio.busy, !exiting else { NSSound.beep(); return false }
         Task {
             do {
@@ -71,9 +102,14 @@ func message(_ title: String, _ text: String) {
         return true
     }
 
+    private var discardOnExit = false
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         studio.rememberSidebar()
-        if failed { return .terminateNow }
+        if failed {
+            guard browser.loaded && !discardOnExit else { return .terminateNow }
+            failure("请先重新连接，保存未完成的书稿。")
+            return .terminateCancel
+        }
         guard !exiting else { return .terminateLater }
         if studio.busy {
             message("操作进行中", "请等待当前操作完成后再退出或重启。")
