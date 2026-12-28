@@ -129,6 +129,10 @@ The launcher opens a private session in the default browser on a random loopback
 
 **Mac 和网页批量导出。** 在书架选书，点 **导出**。点待确认书籍旁的 **核对**，检查报告和章节后逐本确认。采集时核对的是导入方案，保存修改后也需重新确认书稿。可全部确认后一起导出，也可先导出已确认的书。在当前清单中重试只处理未完成的书。Mac 逐本保存 EPUB，遇到同名文件自动编号。网页每次导出下载一个 ZIP。
 
+**Default export location.** Open **设置** to choose a **默认导出位置**. On Mac, the system folder panel authorizes read and write access only to the chosen folder and persists per local user across restarts; single-book and batch EPUB exports write there without overwriting existing files, while **另选位置导出** / **另选文件夹导出** and clearing the setting restore the save panel. On Web, browsers that support directory read/write authorization store the handle locally per browser profile and workspace for single-book EPUB and batch ZIP exports, and fall back to normal browser downloads when unsupported or cleared. Cancelling or denying permission keeps the previous setting, and folder access stays independent of manuscript confirmation.
+
+**默认导出位置。** 在 **设置** 中可配置 **默认导出位置**。Mac 通过系统文件夹选择器仅授予所选目录的读写权限，按本机用户跨重启保存；单本和批量导出 EPUB 优先写入该位置并对同名文件自动编号，不覆盖已有文件，也可随时 **另选位置导出**、**另选文件夹导出** 或清除设置恢复逐次选择。网页版在支持目录读写授权的浏览器中按浏览器配置与工作区隔离保存授权，兼容单本 EPUB 与批量 ZIP，不支持或清除时沿用浏览器默认下载。取消或拒绝授权会保留原设置，目录授权与书稿核对确认相互独立。
+
 ## Combine books · 合页合订
 
 1. On the Mac shelf choose **合并书籍**. The File and context menus use the same selection. Start empty or select books with ⌘ or Shift. On the Web shelf choose **合并书籍**. Use **添加书籍** to mix shelf projects, local TXT, reflowable EPUB, project backups and unprotected MOBI files. MOBI requires Calibre. Each upload is limited to 100 MiB and a session to 30 inputs and 1 GiB of staged data.

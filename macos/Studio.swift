@@ -22,6 +22,7 @@ private struct Snapshot: Decodable {
 
 @MainActor final class Studio: NSSplitViewController, NSMenuItemValidation, NSToolbarDelegate, NSToolbarItemValidation {
     let browser = Browser()
+    let exportLocation = ExportLocation()
     private let sidebar = Sidebar()
     private let library = Library()
     private let bar = NSToolbar(identifier: "Studio")
@@ -56,7 +57,18 @@ private struct Snapshot: Decodable {
         let main = NSViewController()
         main.view = NSView()
         browser.view.fill(main.view)
-        browser.saveBatch = { [weak self] items in try await self?.saveBatch(items) }
+        browser.saveBatch = { [weak self] items, mode in
+            guard let self else { throw Browser.StudioError(reason: "窗口已关闭。") }
+            return try await self.saveBatch(items, mode: mode)
+        }
+        browser.saveSingle = { [weak self] item in
+            guard let self else { throw Browser.StudioError(reason: "窗口已关闭。") }
+            return try await self.saveSingle(item)
+        }
+        browser.handleExportLocation = { [weak self] action in
+            guard let self else { throw Browser.StudioError(reason: "窗口已关闭。") }
+            return try await self.handleExportLocation(action)
+        }
         library.browser = browser
         library.view.fill(main.view)
         splitView.isVertical = true
@@ -347,7 +359,84 @@ private struct Snapshot: Decodable {
         }
     }
 
-    private func saveBatch(_ items: [BatchExportFiles.Item]) async throws -> [[String: String]]? {
+    private func handleExportLocation(_ action: String) async throws -> [String: Any] {
+        switch action {
+        case "status":
+            return exportLocation.status().dictionary()
+        case "clear":
+            return exportLocation.clear().dictionary()
+        case "choose":
+            guard let window = view.window, !terminating else {
+                throw Browser.StudioError(reason: "当前无法打开文件夹选择器。")
+            }
+            let wasWorking = working
+            working = true
+            updateAvailability()
+            defer {
+                working = wasWorking
+                updateAvailability()
+            }
+            let panel = NSOpenPanel()
+            panel.title = "选择默认导出位置"
+            panel.message = "选择后将验证该文件夹的读写权限，仅限所选目录。导出 EPUB 时优先保存到此处。"
+            panel.prompt = "选择并授权"
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.directoryURL = exportLocation.currentDirectory() ?? browser.workingDirectory
+            guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url else {
+                return ["cancelled": true, "state": exportLocation.status().dictionary()]
+            }
+            do {
+                let state = try exportLocation.save(folder: folder)
+                return ["cancelled": false, "state": state.dictionary()]
+            } catch {
+                return ["cancelled": false, "error": error.localizedDescription,
+                        "state": exportLocation.status().dictionary()]
+            }
+        default:
+            throw Browser.StudioError(reason: "不支持的导出位置操作。")
+        }
+    }
+
+    private func saveSingle(_ item: BatchExportFiles.Item) async throws -> [String: Any] {
+        guard view.window != nil, !terminating, UUID(uuidString: item.id) != nil else {
+            throw Browser.StudioError(reason: "当前无法导出，请重试。")
+        }
+        let wasWorking = working
+        working = true
+        updateAvailability()
+        defer {
+            working = wasWorking
+            updateAvailability()
+        }
+        do {
+            return try await exportLocation.withAuthorizedFolder { folder in
+                let exported = try await browser.engine.request("/api/projects/\(item.id)/export",
+                    method: "POST", data: item.exportBody())
+                guard exported.header.status == 200, let raw = exported.header.name else {
+                    let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
+                    let reason = info?["error"] as? String ?? "导出接口未返回 EPUB。"
+                    return ["status": "error", "error": reason]
+                }
+                let safe = BatchExportFiles.safeName(raw, id: item.id)
+                do {
+                    let name = try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                    return ["status": "saved", "name": name, "folderName": folder.lastPathComponent]
+                } catch {
+                    return ["status": "write_error", "error": BatchExportFiles.writeError(error),
+                            "folder": exportLocation.status().dictionary()]
+                }
+            }
+        } catch ExportLocation.LocationError.unset {
+            return ["status": "unset"]
+        } catch ExportLocation.LocationError.invalid(let reason) {
+            return ["status": "folder_invalid", "error": reason, "folder": exportLocation.status().dictionary()]
+        }
+    }
+
+    private func saveBatch(_ items: [BatchExportFiles.Item], mode: String) async throws -> [String: Any] {
         let ids = Set(items.map(\.id))
         guard let window = view.window, !editor, !library.trash, !terminating,
               !items.isEmpty, ids.count == items.count, ids.isSubset(of: library.selection),
@@ -361,15 +450,33 @@ private struct Snapshot: Decodable {
             working = wasWorking
             updateAvailability()
         }
+        if mode != "choose" {
+            do {
+                return try await exportLocation.withAuthorizedFolder { folder in
+                    let results = await writeBatch(items, to: folder)
+                    return ["status": "done", "folderName": folder.lastPathComponent,
+                            "results": results, "folder": exportLocation.status().dictionary()]
+                }
+            } catch ExportLocation.LocationError.unset {
+                // No default folder configured; keep the original NSOpenPanel flow.
+            } catch ExportLocation.LocationError.invalid(let reason) {
+                return ["status": "folder_invalid", "error": reason,
+                        "folder": exportLocation.status().dictionary()]
+            }
+        }
         let panel = NSOpenPanel()
         panel.title = "选择 EPUB 保存文件夹"
         panel.prompt = "选择文件夹"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
+        panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = browser.workingDirectory
-        guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url else { return nil }
-        return await writeBatch(items, to: folder)
+        panel.directoryURL = exportLocation.currentDirectory() ?? browser.workingDirectory
+        guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url else {
+            return ["status": "cancelled"]
+        }
+        let results = await writeBatch(items, to: folder)
+        return ["status": "done", "folderName": folder.lastPathComponent, "results": results]
     }
 
     private func writeBatch(_ items: [BatchExportFiles.Item], to folder: URL) async -> [[String: String]] {
@@ -388,10 +495,10 @@ private struct Snapshot: Decodable {
                     let name = try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
                     results.append(["id": item.id, "name": name])
                 } catch {
-                    results.append(["id": item.id, "error": BatchExportFiles.writeError(error)])
+                    results.append(["id": item.id, "error": BatchExportFiles.writeError(error), "kind": "write"])
                 }
             } catch {
-                results.append(["id": item.id, "error": error.localizedDescription])
+                results.append(["id": item.id, "error": error.localizedDescription, "kind": "book"])
             }
         }
         return results

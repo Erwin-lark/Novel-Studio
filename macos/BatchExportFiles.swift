@@ -21,11 +21,13 @@ enum BatchExportFiles {
     static func writeError(_ error: Error) -> String {
         switch (error as? CocoaError)?.code {
         case .fileWriteNoPermission, .fileWriteVolumeReadOnly:
-            return "写入所选文件夹失败，请选择有写入权限的文件夹。"
+            return "写入目标文件夹失败，请检查权限或重新选择文件夹。"
         case .fileWriteOutOfSpace:
             return "磁盘空间不足，请清理空间或选择其他磁盘。"
+        case .fileNoSuchFile, .fileReadNoSuchFile:
+            return "目标文件夹已不存在，请重新选择保存位置。"
         default:
-            return "写入所选文件夹失败，请检查保存位置或选择其他文件夹。"
+            return "写入目标文件夹失败，请检查保存位置或选择其他文件夹。"
         }
     }
 
@@ -34,6 +36,8 @@ enum BatchExportFiles {
         do {
             try data.write(to: temporary, options: .withoutOverwriting)
             let stem = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension
+            let suffix = ext.isEmpty ? ".epub" : ".\(ext)"
             var candidate = name
             var index = 2
             while true {
@@ -43,7 +47,7 @@ enum BatchExportFiles {
                     return candidate
                 } catch {
                     guard FileManager.default.fileExists(atPath: target.path) else { throw error }
-                    candidate = "\(stem) (\(index)).epub"
+                    candidate = "\(stem) (\(index))\(suffix)"
                     index += 1
                 }
             }
