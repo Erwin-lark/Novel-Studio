@@ -18,6 +18,20 @@ enum BatchExportFiles {
         return (stem.isEmpty ? "书籍-\(id.prefix(8))" : String(stem.prefix(180))) + ".epub"
     }
 
+    static func safeExportName(_ raw: String, fallbackStem: String = "导出书籍") -> String {
+        let leaf = URL(fileURLWithPath: raw).lastPathComponent
+        let ns = leaf as NSString
+        let ext = ns.pathExtension
+            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\p{Cc}]", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawStem = ext.isEmpty ? leaf : ns.deletingPathExtension
+        let stem = rawStem
+            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\p{Cc}]", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanStem = stem.isEmpty ? fallbackStem : String(stem.prefix(180))
+        return ext.isEmpty ? cleanStem : "\(cleanStem).\(ext)"
+    }
+
     static func writeError(_ error: Error) -> String {
         switch (error as? CocoaError)?.code {
         case .fileWriteNoPermission, .fileWriteVolumeReadOnly:
@@ -29,27 +43,38 @@ enum BatchExportFiles {
         }
     }
 
-    static func writeWithoutReplacing(_ data: Data, named name: String, into folder: URL) throws -> String {
+    @discardableResult
+    static func writeWithoutReplacing(_ data: Data, named name: String, into folder: URL) throws -> URL {
         let temporary = folder.appendingPathComponent(".novel-studio-\(UUID().uuidString).tmp")
         do {
             try data.write(to: temporary, options: .withoutOverwriting)
-            let stem = (name as NSString).deletingPathExtension
-            var candidate = name
-            var index = 2
-            while true {
-                let target = folder.appendingPathComponent(candidate)
-                do {
-                    try FileManager.default.moveItem(at: temporary, to: target)
-                    return candidate
-                } catch {
-                    guard FileManager.default.fileExists(atPath: target.path) else { throw error }
-                    candidate = "\(stem) (\(index)).epub"
-                    index += 1
-                }
-            }
+            return try moveWithoutReplacing(from: temporary, named: name, into: folder)
         } catch {
             try? FileManager.default.removeItem(at: temporary)
             throw error
         }
+    }
+
+    @discardableResult
+    static func moveWithoutReplacing(from temporary: URL, named name: String, into folder: URL) throws -> URL {
+        let ns = name as NSString
+        let stem = ns.deletingPathExtension
+        let ext = ns.pathExtension
+        let suffix = ext.isEmpty ? "" : ".\(ext)"
+        var candidate = name
+        var index = 2
+        while index <= 10_000 {
+            let target = folder.appendingPathComponent(candidate)
+            do {
+                try FileManager.default.moveItem(at: temporary, to: target)
+                return target
+            } catch {
+                guard FileManager.default.fileExists(atPath: target.path) else { throw error }
+                candidate = "\(stem) (\(index))\(suffix)"
+                index += 1
+            }
+        }
+        throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteFileExistsError,
+                      userInfo: [NSLocalizedDescriptionKey: "目标文件夹中同名文件过多，请更换保存位置或清理旧文件。"])
     }
 }

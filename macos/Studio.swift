@@ -349,7 +349,7 @@ private struct Snapshot: Decodable {
 
     private func saveBatch(_ items: [BatchExportFiles.Item]) async throws -> [[String: String]]? {
         let ids = Set(items.map(\.id))
-        guard let window = view.window, !editor, !library.trash, !terminating,
+        guard view.window != nil, !editor, !library.trash, !terminating,
               !items.isEmpty, ids.count == items.count, ids.isSubset(of: library.selection),
               ids.allSatisfy({ UUID(uuidString: $0) != nil }) else {
             throw Browser.StudioError(reason: "书架选择已变化，请重新选书。")
@@ -361,18 +361,36 @@ private struct Snapshot: Decodable {
             working = wasWorking
             updateAvailability()
         }
-        let panel = NSOpenPanel()
-        panel.title = "选择 EPUB 保存文件夹"
-        panel.prompt = "选择文件夹"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = browser.workingDirectory
-        guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url else { return nil }
-        return await writeBatch(items, to: folder)
+        let status = browser.exportFolder.status()
+        switch status.state {
+        case .valid:
+            return await writeBatch(items, to: nil, useDefaultFolder: true)
+        case .unset:
+            guard let folder = await browser.promptOpenFolder(
+                title: "选择 EPUB 保存文件夹",
+                message: "所选书籍将分别保存为独立 EPUB，同名文件会自动编号保留原文件。",
+                prompt: "选择文件夹"
+            ) else { return nil }
+            return await writeBatch(items, to: folder, useDefaultFolder: false)
+        case .missing, .unauthorized:
+            let choice = await browser.handleUnavailableDefaultFolder(
+                status: status,
+                allowOneTimeFileSave: false,
+                suggestedFilename: nil
+            )
+            switch choice {
+            case .useDefault:
+                return await writeBatch(items, to: nil, useDefaultFolder: true)
+            case .oneTimeFolder(let folder):
+                return await writeBatch(items, to: folder, useDefaultFolder: false)
+            case .oneTimeFile, .cancelled:
+                return nil
+            }
+        }
     }
 
-    private func writeBatch(_ items: [BatchExportFiles.Item], to folder: URL) async -> [[String: String]] {
+    private func writeBatch(_ items: [BatchExportFiles.Item], to oneTimeFolder: URL?,
+                            useDefaultFolder: Bool) async -> [[String: String]] {
         var results = [[String: String]]()
         for (index, item) in items.enumerated() {
             _ = try? await browser.view.evaluateJavaScript("macStudio.progress(\(index), \(items.count))")
@@ -385,8 +403,19 @@ private struct Snapshot: Decodable {
                 }
                 let safe = BatchExportFiles.safeName(raw, id: item.id)
                 do {
-                    let name = try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
-                    results.append(["id": item.id, "name": name])
+                    let target: URL
+                    if useDefaultFolder {
+                        target = try browser.exportFolder.withAuthorizedFolder { folder in
+                            try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                        }
+                    } else if let oneTimeFolder {
+                        target = try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: oneTimeFolder)
+                    } else {
+                        throw ExportFolderError.unset
+                    }
+                    results.append(["id": item.id, "name": target.lastPathComponent])
+                } catch let folderError as ExportFolderError {
+                    results.append(["id": item.id, "error": folderError.localizedDescription])
                 } catch {
                     results.append(["id": item.id, "error": BatchExportFiles.writeError(error)])
                 }

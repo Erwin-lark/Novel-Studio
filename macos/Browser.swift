@@ -15,22 +15,70 @@ import WebKit
         }
         owner.receive?(Data(json.utf8))
     }
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
-                               replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "app",
-              message.frameInfo.securityOrigin.protocol == "studio", let save = owner?.saveBatch,
-              let batch = message.body as? [[String: Any]],
-              let data = try? JSONSerialization.data(withJSONObject: batch),
-              let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
-            replyHandler(nil, "无法读取所选书籍的版本。")
-            return
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame, let owner,
+              message.frameInfo.securityOrigin.host == "app",
+              message.frameInfo.securityOrigin.protocol == "studio" else {
+            return (nil, "无效的本地调用。")
         }
-        Task {
-            do { replyHandler(try await save(items), nil) }
-            catch { replyHandler(nil, error.localizedDescription) }
+        if message.name == "batchExport" {
+            guard let save = owner.saveBatch,
+                  let batch = message.body as? [[String: Any]],
+                  let data = try? JSONSerialization.data(withJSONObject: batch),
+                  let items = try? JSONDecoder().decode([BatchExportFiles.Item].self, from: data) else {
+                return (nil, "无法读取所选书籍的版本。")
+            }
+            do {
+                return (try await save(items), nil)
+            } catch {
+                return (nil, error.localizedDescription)
+            }
+        }
+        guard message.name == "studioNative",
+              let payload = message.body as? [String: Any],
+              let op = payload["op"] as? String else {
+            return (nil, "无效的本地调用。")
+        }
+        do {
+            switch op {
+            case "getExportFolderStatus":
+                return (owner.exportFolder.status().dictionary, nil)
+            case "chooseExportFolder":
+                let result = await owner.chooseDefaultExportFolder()
+                return (["cancelled": result.cancelled, "status": result.status.dictionary], nil)
+            case "clearExportFolder":
+                owner.exportFolder.clearFolder()
+                return (["status": owner.exportFolder.status().dictionary], nil)
+            case "exportProjectFile":
+                guard let path = payload["path"] as? String,
+                      path.hasPrefix("/api/projects/"),
+                      !path.contains(".."),
+                      !path.contains("://") else {
+                    return (nil, "无效的导出路径。")
+                }
+                let method = (payload["method"] as? String) == "GET" ? "GET" : "POST"
+                let filename = (payload["filename"] as? String) ?? "导出书籍.epub"
+                let bodyData: Data
+                if let body = payload["body"], !(body is NSNull) {
+                    bodyData = try JSONSerialization.data(withJSONObject: body)
+                } else {
+                    bodyData = Data()
+                }
+                let result = try await owner.exportProjectFile(
+                    path: path,
+                    method: method,
+                    body: bodyData,
+                    suggestedFilename: filename
+                )
+                return (result, nil)
+            default:
+                return (nil, "未知操作。")
+            }
+        } catch {
+            return (nil, error.localizedDescription)
         }
     }
-
     private var tasks = [ObjectIdentifier: Task<Void, Never>]()
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -82,14 +130,29 @@ import WebKit
 
 }
 
+enum FolderRecoveryChoice {
+    case useDefault(URL)
+    case oneTimeFile(URL)
+    case oneTimeFolder(URL)
+    case cancelled
+}
+
 @MainActor final class Browser: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    private struct DownloadDestination {
+        let temporary: URL
+        let target: URL?
+        let folderAccess: ScopedFolderToken?
+        let filename: String?
+    }
+
     let view: WKWebView
     let engine = Service()
+    let exportFolder = ExportFolderManager()
     var receive: ((Data) -> Void)?
     var saveBatch: (([BatchExportFiles.Item]) async throws -> [[String: String]]?)?
     private(set) var workingDirectory: URL?
     private let bootstrap = URL(string: "studio://app/")!
-    private var destinations = [ObjectIdentifier: (temporary: URL, target: URL)]()
+    private var destinations = [ObjectIdentifier: DownloadDestination]()
     private(set) var loaded = false
     var downloading: Bool { !destinations.isEmpty }
 
@@ -97,6 +160,7 @@ import WebKit
         let configuration = WKWebViewConfiguration()
         let bridge = Bridge()
         configuration.userContentController.add(bridge, name: "studio")
+        configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "studioNative")
         configuration.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "batchExport")
         configuration.setURLSchemeHandler(bridge, forURLScheme: "studio")
         configuration.websiteDataStore = .nonPersistent()
@@ -228,32 +292,268 @@ import WebKit
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction,
                  didBecome download: WKDownload) { download.delegate = self }
 
+    func promptOpenFolder(title: String, message: String, prompt: String, initialDirectory: URL? = nil) async -> URL? {
+        guard let window = view.window else { return nil }
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.message = message
+        panel.prompt = prompt
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let initialDirectory {
+            panel.directoryURL = initialDirectory
+        } else if let current = try? exportFolder.withAuthorizedFolder({ $0 }) {
+            panel.directoryURL = current
+        } else if let workingDirectory {
+            panel.directoryURL = workingDirectory
+        }
+        return await withCheckedContinuation { continuation in
+            panel.beginSheetModal(for: window) { response in
+                continuation.resume(returning: response == .OK ? panel.url : nil)
+            }
+        }
+    }
+
+    func promptSaveFile(suggestedFilename: String, initialDirectory: URL? = nil) async -> URL? {
+        guard let window = view.window else { return nil }
+        let panel = NSSavePanel()
+        if let dir = initialDirectory ?? workingDirectory {
+            panel.directoryURL = dir
+        }
+        panel.nameFieldStringValue = (suggestedFilename as NSString).lastPathComponent
+        return await withCheckedContinuation { continuation in
+            panel.beginSheetModal(for: window) { response in
+                continuation.resume(returning: response == .OK ? panel.url : nil)
+            }
+        }
+    }
+
+    func chooseDefaultExportFolder() async -> (cancelled: Bool, status: ExportFolderStatus) {
+        guard let url = await promptOpenFolder(
+            title: "选择默认导出文件夹",
+            message: "所选文件夹将用于直接保存导出的书籍，并向本应用授予读写权限。",
+            prompt: "授权并设为默认"
+        ) else {
+            return (true, exportFolder.status())
+        }
+        do {
+            let status = try exportFolder.saveFolder(url)
+            workingDirectory = url
+            return (false, status)
+        } catch {
+            message("无法设为默认导出位置", error.localizedDescription + "\n原设置保持不变。")
+            return (true, exportFolder.status())
+        }
+    }
+
+    func handleUnavailableDefaultFolder(status: ExportFolderStatus, allowOneTimeFileSave: Bool,
+                                        suggestedFilename: String?) async -> FolderRecoveryChoice {
+        guard let window = view.window else { return .cancelled }
+        let problem = status.state == .missing ? "不存在或已被移动" : "读写权限已失效"
+        let alert = NSAlert()
+        alert.messageText = "默认导出文件夹不可用"
+        alert.informativeText = "原默认导出位置（\(status.path)）\(problem)。\n\n你可以重新选择并授权默认文件夹、仅本次改选其他保存位置，或取消（原设置不会丢失）。"
+        alert.addButton(withTitle: "重新选择默认文件夹…")
+        alert.addButton(withTitle: allowOneTimeFileSave ? "本次另存为…" : "本次改选其他文件夹…")
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        let response = await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { result in
+                alert.window.orderOut(nil)
+                continuation.resume(returning: result)
+            }
+        }
+        if response == .alertFirstButtonReturn {
+            let picked = await chooseDefaultExportFolder()
+            guard !picked.cancelled, let authorized = try? exportFolder.withAuthorizedFolder({ $0 }) else {
+                return .cancelled
+            }
+            return .useDefault(authorized)
+        }
+        if response == .alertSecondButtonReturn {
+            if allowOneTimeFileSave {
+                guard let target = await promptSaveFile(suggestedFilename: suggestedFilename ?? "导出书籍.epub") else {
+                    return .cancelled
+                }
+                return .oneTimeFile(target)
+            }
+            guard let folder = await promptOpenFolder(
+                title: "选择本次导出文件夹",
+                message: "本次导出将保存到此文件夹，不影响原有的默认导出设置。",
+                prompt: "选择文件夹"
+            ) else {
+                return .cancelled
+            }
+            return .oneTimeFolder(folder)
+        }
+        return .cancelled
+    }
+
+    func exportProjectFile(path: String, method: String, body: Data, suggestedFilename: String) async throws -> [String: Any] {
+        let response = try await engine.request(path, method: method, data: body)
+        guard response.header.status == 200 else {
+            let info = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
+            throw StudioError(reason: info?["error"] as? String ?? "导出失败，请先核对书稿后重试。")
+        }
+        let safeName = BatchExportFiles.safeExportName(suggestedFilename)
+        let currentStatus = exportFolder.status()
+        if currentStatus.state == .unset {
+            guard let target = await promptSaveFile(suggestedFilename: safeName) else {
+                return ["ok": false, "cancelled": true, "status": currentStatus.dictionary]
+            }
+            workingDirectory = target.deletingLastPathComponent()
+            try response.data.write(to: target, options: .atomic)
+            return [
+                "ok": true,
+                "filename": target.lastPathComponent,
+                "folder": target.deletingLastPathComponent().path,
+                "usedDefault": false,
+                "status": currentStatus.dictionary,
+            ]
+        }
+
+        if currentStatus.state == .valid {
+            do {
+                let target = try exportFolder.withAuthorizedFolder { folder in
+                    try BatchExportFiles.writeWithoutReplacing(response.data, named: safeName, into: folder)
+                }
+                return [
+                    "ok": true,
+                    "filename": target.lastPathComponent,
+                    "folder": target.deletingLastPathComponent().path,
+                    "usedDefault": true,
+                    "status": exportFolder.status().dictionary,
+                ]
+            } catch {
+                guard ExportFolderManager.isAvailabilityError(error) else {
+                    throw error
+                }
+            }
+        }
+
+        let recovery = await handleUnavailableDefaultFolder(
+            status: exportFolder.status(),
+            allowOneTimeFileSave: true,
+            suggestedFilename: safeName
+        )
+        switch recovery {
+        case .useDefault:
+            let target = try exportFolder.withAuthorizedFolder { folder in
+                try BatchExportFiles.writeWithoutReplacing(response.data, named: safeName, into: folder)
+            }
+            return [
+                "ok": true,
+                "filename": target.lastPathComponent,
+                "folder": target.deletingLastPathComponent().path,
+                "usedDefault": true,
+                "status": exportFolder.status().dictionary,
+            ]
+        case .oneTimeFile(let target):
+            workingDirectory = target.deletingLastPathComponent()
+            try response.data.write(to: target, options: .atomic)
+            return [
+                "ok": true,
+                "filename": target.lastPathComponent,
+                "folder": target.deletingLastPathComponent().path,
+                "usedDefault": false,
+                "status": exportFolder.status().dictionary,
+            ]
+        case .oneTimeFolder(let folder):
+            let target = try BatchExportFiles.writeWithoutReplacing(response.data, named: safeName, into: folder)
+            return [
+                "ok": true,
+                "filename": target.lastPathComponent,
+                "folder": folder.path,
+                "usedDefault": false,
+                "status": exportFolder.status().dictionary,
+            ]
+        case .cancelled:
+            return ["ok": false, "cancelled": true, "status": exportFolder.status().dictionary]
+        }
+    }
+
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
-                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        guard let window = view.window, (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {
+                  suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
+        guard view.window != nil, (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {
             completionHandler(nil)
             message("无法下载文件", "请重新生成后再试。")
             return
         }
-        let panel = NSSavePanel()
-        if let workingDirectory { panel.directoryURL = workingDirectory }
-        panel.nameFieldStringValue = (suggestedFilename as NSString).lastPathComponent
-        panel.beginSheetModal(for: window) { [self] result in
-            guard result == .OK, let target = panel.url else { completionHandler(nil); return }
+        let safeName = BatchExportFiles.safeExportName((suggestedFilename as NSString).lastPathComponent)
+        if let token = try? exportFolder.beginAccess() {
+            let temporary = token.folderURL.appendingPathComponent(".\(UUID()).download")
+            destinations[ObjectIdentifier(download)] = DownloadDestination(
+                temporary: temporary,
+                target: nil,
+                folderAccess: token,
+                filename: safeName
+            )
+            completionHandler(temporary)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { completionHandler(nil); return }
+            let status = exportFolder.status()
+            if status.state == .missing || status.state == .unauthorized {
+                let choice = await handleUnavailableDefaultFolder(
+                    status: status,
+                    allowOneTimeFileSave: true,
+                    suggestedFilename: safeName
+                )
+                switch choice {
+                case .useDefault:
+                    if let token = try? exportFolder.beginAccess() {
+                        let temporary = token.folderURL.appendingPathComponent(".\(UUID()).download")
+                        destinations[ObjectIdentifier(download)] = DownloadDestination(
+                            temporary: temporary, target: nil, folderAccess: token, filename: safeName
+                        )
+                        completionHandler(temporary)
+                        return
+                    }
+                    completionHandler(nil)
+                    return
+                case .oneTimeFile(let target):
+                    workingDirectory = target.deletingLastPathComponent()
+                    let temporary = target.deletingLastPathComponent().appendingPathComponent(".\(UUID()).download")
+                    destinations[ObjectIdentifier(download)] = DownloadDestination(
+                        temporary: temporary, target: target, folderAccess: nil, filename: nil
+                    )
+                    completionHandler(temporary)
+                    return
+                case .oneTimeFolder, .cancelled:
+                    completionHandler(nil)
+                    return
+                }
+            }
+            guard let target = await promptSaveFile(suggestedFilename: safeName) else {
+                completionHandler(nil)
+                return
+            }
             workingDirectory = target.deletingLastPathComponent()
             let temporary = target.deletingLastPathComponent().appendingPathComponent(".\(UUID()).download")
-            destinations[ObjectIdentifier(download)] = (temporary, target)
+            destinations[ObjectIdentifier(download)] = DownloadDestination(
+                temporary: temporary,
+                target: target,
+                folderAccess: nil,
+                filename: nil
+            )
             completionHandler(temporary)
         }
     }
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = destinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        defer { file.folderAccess?.release() }
         do {
-            if FileManager.default.fileExists(atPath: file.target.path) {
-                _ = try FileManager.default.replaceItemAt(file.target, withItemAt: file.temporary)
-            } else {
-                try FileManager.default.moveItem(at: file.temporary, to: file.target)
+            if let token = file.folderAccess, let filename = file.filename {
+                try BatchExportFiles.moveWithoutReplacing(from: file.temporary, named: filename, into: token.folderURL)
+            } else if let target = file.target {
+                if FileManager.default.fileExists(atPath: target.path) {
+                    _ = try FileManager.default.replaceItemAt(target, withItemAt: file.temporary)
+                } else {
+                    try FileManager.default.moveItem(at: file.temporary, to: target)
+                }
             }
         } catch {
             try? FileManager.default.removeItem(at: file.temporary)
@@ -263,6 +563,7 @@ import WebKit
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         if let file = destinations.removeValue(forKey: ObjectIdentifier(download)) {
+            defer { file.folderAccess?.release() }
             try? FileManager.default.removeItem(at: file.temporary)
             message("下载中断", "请检查磁盘空间，然后重新导出。")
         }
