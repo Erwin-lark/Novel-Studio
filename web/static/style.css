@@ -1411,6 +1411,28 @@ progress {
   padding: 16px;
   border-radius: 8px;
 }
+.batchBooks {
+  list-style: none;
+  padding: 0;
+}
+.batchBook {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.batchBook small, .batchBook span { display: block; }
+.batchBook button { flex: none; min-height: 44px; }
+#batchPage {
+  width: 100%;
+  height: 40dvh;
+  border: 1px solid var(--border);
+  background: white;
+  color-scheme: light;
+}
 .note {
   padding: 8px 0;
   border-bottom: 1px solid var(--border);

@@ -30,6 +30,32 @@ def new_state(title="未命名作品"):
             "style": {"indent": None, "line_height": None, "paragraph_gap": None, "heading_align": "template", "use_fonts": True}}
 
 
+def is_confirmed(state):
+    revision = state.get('confirmed_revision')
+    return type(revision) is int and revision == state['revision']
+
+
+def export_status(doc):
+    if is_confirmed(doc['state']):
+        return 'ready'
+    # History can explain an invalidation on older shelves, never authorize export.
+    if doc.get('previously_confirmed') or doc['state'].get('confirmed_revision') is not None:
+        return 'changed'
+    for stack in ('undo', 'redo'):
+        if any(is_confirmed(previous) for previous in doc[stack]):
+            return 'changed'
+    return 'pending'
+
+
+def advance_revision(doc, state):
+    # Undo can remove the last evidence of confirmation from the bounded history.
+    if export_status(doc) != 'pending':
+        doc['previously_confirmed'] = True
+    state['revision'] = doc['state']['revision'] + 1
+    state['confirmed_revision'] = None
+    state['updated'] = now()
+
+
 def display_title(state):
     target = ' · ' + state['target_title'] if state.get('target_title') else ''
     return state['metadata']['title'] + target + state.get('edition', '')
@@ -251,11 +277,9 @@ class Projects:
             if outline(previous) != outline(state):
                 state.pop('reading_order')
         self.validate(state)
+        advance_revision(doc, state)
         doc["undo"] = (doc["undo"] + [previous])[-40:]
         doc["redo"] = []
-        state["revision"] = previous["revision"] + 1
-        state["confirmed_revision"] = None
-        state["updated"] = now()
         doc["state"] = state
         event = {"revision": state["revision"], "description": description, "actor": actor, "time": now()}
         doc["events"].append(event)
@@ -509,13 +533,12 @@ class Projects:
             if not doc[source]:
                 raise BookError("没有可" + ("重做" if redo else "撤销") + "的操作。")
             current = doc["state"]
-            replacement = doc[source].pop()
+            replacement = doc[source][-1]
             if replacement['id'] != project_id:
                 raise BookError('历史记录与当前项目编号不符。')
+            advance_revision(doc, replacement)
+            doc[source].pop()
             doc[dest].append(current)
-            replacement["revision"] = current["revision"] + 1
-            replacement["confirmed_revision"] = None
-            replacement["updated"] = now()
             doc["state"] = replacement
             doc["events"].append({"revision": replacement["revision"], "description": "重做" if redo else "撤销", "actor": "user", "time": now()})
             self.save(doc)
@@ -595,19 +618,39 @@ class Projects:
             self.save(doc)
             return self.view(doc)
 
+    def export_statuses(self, project_ids):
+        """Read just the selected projects without building or confirming any book."""
+        if not isinstance(project_ids, list) or not all(isinstance(pid, str) for pid in project_ids):
+            raise BookError("请选择要导出的书籍。")
+        results = []
+        for pid in dict.fromkeys(project_ids):
+            try:
+                with self.lock:
+                    doc = self.load(pid)
+                state = doc['state']
+                results.append(dict(id=pid, title=display_title(state), author=state['metadata']['author'],
+                                    revision=state['revision'], export_status=export_status(doc)))
+            except BookError as exc:
+                results.append(dict(id=pid, error=str(exc)))
+            except (OSError, ValueError, TypeError, KeyError):
+                results.append(dict(id=pid, error="无法读取书稿，请检查项目文件。"))
+        return results
+
     def render_export(self, project_id, revision):
         with self.lock:
             state = self.load(project_id)["state"]
             self.require_revision(state, revision)
-            if state["confirmed_revision"] != revision:
+            if not is_confirmed(state):
                 raise BookError("请先核对并确认当前版本，再生成 EPUB。")
             data, _ = Renderer(self.directory(project_id), state).build()
             return data, epub_name(display_title(state), project_id)
 
-    def render_exports(self, project_ids):
+    def render_exports(self, project_ids, revisions=None):
         """Render a bounded batch from stable shelf IDs, isolating each book's failure."""
         if not isinstance(project_ids, list) or not project_ids or len(project_ids) > 100:
             raise BookError("请选择 1 至 100 本书进行导出。")
+        if revisions is not None and not isinstance(revisions, dict):
+            raise BookError("导出版本无效，请重新选择书籍。")
         results = []
         seen = set()
         for project_id in project_ids:
@@ -615,8 +658,9 @@ class Projects:
                 continue
             seen.add(project_id)
             try:
-                doc = self.load(project_id)
-                data, name = self.render_export(project_id, doc['state']['revision'])
+                revision = (self.load(project_id)['state']['revision'] if revisions is None
+                            else revisions.get(project_id))
+                data, name = self.render_export(project_id, revision)
                 results.append(dict(id=project_id, name=name, data=data, error=""))
             except Exception as exc:
                 results.append(dict(id=project_id, name="", data=b"", error=str(exc) or "导出失败。"))
@@ -746,7 +790,7 @@ class Projects:
         with self.lock:
             state = self.load(project_id)['state']
             self.require_revision(state, revision)
-            if state['confirmed_revision'] != revision:
+            if not is_confirmed(state):
                 raise BookError('请先核对当前版本。')
             view = Renderer(self.directory(project_id), state)
             meta = state['metadata']
