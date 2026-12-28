@@ -159,7 +159,11 @@ async function api(path, body, format = "json", signal) {
         };
   const response = await fetch(base + "/api" + path, { ...options, signal });
   if (!response.ok)
-    throw Error((await response.json()).error || "操作失败，请重试");
+  {
+    const failure = await response.json();
+    const perBook = (failure.results || []).map((item) => item.error && `${item.id.slice(0, 8)}：${item.error}`).filter(Boolean);
+    throw Error([failure.error || "操作失败，请重试", ...perBook].join("\n"));
+  }
   return format === "blob" ? response.blob() : response.json();
 }
 function modal(title, html, big = false) {
@@ -292,9 +296,27 @@ function shelf() {
   updateCount();
 }
 function updateCount() {
-  $("selectedCount").textContent = "已选 " + shelfSelection.size + " 本";
-  actionEl("shelfClear").disabled = actionEl("shelfDelete").disabled =
+  $("selectedCount").textContent = "已选 " + shelfSelection.size + " 本 · 全选仅作用于当前搜索结果";
+  actionEl("shelfClear").disabled = actionEl("shelfExport").disabled = actionEl("shelfDelete").disabled =
     !shelfSelection.size;
+}
+function shelfResults() {
+  const q = $("search").value.trim().toLowerCase();
+  return books.filter((b) => (b.title + " " + b.author).toLowerCase().includes(q));
+}
+async function exportShelf() {
+  const ids = books.filter((b) => shelfSelection.has(b.id)).map((b) => b.id);
+  if (!ids.length) return;
+  modal("批量导出", `<p role="status">正在处理 ${ids.length} 本书…</p><progress></progress><p class="muted">逐本生成 EPUB，保留已确认版本；完成后显示成功数量与失败原因。</p>`);
+  try {
+    const result = await api("/projects/export-batch", {ids});
+    const bytes = Uint8Array.from(result.data.match(/.{1,2}/g) || [], (v) => parseInt(v, 16));
+    const url = URL.createObjectURL(new Blob([bytes], {type: "application/zip"}));
+    const a = document.createElement("a"); a.href = url; a.download = "书架批量导出.zip"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    const failures = result.failures || [];
+    modal("批量导出完成", `<p>成功 ${ids.length - failures.length} 本，失败 ${failures.length} 本。ZIP 中每本书都是独立 EPUB。</p>${failures.length ? `<ul>${failures.map((f) => `<li>${esc(books.find((b) => b.id === f.id)?.title || f.id)}：${esc(f.error)}</li>`).join("")}</ul>` : ""}<div class="actions">${button("dismiss", "完成", "primary")}</div>`);
+  } catch (e) { modal("批量导出失败", `<p role="alert">${esc(e.message)}</p><p>请先对所选书籍逐本核对并确认版本，再重试。</p><div class="actions">${button("dismiss", "返回书架", "primary")}</div>`); }
 }
 function toggleShelf() {
   shelfEditing = !shelfEditing;
@@ -1906,6 +1928,11 @@ const actions = {
     shelf();
     actionEl("shelfEdit").focus();
   },
+  shelfSelectAll: () => {
+    for (const b of shelfResults()) shelfSelection.add(b.id);
+    shelf();
+  },
+  shelfExport: exportShelf,
   shelfDelete: () => {
     pendingShelfDelete = books.filter((b) => shelfSelection.has(b.id));
     modal(

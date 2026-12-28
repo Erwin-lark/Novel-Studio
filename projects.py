@@ -604,6 +604,24 @@ class Projects:
             data, _ = Renderer(self.directory(project_id), state).build()
             return data, epub_name(display_title(state), project_id)
 
+    def render_exports(self, project_ids):
+        """Render a bounded batch from stable shelf IDs, isolating each book's failure."""
+        if not isinstance(project_ids, list) or not project_ids or len(project_ids) > 100:
+            raise BookError("请选择 1 至 100 本书进行导出。")
+        results = []
+        seen = set()
+        for project_id in project_ids:
+            if not isinstance(project_id, str) or project_id in seen:
+                continue
+            seen.add(project_id)
+            try:
+                doc = self.load(project_id)
+                data, name = self.render_export(project_id, doc['state']['revision'])
+                results.append(dict(id=project_id, name=name, data=data, error=""))
+            except Exception as exc:
+                results.append(dict(id=project_id, name="", data=b"", error=str(exc) or "导出失败。"))
+        return results
+
     def export(self, project_id, revision):
         with self.lock:
             data, name = self.render_export(project_id, revision)

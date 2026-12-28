@@ -84,7 +84,9 @@ private struct Snapshot: Decodable {
             self.view.window?.makeFirstResponder(self.library.table)
             self.library.table.selectRowIndexes([0], byExtendingSelection: false)
         }
-        for (button, action) in [(library.bind, "bind"), (library.transfer, "transfer")] {
+        for (button, action) in [(library.bind, "bind"), (library.transfer, "transfer"),
+                                 (library.export, "batchExport"), (library.selectAll, "selectAll"),
+                                 (library.clearSelection, "clearSelection")] {
             button.identifier = .init(action)
             button.target = self
             button.action = #selector(shelfAction)
@@ -338,6 +340,9 @@ private struct Snapshot: Decodable {
         case "import": browse()
         case "agent": openAgent()
         case "bind": run("bind", library.selection)
+        case "selectAll": library.selectVisibleResults()
+        case "clearSelection": library.clearSelectionNow()
+        case "batchExport": batchExport()
         case "open": run("open", library.selection[0])
         case "restore": run("restore", library.selection)
         case "remove": remove()
@@ -350,13 +355,93 @@ private struct Snapshot: Decodable {
         }
     }
 
+    private func batchExport() {
+        let ids = library.selection
+        guard !ids.isEmpty else {
+            message("批量导出", "请先在书架中选择要导出的书籍。")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "选择 EPUB 保存文件夹"
+        panel.prompt = "选择文件夹"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = browser.workingDirectory
+        guard let window = view.window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let folder = panel.url else { return }
+            self?.writeBatch(ids, to: folder)
+        }
+    }
+
+    private func writeBatch(_ ids: [String], to folder: URL) {
+        guard !working, let window = view.window else { return }
+        working = true
+        updateAvailability()
+        let progress = NSProgressIndicator()
+        progress.style = .bar
+        progress.minValue = 0
+        progress.maxValue = Double(ids.count)
+        progress.isIndeterminate = false
+        let status = NSTextField(labelWithString: "准备导出 \(ids.count) 本书…")
+        let stack = NSStackView(views: [status, progress])
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.frame = NSRect(x: 0, y: 0, width: 340, height: 58)
+        let sheet = NSAlert()
+        sheet.messageText = "正在批量导出"
+        sheet.accessoryView = stack
+        sheet.addButton(withTitle: "后台继续")
+        sheet.beginSheetModal(for: window)
+        Task { @MainActor in
+            defer {
+                working = false
+                sheet.window.sheetParent?.endSheet(sheet.window)
+                sheet.window.orderOut(nil)
+                updateAvailability()
+                sidebar.sync()
+            }
+            var failures = [String]()
+            var succeeded = 0
+            for (index, id) in ids.enumerated() {
+                status.stringValue = "正在处理第 \(index + 1) / \(ids.count) 本…"
+                progress.doubleValue = Double(index)
+                do {
+                    let response = try await browser.engine.request("/api/projects/\(id)")
+                    guard response.header.status == 200,
+                          let book = try? JSONDecoder().decode(Book.self, from: response.data) else {
+                        throw Browser.StudioError(reason: "无法读取书籍当前版本。")
+                    }
+                    let body = try JSONSerialization.data(withJSONObject: ["revision": book.revision])
+                    let exported = try await browser.engine.request("/api/projects/\(id)/export", method: "POST", data: body)
+                    guard exported.header.status == 200, let raw = exported.header.name else {
+                        let info = (try? JSONSerialization.jsonObject(with: exported.data)) as? [String: Any]
+                        throw Browser.StudioError(reason: info?["error"] as? String ?? "导出接口未返回 EPUB。")
+                    }
+                    let safe = BatchExportFiles.safeName(raw, id: id)
+                    try BatchExportFiles.writeWithoutReplacing(exported.data, named: safe, into: folder)
+                    succeeded += 1
+                } catch {
+                    failures.append("《\(library.titleForBook(id))》：\(error.localizedDescription)")
+                }
+                progress.doubleValue = Double(index + 1)
+            }
+            status.stringValue = "已完成：成功 \(succeeded) 本，失败 \(failures.count) 本。"
+            var detail = "成功保存 \(succeeded) 本 EPUB。"
+            if !failures.isEmpty { detail += "\n\n失败项目：\n" + failures.joined(separator: "\n") }
+            if succeeded == 0 { detail += "\n请检查所选书籍是否已完成核对并确认，以及目标文件夹权限。" }
+            message("批量导出完成", detail)
+        }
+    }
+
     private func enabled(_ name: String) -> Bool {
         if name == "undo" || name == "redo", let text = NSApp.keyWindow?.firstResponder as? NSTextView {
             if text.hasMarkedText() { return false }
             return name == "undo" ? text.undoManager?.canUndo == true : text.undoManager?.canRedo == true
         }
-        guard let state, !working, !terminating, !state.composing, view.window?.attachedSheet == nil,
-              NSApp.keyWindow === view.window else { return false }
+        guard let state, !working, !terminating, !state.composing, view.window?.attachedSheet == nil else { return false }
+        guard NSApp.keyWindow === view.window else { return false }
         if name == "undo" || name == "redo" {
             return state.typing || (!state.modal && editor && (name == "undo" ? state.undo : state.redo))
         }
@@ -367,6 +452,8 @@ private struct Snapshot: Decodable {
         case "remove": return !editor && !library.trash && library.table.numberOfSelectedRows > 0 &&
             !(view.window?.firstResponder is NSTextView)
         case "restore": return !editor && library.trash && library.table.numberOfSelectedRows > 0
+        case "batchExport": return !editor && !library.trash && library.table.numberOfSelectedRows > 0
+        case "selectAll", "clearSelection": return !editor && !library.trash
         case "home": return editor || library.trash
         case "bind", "trash", "web", "jobs", "transfer": return !editor && !library.trash
         case "sidebar", "find", "settings", "import", "help": return true
