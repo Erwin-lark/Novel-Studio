@@ -1075,3 +1075,256 @@ class Cool18SearchAdaptationTests(unittest.TestCase):
             self.assertIn('贴主:搬运账号于2026_12_25 1:05:00编辑', cleanup_texts)
 
 
+class Cool18ThreadSearchAdaptationTests(unittest.TestCase):
+    @staticmethod
+    def _threadsearch_html(items, *, page=1, next_page=None, keywords='ecup', board='bbs4'):
+        if next_page is None:
+            next_page = page + 1
+        rows = '\n'.join(
+            f'<li class="l-m1"><a href="index.php?app=forum&act=threadview&tid={tid}">{title_html}</a>'
+            f'- <font color="black">{poster}</font><i> {date_str} </i></li>'
+            for tid, title_html, poster, date_str in items
+        )
+        return (
+            '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
+            '<title>禁忌书屋 酷18 cool18.com</title></head><body>'
+            '<nav class="top-nav"><a href="https://www.cool18.com/bbs4/index.php">禁忌书屋</a></nav>'
+            '<section class="section">'
+            '<h2 class="section-title"><a href="index.php?app=forum&act=gold">精华热帖</a></h2>'
+            '<ul class="post-list"><li class="post-item">'
+            '<a href="index.php?app=forum&act=threadview&tid=999001">*辞旧*【无关热帖】完 路人[原创]</a>'
+            '</li></ul></section>'
+            '<div class="toolbar"><a href="index.php">[返回禁忌书屋首页]</a></div>'
+            '<section class="section"><ul class="post-list thread-list">'
+            f'{rows}</ul></section>'
+            '<nav class="pagination-bar" aria-label="分页导航">'
+            f'<a class="prev" href="index.php?action=search&bbsdr={board}&act=threadsearch&app=forum&keywords={keywords}&submit=%E6%9F%A5%E8%AF%A2&p={max(0, page - 1)}">上一页</a>'
+            f'<span class="current" aria-current="page">第 {page} 页</span>'
+            f'<a class="next" href="index.php?action=search&bbsdr={board}&act=threadsearch&app=forum&keywords={keywords}&submit=%E6%9F%A5%E8%AF%A2&p={next_page}">下一页</a>'
+            '</nav></body></html>'
+        )
+
+    def test_single_page_schemeless_highlight_poster_date_and_revised_chapter_sorting(self):
+        page1 = self._threadsearch_html([
+            ('14617956', '<b>【清纯校花】（25）作者：<span class="keyword">ecup</span></b>', '红魔留名', '09/12/26'),
+            ('14616298', '<b>【清纯校花】（24改-25）作者：<span class="keyword">ecup</span></b>', '留立', '09/08/26'),
+            ('14616159', '【清纯校花】（24）作者：<span class="keyword">ecup</span>', '丫丫不正', '09/08/26'),
+            ('14609292', '<b>【清纯校花】（1-3）作者：<span class="keyword">ecup</span></b>', '留立', '08/23/26'),
+        ])
+        empty_page2 = self._threadsearch_html([], page=2)
+        pages = {
+            'https://cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2': page1,
+            'https://cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2&p=2': empty_page2,
+            'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2': page1,
+            'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2&p=2': empty_page2,
+            'https://www.cool18.com/bbs3/index.php?act=threadsearch&keywords=ecup': self._threadsearch_html([
+                ('14609292', '<b>【清纯校花】（1-3）作者：<span class="keyword">ecup</span></b>', '留立', '08/23/26'),
+            ], board='bbs3'),
+            'https://www.cool18.com/bbs3/index.php?action=search&bbsdr=bbs3&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2&p=2': empty_page2,
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: pages[url]):
+            jobs = NovelJobs(Path(tmp) / 'jobs')
+            for raw in (
+                'cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2',
+                'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=ecup&submit=%E6%9F%A5%E8%AF%A2',
+            ):
+                catalog = jobs.catalog(raw)
+                self.assertEqual(catalog['title'], '清纯校花')
+                self.assertEqual(catalog['author'], 'ecup')
+                self.assertNotIn('note', catalog)
+                self.assertEqual(
+                    [c['title'] for c in catalog['chapters']],
+                    [
+                        '【清纯校花】（1-3）作者：ecup [留立 · 2026-08-23]',
+                        '【清纯校花】（24）作者：ecup [丫丫不正 · 2026-09-08]',
+                        '【清纯校花】（24改-25）作者：ecup [留立 · 2026-09-08]',
+                        '【清纯校花】（25）作者：ecup [红魔留名 · 2026-09-12]',
+                    ],
+                )
+            other_board = jobs.catalog('https://www.cool18.com/bbs3/index.php?act=threadsearch&keywords=ecup')
+            self.assertEqual(len(other_board['chapters']), 1)
+
+    def test_threadsearch_without_index_php_and_div_pager_fallback(self):
+        url = 'https://www.cool18.com/bbs4/?action=search&act=threadsearch&keywords=demo'
+        p1 = (
+            '<!DOCTYPE html><html><head><title>禁忌书屋 酷18 cool18.com</title></head><body>'
+            '<ul class="post-list thread-list">'
+            '<li class="l-m1"><a href="index.php?app=forum&act=threadview&tid=94001">【测试短篇】1 作者：甲</a><i> 09/01/26 </i></li>'
+            '</ul>'
+            '<div class="pagination-bar"><div><span>第 1 页</span></div>'
+            '<a href="index.php?action=search&act=threadsearch&keywords=demo&P=2">下一页</a></div>'
+            '</body></html>'
+        )
+        p2 = (
+            '<!DOCTYPE html><html><head><title>禁忌书屋 酷18 cool18.com</title></head><body>'
+            '<ul class="post-list thread-list">'
+            '<li class="l-m1"><a href="index.php?app=forum&act=threadview&tid=94002">【测试短篇】2 作者：甲</a><i> 09/02/26 </i></li>'
+            '</ul>'
+            '<div class="pagination-bar"><span>第 2 页</span></div>'
+            '</body></html>'
+        )
+        p3 = '<!DOCTYPE html><html><body><ul class="post-list thread-list"></ul></body></html>'
+        pages = {
+            url: p1,
+            'https://www.cool18.com/bbs4/index.php?action=search&act=threadsearch&keywords=demo&P=2': p2,
+            'https://www.cool18.com/bbs4/?action=search&act=threadsearch&keywords=demo&p=3': p3,
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, target, *args: pages[target]):
+            catalog = NovelJobs(Path(tmp) / 'jobs').catalog(url)
+            self.assertEqual(catalog['title'], '测试短篇')
+            self.assertEqual(catalog['author'], '甲')
+            self.assertEqual(len(catalog['chapters']), 2)
+            self.assertIn('已合并第 1-2 页共 2 条去重搜索结果', catalog['note'])
+
+    def test_multipage_threadsearch_dedup_cap_and_multiwork_metadata(self):
+        base = 'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=%E6%A0%A1%E8%8A%B1&submit=%E6%9F%A5%E8%AF%A2'
+        p1 = self._threadsearch_html([
+            ('8002', '【<span class="keyword">校花</span>甲】（2）作者：甲', '搬运1', '12/02/26'),
+            ('8001', '【<span class="keyword">校花</span>甲】（1）作者：甲', '搬运1', '12/01/26'),
+        ], page=1, keywords='%E6%A0%A1%E8%8A%B1')
+        p2 = self._threadsearch_html([
+            ('8002', '【<span class="keyword">校花</span>甲】（2）作者：甲', '搬运1', '12/02/26'),
+            ('8003', '【<span class="keyword">校花</span>乙】（1）作者：乙', '搬运2', '12/03/26'),
+            ('8004', '【<span class="keyword">校花</span>乙】（2）作者：乙', '搬运2', '12/04/26'),
+        ], page=2, keywords='%E6%A0%A1%E8%8A%B1')
+        p3 = self._threadsearch_html([], page=3, keywords='%E6%A0%A1%E8%8A%B1')
+        pages = {base: p1, f'{base}&p=2': p2, f'{base}&p=3': p3}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: pages[url]):
+            catalog = NovelJobs(Path(tmp) / 'jobs').catalog(base)
+            self.assertEqual(catalog['title'], '校花')
+            self.assertEqual(catalog['author'], '')
+            self.assertEqual(len(catalog['chapters']), 4)
+            self.assertIn('已合并第 1-2 页共 4 条去重搜索结果', catalog['note'])
+
+        # Hit 10-page cap while page 10 still yields results.
+        cap_base = 'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=%E5%AD%A6%E5%9B%AD&submit=%E6%9F%A5%E8%AF%A2'
+        cap_pages = {}
+        for p in range(1, 12):
+            url = cap_base if p == 1 else f'{cap_base}&p={p}'
+            cap_pages[url] = self._threadsearch_html([
+                (str(8100 + p), f'《学园物语{p}》{p} 作者：作者{p}', '发帖员', f'11/{p:02d}/26'),
+            ], page=p, keywords='%E5%AD%A6%E5%9B%AD')
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, url, *args: cap_pages[url]):
+            catalog = NovelJobs(Path(tmp) / 'jobs').catalog(cap_base)
+            self.assertEqual(catalog['title'], '学园')
+            self.assertEqual(catalog['author'], '')
+            self.assertEqual(len(catalog['chapters']), 10)
+            self.assertIn('已达单次 10 页上限', catalog['note'])
+
+    def test_threadsearch_subset_selection_and_bbs4_achildlist_isolation(self):
+        search_url = 'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=%E9%81%93%E5%A3%AB&submit=%E6%9F%A5%E8%AF%A2'
+        search_html = self._threadsearch_html([
+            ('93010', '【冰山攻略之旅】（1-2）作者：道士下山', '丫丫不正', '12/26/26'),
+            ('93002', '【网恋对象开始】（2）作者：道士下山', '红魔留名', '12/21/26'),
+            ('93001', '【网恋对象开始】（1）作者：道士下山', '红魔留名', '12/20/26'),
+        ], keywords='%E9%81%93%E5%A3%AB')
+        empty_p2 = self._threadsearch_html([], page=2, keywords='%E9%81%93%E5%A3%AB')
+
+        tid_a1 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=93001'
+        tid_a3 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=93003'
+        tid_b1 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=93010'
+        child_a1 = 'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=93001'
+        child_b1 = 'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=93010'
+
+        post_a1 = Cool18AdaptationTests._cool18_html(
+            93001,
+            '【网恋对象开始】（1）作者：道士下山',
+            [
+                '【网恋对象开始】（1）',
+                '作者：道士下山',
+                '标签：校园',
+                '第1章 相遇',
+                '“你好。”',
+                '“你好。”',
+                '图书馆门口的银杏叶落了一地，风吹过安静的走廊。' * 2,
+                '贴主:红魔留名于2026_12_20 10:00:00编辑',
+            ],
+        )
+        post_a3 = Cool18AdaptationTests._cool18_html(
+            93003,
+            '【网恋对象开始】（3）作者：道士下山',
+            [
+                '第3章 约定',
+                '操场跑道旁的灯光亮了起来，两人并肩走向校门。' * 2,
+            ],
+            parent_tid=93001,
+        )
+        post_b1 = Cool18AdaptationTests._cool18_html(
+            93010,
+            '【冰山攻略之旅】（1-2）作者：道士下山',
+            [
+                '第1章 面试',
+                '会议室的长桌旁坐满了面试官，空气显得格外安静。' * 2,
+                '第2章 入职',
+                '清晨的写字楼大堂人来人往，她拿着工牌走向电梯。' * 2,
+            ],
+        )
+        children_a1 = json.dumps([
+            {'tid': '93002', 'rootid': '93001', 'uptid': '93001', 'uid': '52600001',
+             'username': '红魔留名', 'subject': '【网恋对象开始】（2）作者：道士下山', 'size': '4000'},
+            {'tid': '93003', 'rootid': '93001', 'uptid': '93001', 'uid': '52600001',
+             'username': '红魔留名', 'subject': '【网恋对象开始】（3）作者：道士下山', 'size': '4000'},
+        ], ensure_ascii=False)
+        pages = {
+            search_url: search_html,
+            f'{search_url}&p=2': empty_p2,
+            tid_a1: post_a1,
+            tid_a3: post_a3,
+            tid_b1: post_b1,
+            child_a1: children_a1,
+            child_b1: '[]',
+        }
+        fetch_calls = []
+
+        def fake_fetch(_, url, *args):
+            fetch_calls.append(url)
+            return pages[url]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('time.sleep'), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', fake_fetch):
+            root = Path(tmp)
+            catalog = NovelJobs(root / 'jobs').catalog(search_url)
+            self.assertEqual(catalog['title'], '网恋对象开始')
+            self.assertEqual(catalog['author'], '道士下山')
+
+            # Selecting only Work B resolves Work B's title instead of Work A's.
+            run_b = root / 'run_b'
+            run_b.mkdir()
+            work_b_id = next(c['id'] for c in catalog['chapters'] if '冰山攻略之旅' in c['title'])
+            atomic_json(run_b / 'request.json', {
+                'mode': 'download',
+                'url': search_url,
+                'selected': [work_b_id],
+            })
+            execute(run_b)
+            res_b = json.loads((run_b / 'result.json').read_bytes())
+            self.assertEqual(res_b['metadata']['title'], '冰山攻略之旅')
+            self.assertEqual(res_b['metadata']['author'], '道士下山')
+            self.assertEqual([t for t, _ in res_b['chapters']], ['第1章 面试', '第2章 入职'])
+
+            # Selecting only 93001 excludes unchecked 93002 from achildlist while picking unlisted 93003.
+            run_a = root / 'run_a'
+            run_a.mkdir()
+            work_a1_id = next(c['id'] for c in catalog['chapters'] if '（1）' in c['title'])
+            atomic_json(run_a / 'request.json', {
+                'mode': 'download',
+                'url': search_url,
+                'selected': [work_a1_id],
+            })
+            execute(run_a)
+            res_a = json.loads((run_a / 'result.json').read_bytes())
+            self.assertEqual(res_a['metadata']['title'], '网恋对象开始')
+            self.assertEqual([t for t, _ in res_a['chapters']], ['第1章 相遇', '第3章 约定'])
+            self.assertEqual(res_a['chapters'][0][1].count('“你好。”'), 2)
+            self.assertNotIn('tid=93002', ''.join(fetch_calls))
+            cleanup_texts = {item['text'] for item in res_a['cleanup']}
+            self.assertIn('标签：校园', cleanup_texts)
+            self.assertIn('贴主:红魔留名于2026_12_20 10:00:00编辑', cleanup_texts)
+
+
+

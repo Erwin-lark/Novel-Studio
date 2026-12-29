@@ -282,10 +282,10 @@ FORUM_INSTALLMENT_RE = re.compile(
 )
 INSTALLMENT_NUMBER_RE = re.compile(
     r"^(?:第\s*)?(?P<start>[0-9]+(?:\.[0-9]+)*)"
-    r"(?P<start_phase>[上中下前后续]*)(?P<start_variant>[a-z]?)"
+    r"(?P<start_phase>[上中下前后续改修]*)(?P<start_variant>[a-z]?)"
     r"(?:\s*(?:part|pt)\.?\s*(?P<start_part>[0-9]+))?"
     r"(?:\s*[-—~～至到]\s*(?P<end>[0-9]+(?:\.[0-9]+)*)"
-    r"(?P<end_phase>[上中下前后续]*)(?P<end_variant>[a-z]?)"
+    r"(?P<end_phase>[上中下前后续改修]*)(?P<end_variant>[a-z]?)"
     r"(?:\s*(?:part|pt)\.?\s*(?P<end_part>[0-9]+))?)?"
     r"(?:\s*[章节回话])?"
     r"(?:\s*(?P<finish>完结|全文完|全本|大结局|完|全|终))?"
@@ -351,6 +351,7 @@ class Link:
     kind: str = "inline"
     post_body: str = field(default="", repr=False)
     source_title: str = field(default="", repr=False)
+    page_summary: tuple[int, int, int | None, bool] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -360,6 +361,7 @@ class Cool18SearchEntry:
     subject: str
     posted_at: str
     order: int
+    poster: str = ""
 
 
 @dataclass(frozen=True)
@@ -675,11 +677,31 @@ def is_cool18_url(url: str) -> bool:
     return hostname == "cool18.com" or hostname.endswith(".cool18.com")
 
 
-def is_cool18_search_url(url: str) -> bool:
-    """Return True when the URL targets Cool18's search results page."""
+def is_cool18_site_search_url(url: str) -> bool:
+    """Return True when the URL targets Cool18's site-wide search.php page."""
     if not is_cool18_url(url):
         return False
     return urlsplit(url).path.lower().rstrip("/") == "/search.php"
+
+
+def is_cool18_threadsearch_url(url: str) -> bool:
+    """Return True when the URL targets a Cool18 board's threadsearch page."""
+    if not is_cool18_url(url):
+        return False
+    parts = urlsplit(url)
+    path = parts.path.lower().rstrip("/")
+    if not re.fullmatch(r"/[a-z0-9_-]+(?:/index\.php)?", path):
+        return False
+    query = {k.lower(): v.strip().lower() for k, v in parse_qsl(parts.query, keep_blank_values=True)}
+    act = query.get("act", "")
+    if act == "threadsearch":
+        return True
+    return query.get("action", "") == "search" and act in {"", "threadsearch"}
+
+
+def is_cool18_search_url(url: str) -> bool:
+    """Return True when the URL targets Cool18's site-wide or board search page."""
+    return is_cool18_site_search_url(url) or is_cool18_threadsearch_url(url)
 
 
 def cool18_thread_key(url: str) -> tuple[str, str] | None:
@@ -847,6 +869,190 @@ class Cool18SearchParser(HTMLParser):
             self._current_para[1].append(data)
         else:
             self._loose_parts.append(data)
+
+
+def _normalize_cool18_threadsearch_date(raw_text: str) -> str:
+    """Normalize Cool18 board threadsearch dates such as MM/DD/YY to YYYY-MM-DD."""
+    cleaned = re.sub(r"\s+", " ", raw_text).strip()
+    if not cleaned:
+        return ""
+    slash = re.search(r"(\d{1,2})/(\d{1,2})/(\d{2,4})", cleaned)
+    if slash:
+        month, day, year_token = int(slash.group(1)), int(slash.group(2)), slash.group(3)
+        year = int(year_token)
+        if len(year_token) == 2:
+            year += 2000 if year < 70 else 1900
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return f"{year:04d}-{month:02d}-{day:02d}"
+    iso = re.search(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:\s+\d{2}:\d{2})?", cleaned)
+    if iso:
+        return iso.group(0).replace("/", "-")
+    return cleaned
+
+
+class Cool18ThreadSearchParser(HTMLParser):
+    """Parse Cool18 board threadsearch result entries and pagination bar."""
+
+    def __init__(self, page_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.page_url = page_url
+        self.entries: list[Cool18SearchEntry] = []
+        self.current_page: int | None = None
+        self.total_pages: int | None = None
+        self.next_url: str | None = None
+        self.page_urls: dict[int, str] = {}
+        self._list_depth = 0
+        self._pager_depth = 0
+        self._pager_tag = ""
+        self._in_li = False
+        self._entry_href: str | None = None
+        self._in_entry_link = False
+        self._in_poster = False
+        self._in_date = False
+        self._entry_parts: list[str] = []
+        self._poster_parts: list[str] = []
+        self._date_parts: list[str] = []
+        self._loose_after_link: list[str] = []
+        self._in_pager_span = False
+        self._pager_span_parts: list[str] = []
+        self._pager_link_href: str | None = None
+        self._pager_link_parts: list[str] = []
+        self._order = 0
+
+    def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        attrs = {k.lower(): (v or "") for k, v in attrs_list}
+        classes = set(attrs.get("class", "").split())
+        if tag in {"nav", "div"}:
+            if self._pager_depth:
+                if tag == self._pager_tag:
+                    self._pager_depth += 1
+            elif "pagination-bar" in classes:
+                self._pager_depth = 1
+                self._pager_tag = tag
+        elif tag == "ul":
+            if self._list_depth:
+                self._list_depth += 1
+            elif "thread-list" in classes:
+                self._list_depth = 1
+
+        if self._pager_depth:
+            if tag == "span":
+                self._in_pager_span = True
+                self._pager_span_parts = []
+            elif tag == "a":
+                href = attrs.get("href", "").strip()
+                if href and not href.startswith(("javascript:", "mailto:", "#")):
+                    absolute = urljoin(self.page_url, href)
+                    if "next" in classes:
+                        self.next_url = absolute
+                    else:
+                        self._pager_link_href = absolute
+                        self._pager_link_parts = []
+                    query = {k.lower(): v for k, v in parse_qsl(urlsplit(absolute).query, keep_blank_values=True)}
+                    page_token = query.get("p", "").strip()
+                    if page_token.isdigit() and int(page_token) >= 1:
+                        self.page_urls.setdefault(int(page_token), absolute)
+            return
+
+        if not self._list_depth:
+            return
+        if tag == "li":
+            self._in_li = True
+            self._entry_href = None
+            self._in_entry_link = False
+            self._in_poster = False
+            self._in_date = False
+            self._entry_parts = []
+            self._poster_parts = []
+            self._date_parts = []
+            self._loose_after_link = []
+        elif tag == "a" and self._in_li and self._entry_href is None:
+            href = attrs.get("href", "").strip()
+            if href and not href.startswith(("javascript:", "mailto:", "#")):
+                absolute = urljoin(self.page_url, href)
+                if cool18_thread_key(absolute) is not None or "threadview" in absolute.lower():
+                    self._entry_href = absolute
+                    self._in_entry_link = True
+        elif tag == "font" and self._in_li and self._entry_href is not None and not self._in_entry_link:
+            self._in_poster = True
+        elif tag == "i" and self._in_li and self._entry_href is not None and not self._in_entry_link:
+            self._in_date = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._pager_depth:
+            if tag == "span" and self._in_pager_span:
+                self._in_pager_span = False
+                span_text = "".join(self._pager_span_parts)
+                slash_match = re.search(r"第\s*(\d+)\s*/\s*(\d+)\s*页", span_text)
+                if slash_match:
+                    self.current_page = int(slash_match.group(1))
+                    self.total_pages = int(slash_match.group(2))
+                else:
+                    page_match = re.search(r"第\s*(\d+)\s*页", span_text)
+                    if page_match:
+                        self.current_page = int(page_match.group(1))
+            elif tag == "a" and self._pager_link_href is not None:
+                link_text = re.sub(r"\s+", "", "".join(self._pager_link_parts))
+                if not self.next_url and link_text in {"下一页", "下页", "Next"}:
+                    self.next_url = self._pager_link_href
+                self._pager_link_href = None
+                self._pager_link_parts = []
+            elif tag == self._pager_tag:
+                self._pager_depth -= 1
+                if self._pager_depth == 0:
+                    self._pager_tag = ""
+            return
+
+        if not self._list_depth:
+            return
+        if tag == "a" and self._in_entry_link:
+            self._in_entry_link = False
+        elif tag == "font" and self._in_poster:
+            self._in_poster = False
+        elif tag == "i" and self._in_date:
+            self._in_date = False
+        elif tag == "li" and self._in_li:
+            if self._entry_href is not None:
+                subject = Cool18SearchParser._clean_segment("".join(self._entry_parts))
+                poster = Cool18SearchParser._clean_segment("".join(self._poster_parts))
+                raw_date = Cool18SearchParser._clean_segment("".join(self._date_parts))
+                if not raw_date and self._loose_after_link:
+                    raw_date = Cool18SearchParser._clean_segment("".join(self._loose_after_link))
+                posted_at = _normalize_cool18_threadsearch_date(raw_date)
+                if subject:
+                    self.entries.append(
+                        Cool18SearchEntry(
+                            url=canonical_url(self._entry_href),
+                            board="",
+                            subject=subject,
+                            posted_at=posted_at,
+                            order=self._order,
+                            poster=poster,
+                        )
+                    )
+                    self._order += 1
+            self._in_li = False
+            self._entry_href = None
+        elif tag == "ul":
+            self._list_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._pager_depth:
+            if self._in_pager_span:
+                self._pager_span_parts.append(data)
+            elif self._pager_link_href is not None:
+                self._pager_link_parts.append(data)
+            return
+        if not self._in_li:
+            return
+        if self._in_entry_link:
+            self._entry_parts.append(data)
+        elif self._in_poster:
+            self._poster_parts.append(data)
+        elif self._in_date:
+            self._date_parts.append(data)
+        elif self._entry_href is not None:
+            self._loose_after_link.append(data)
 
 
 def fetch(url: str, timeout: int, retries: int) -> str:
@@ -1901,6 +2107,8 @@ def installment_phase_order(phase: str, variant: str = "") -> int:
         "中": 100,
         "下": 200,
         "后": 300,
+        "改": 350,
+        "修": 350,
         "续": 400,
     }.get(phase[-1:] if phase else "", 500)
     if variant:
@@ -6890,36 +7098,76 @@ def write_final_outputs(
     return txt_path, epub_path
 
 
+def _make_cool18_search_parser(page_url: str):
+    if is_cool18_threadsearch_url(page_url):
+        return Cool18ThreadSearchParser(page_url)
+    return Cool18SearchParser(page_url)
+
+
+def _cool18_url_page_number(url: str) -> int | None:
+    token = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True)).get("p", "").strip()
+    if token.isdigit() and int(token) >= 1:
+        return int(token)
+    return None
+
+
 def cool18_search_page_info(html_text: str, page_url: str = "https://www.cool18.com/search.php") -> tuple[int, int]:
     """Return (current_page, total_pages) parsed from a Cool18 search page."""
-    parser = Cool18SearchParser(page_url)
+    parser = _make_cool18_search_parser(page_url)
     parser.feed(html_text)
-    current = parser.current_page or 1
+    current = parser.current_page or _cool18_url_page_number(page_url) or 1
     total = parser.total_pages or current
     return current, max(current, total)
 
 
-def cool18_search_catalog_note(html_text: str, url: str, shown_count: int) -> str:
+def cool18_search_catalog_note(
+    html_text: str,
+    url: str,
+    shown_count: int,
+    links: list[Link] | None = None,
+) -> str:
     """Return a short user-facing summary when Cool18 search results span multiple pages."""
     if not is_cool18_search_url(url):
         return ""
-    start_page, total_pages = cool18_search_page_info(html_text, url)
-    end_page = min(total_pages, start_page + COOL18_SEARCH_MAX_PAGES - 1)
-    if total_pages > end_page:
+    summary = next((link.page_summary for link in (links or []) if link.page_summary is not None), None)
+    if summary is not None:
+        start_page, end_page, total_pages, hit_limit = summary
+    else:
+        start_page, total_pages = cool18_search_page_info(html_text, url)
+        end_page = min(total_pages, start_page + COOL18_SEARCH_MAX_PAGES - 1)
+        hit_limit = total_pages > end_page
+    if total_pages is not None and total_pages > end_page:
         return (
             f"搜索共 {total_pages} 页，当前已抓取第 {start_page}-{end_page} 页共 {shown_count} 条去重结果；"
             "如需更多结果请细化搜索关键词。"
         )
+    if hit_limit:
+        return (
+            f"当前已抓取第 {start_page}-{end_page} 页共 {shown_count} 条去重结果（已达单次 {COOL18_SEARCH_MAX_PAGES} 页上限）；"
+            "如需更多结果请细化搜索关键词。"
+        )
     if end_page > start_page:
-        return f"已合并第 {start_page}-{end_page} 页（共 {total_pages} 页）共 {shown_count} 条去重搜索结果。"
+        total_label = f"（共 {total_pages} 页）" if total_pages is not None else ""
+        return f"已合并第 {start_page}-{end_page} 页{total_label}共 {shown_count} 条去重搜索结果。"
+    return ""
+
+
+_COOL18_GENERIC_TAGS = frozenset({"原创", "转载", "完结", "连载", "求书", "讨论", "公告", "合集"})
+
+
+def _cool18_wrapped_work_title(subject: str) -> str:
+    for pattern in (r"【(?P<title>[^】]{2,160})】", r"《(?P<title>[^》]{2,160})》"):
+        for match in re.finditer(pattern, subject):
+            candidate = re.sub(r"\s+", " ", match.group("title")).strip()
+            if candidate not in _COOL18_GENERIC_TAGS:
+                return candidate
     return ""
 
 
 def _cool18_work_identity(subject: str) -> tuple[str, str, bool]:
     """Return (raw_work_title, normalized_key, is_truncated) for grouping search entries."""
-    wrapped = re.search(r"【(?P<title>[^】]{2,160})】", subject)
-    if wrapped:
-        raw = re.sub(r"\s+", " ", wrapped.group("title")).strip()
+    raw = _cool18_wrapped_work_title(subject)
+    if raw:
         truncated = raw.endswith(("…", "...", ".."))
         cleaned = re.sub(r"(?:…|\.{2,})\s*$", "", raw).strip()
         key = re.sub(r"[^0-9a-z\u3400-\u9fff]+", "", unicodedata.normalize("NFKC", cleaned).lower())
@@ -6960,10 +7208,14 @@ def _cool18_search_entry_sort_key(
             entry.posted_at or "9999",
             -entry.order,
         )
-    after_work = re.sub(r"^\s*【[^】]{1,160}】\s*", "", subject).strip()
+    after_work = re.sub(r"^\s*(?:【[^】]{1,160}】|《[^》]{1,160}》)\s*", "", subject).strip()
     after_work = re.sub(r"\s*(?:作\s*者|原\s*作)\s*[：:].*$", "", after_work).strip()
     raw_stage = special_chapter_stage(after_work)
     number = chapter_number(after_work)
+    if number is None:
+        bare = re.match(r"^(?:第\s*)?([0-9]+)\b", after_work)
+        if bare:
+            number = int(bare.group(1))
     if number is not None:
         stage = 0 if raw_stage == 0 else (2 if raw_stage in {3, 4} else 1)
         num_tuple = (number,)
@@ -7007,7 +7259,8 @@ def infer_cool18_search_metadata(
     title_override: str | None = None,
 ) -> BookMetadata:
     """Infer a sensible book title and author for a Cool18 search results URL."""
-    keyword = dict(parse_qsl(urlsplit(source_url).query, keep_blank_values=True)).get("keyword", "").strip()
+    query = dict(parse_qsl(urlsplit(source_url).query, keep_blank_values=True))
+    keyword = (query.get("keyword") or query.get("keywords") or "").strip()
     keyword = re.sub(r"\s+", " ", keyword).strip()
 
     chosen_title = ""
@@ -7017,8 +7270,7 @@ def infer_cool18_search_metadata(
         work_counts: Counter[str] = Counter()
         best_raw_by_key: dict[str, tuple[bool, int, str]] = {}
         for entry in entries:
-            wrapped = re.search(r"【(?P<title>[^】]{2,160})】", entry.subject)
-            if not wrapped:
+            if not _cool18_wrapped_work_title(entry.subject):
                 continue
             raw, key, truncated = _cool18_work_identity(entry.subject)
             if not key:
@@ -7032,7 +7284,6 @@ def infer_cool18_search_metadata(
         # Merge truncated `…` prefix counts into the matching longer work key.
         merged_counts: Counter[str] = Counter()
         all_keys = sorted(work_counts, key=len, reverse=True)
-        key_map: dict[str, str] = {}
         for key in work_counts:
             target = key
             if not best_raw_by_key[key][0] and len(key) >= 4:
@@ -7040,17 +7291,30 @@ def infer_cool18_search_metadata(
                     if len(candidate) > len(key) and candidate.startswith(key):
                         target = candidate
                         break
-            key_map[key] = target
             merged_counts[target] += work_counts[key]
 
         if merged_counts:
             dominant_key, dominant_count = merged_counts.most_common(1)[0]
-            if dominant_count >= 2 or len(entries) == 1:
+            second_count = merged_counts.most_common(2)[1][1] if len(merged_counts) >= 2 else 0
+            total_wrapped = sum(merged_counts.values())
+            if len(entries) == 1 or (
+                dominant_count >= 2 and (second_count < 2 or dominant_count > total_wrapped * 0.6)
+            ):
                 chosen_title = best_raw_by_key[dominant_key][2]
 
-        if not chosen_title and len(entries) >= 2:
+        if not chosen_title and len(entries) == 1:
+            single = re.sub(
+                r"\s*(?:作\s*者|原\s*作)\s*[：:].*$",
+                "",
+                clean_book_title(entries[0].subject),
+            ).strip()
+            single = re.sub(r"\s*[（(][^）)]{1,40}[）)].*$", "", single).strip()
+            if len(single) >= 2:
+                chosen_title = single
+
+        if not chosen_title and len(entries) >= 2 and not merged_counts:
             stripped_titles = [
-                re.sub(r"\s*[（(【\[第].*$", "", re.sub(r"\s*(?:作\s*者|原\s*作)\s*[：:].*$", "", e.subject)).strip()
+                re.sub(r"\s*[（(【\[《第].*$", "", re.sub(r"\s*(?:作\s*者|原\s*作)\s*[：:].*$", "", e.subject)).strip()
                 for e in entries
             ]
             stripped_titles = [t for t in stripped_titles if len(t) >= 4]
@@ -7061,7 +7325,7 @@ def infer_cool18_search_metadata(
                     if a != b:
                         break
                     prefix_chars.append(a)
-                prefix = "".join(prefix_chars).strip(" ：:·—-【】()（）")
+                prefix = "".join(prefix_chars).strip(" ：:·—-【】()（）《》")
                 if len(prefix) >= 4:
                     chosen_title = prefix
 
@@ -7079,11 +7343,13 @@ def infer_cool18_search_metadata(
         _, entry_key, _ = _cool18_work_identity(entry.subject)
         if chosen_key and entry_key and (entry_key in chosen_key or chosen_key in entry_key):
             preferred_author_counts[author] += 1
-    chosen_author = (
-        preferred_author_counts.most_common(1)[0][0]
-        if preferred_author_counts
-        else (author_counts.most_common(1)[0][0] if author_counts else "")
-    )
+    active_author_counts = preferred_author_counts or author_counts
+    if active_author_counts:
+        top_author, top_count = active_author_counts.most_common(1)[0]
+        total_authored = sum(active_author_counts.values())
+        chosen_author = top_author if (len(active_author_counts) == 1 or top_count >= total_authored * 0.7) else ""
+    else:
+        chosen_author = ""
     return BookMetadata(
         title=chosen_title,
         author=chosen_author,
@@ -7093,7 +7359,7 @@ def infer_cool18_search_metadata(
 
 
 def format_cool18_search_entry_label(entry: Cool18SearchEntry) -> str:
-    badge_parts = [part for part in (entry.board, entry.posted_at) if part]
+    badge_parts = [part for part in (entry.board, entry.poster, entry.posted_at) if part]
     if badge_parts:
         return f"{entry.subject} [{' · '.join(badge_parts)}]"
     return entry.subject
@@ -7107,8 +7373,8 @@ def read_cool18_search_directory(
     title: str | None = None,
     pattern: str | None = None,
 ) -> tuple[BookMetadata, list[Link]]:
-    """Parse, paginate, deduplicate, and sort Cool18 search.php candidates."""
-    parser = Cool18SearchParser(url)
+    """Parse, paginate, deduplicate, and sort Cool18 search.php and threadsearch candidates."""
+    parser = _make_cool18_search_parser(url)
     parser.feed(first_html)
     entries: list[Cool18SearchEntry] = []
     seen_keys: set[object] = set()
@@ -7126,18 +7392,26 @@ def read_cool18_search_directory(
                 subject=entry.subject,
                 posted_at=entry.posted_at,
                 order=len(entries),
+                poster=entry.poster,
             ))
             added += 1
         return added
 
     add_entries(parser.entries)
-    start_page = parser.current_page or 1
-    total_pages = parser.total_pages or start_page
-    end_page = min(total_pages, start_page + COOL18_SEARCH_MAX_PAGES - 1)
+    start_page = parser.current_page or _cool18_url_page_number(url) or 1
+    known_total_pages = parser.total_pages
+    if known_total_pages is not None:
+        end_page = min(known_total_pages, start_page + COOL18_SEARCH_MAX_PAGES - 1)
+    elif entries and (parser.next_url or is_cool18_threadsearch_url(url)):
+        end_page = start_page + COOL18_SEARCH_MAX_PAGES - 1
+    else:
+        end_page = start_page
+    fetched_end_page = start_page
+    last_added = len(entries)
     visited_pages = {canonical_url(url)}
     current_parser = parser
     base_parts = urlsplit(url)
-    base_query = [(k, v) for k, v in parse_qsl(base_parts.query, keep_blank_values=True) if k != "p"]
+    base_query = [(k, v) for k, v in parse_qsl(base_parts.query, keep_blank_values=True) if k.lower() != "p"]
 
     for page_num in range(start_page + 1, end_page + 1):
         next_url = current_parser.page_urls.get(page_num)
@@ -7156,10 +7430,26 @@ def read_cool18_search_directory(
             raise
         except RuntimeError:
             break
-        current_parser = Cool18SearchParser(next_url)
+        current_parser = _make_cool18_search_parser(next_url)
         current_parser.feed(page_html)
-        if not add_entries(current_parser.entries):
+        added = add_entries(current_parser.entries)
+        if not added:
+            last_added = 0
             break
+        last_added = added
+        fetched_end_page = page_num
+
+    hit_page_limit = (
+        (known_total_pages is not None and known_total_pages > end_page)
+        or (
+            known_total_pages is None
+            and fetched_end_page == end_page
+            and fetched_end_page > start_page
+            and last_added > 0
+            and bool(current_parser.next_url)
+        )
+    )
+    page_summary = (start_page, fetched_end_page, known_total_pages, hit_page_limit)
 
     if pattern:
         custom = re.compile(pattern, re.I)
@@ -7177,6 +7467,7 @@ def read_cool18_search_directory(
             order=index,
             kind="search",
             source_title=entry.subject,
+            page_summary=page_summary,
         )
         for index, entry in enumerate(ordered)
     ]
@@ -7371,6 +7662,19 @@ def main(selected=None) -> int:
     if not links:
         hint = "--chapter-link-pattern '正则'" if not args.chapter_link_pattern else "请检查你提供的正则"
         raise RuntimeError(f"页面正文及跟帖区都没有识别到章节链接。可使用 {hint} 指定匹配条件。")
+    is_search_source = is_cool18_search_url(args.url)
+    if is_search_source and selected is not None:
+        selected_entries = [
+            Cool18SearchEntry(
+                url=item.url,
+                board="",
+                subject=item.source_title or item.text,
+                posted_at="",
+                order=idx,
+            )
+            for idx, item in enumerate(links)
+        ]
+        metadata = infer_cool18_search_metadata(selected_entries, args.url, args.title)
     if reply_links:
         print(f"跟帖区识别到 {len(reply_links)} 个作者发布的有效后续正文，已排除其他回复。")
     print(f"识别到 {len(links)} 个正文网页（每页可能包含多章），书名：{metadata.title}")
@@ -7382,7 +7686,6 @@ def main(selected=None) -> int:
     )
     cleanup_candidate_map: dict[str, CleanupCandidate] = {}
     reply_urls = {link.url for link in reply_links}
-    is_search_source = is_cool18_search_url(args.url)
     excluded_search_keys: set[object] = {
         cool18_thread_key(item.url) or canonical_url(item.url)
         for item in all_directory_links
@@ -7424,7 +7727,7 @@ def main(selected=None) -> int:
                         reply_urls.add(extra.url)
                         new_replies.append(extra)
                     if new_replies:
-                        queue[position:position] = new_replies
+                        queue[position:position] = sort_links(new_replies)
             cleaned_page = analyze_clean_text(
                 page.readable_text,
                 preserve_cleanup_markers=True,
