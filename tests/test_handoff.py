@@ -57,8 +57,10 @@ class HandoffTests(unittest.TestCase):
                 jobs.save(dict(job, project_id=pid))
                 adopted = studio.collect(pid, workspace['revision'], jobs, job_id, 1)
                 self.assertEqual(adopted['appended'], 2)
-                self.assertEqual(len(adopted['tree']), 2)
-                first = adopted['tree'][0]['id']
+                self.assertEqual(len(adopted['tree']), 3)
+                self.assertEqual(adopted['tree'][0]['title'], '书籍信息')
+                self.assertEqual(adopted['tree'][0].get('role'), 'info')
+                first = adopted['tree'][1]['id']
                 edited = studio.edit(pid, adopted['revision'], [dict(op='paragraphs', id=first,
                                      changes=[dict(line=1, text='An edited synthetic passage.')])])
                 again = studio.collect(pid, edited['revision'], jobs, job_id, 1)

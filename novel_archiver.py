@@ -258,6 +258,7 @@ TOC_PAREN_SUBSECTION_RE = re.compile(
 REVIEW_BOOK_RE = re.compile(r"^<<<书名：(?P<title>.+?)>>>\s*$")
 REVIEW_AUTHOR_RE = re.compile(r"^<<<作者：(?P<author>.*?)>>>\s*$")
 REVIEW_SOURCE_RE = re.compile(r"^<<<来源网址：(?P<source>.*?)>>>\s*$")
+REVIEW_STATUS_RE = re.compile(r"^<<<完结状态：(?P<status>.*?)>>>\s*$")
 REVIEW_DESCRIPTION_START = "<<<简介开始>>>"
 REVIEW_DESCRIPTION_END = "<<<简介结束>>>"
 MANUAL_LINK_SECTION_START = "# ---------- 错误/遗漏网页链接校对 ----------"
@@ -401,6 +402,138 @@ class BookMetadata:
     author: str = ""
     description: str = ""
     source_url: str = ""
+    status: str = ""
+
+
+COMPLETION_STATUS_LABELS = {
+    "completed": "已完结",
+    "ongoing": "连载中",
+    "unknown": "未知",
+}
+_COMPLETED_MARKER_RE = re.compile(
+    r"(?:[（(\[【][^）)\]】]*?(?:\s|\d|^)(?:已?完结|全文完|全本|完本|大结局|完|全|终)\s*[）)\]】]"
+    r"|(?:^|[\s·|｜\-—/])(?:已?完结|全文完|全本|完本|大结局|完)\s*$)"
+)
+_ONGOING_MARKER_RE = re.compile(
+    r"(?:[（(\[【][^）)\]】]*?(?:\s|\d|^)(?:连载中?|更新中|未完待续|待续|未完)\s*[）)\]】]"
+    r"|(?:^|[\s·|｜\-—/])(?:连载中?|更新中|未完待续|待续|未完)\s*$)"
+)
+_STATUS_HEADER_RE = re.compile(
+    r"^(?:状态|连载状态|进度|完结状态)\s*[：:]\s*(?P<value>\S.{0,40})$"
+)
+_COMPLETED_TAIL_RE = re.compile(
+    r"^[（(\[【]?\s*(?:全文完|已?完结|全本|完本|大结局|剧终|本书完)\s*[）)\]】]?[。！!]*$"
+)
+_ONGOING_TAIL_RE = re.compile(
+    r"^[（(\[【]?\s*(?:未完待续|待续|未完|连载中?|下回分解)\s*[）)\]】]?[。！!…]*$"
+)
+
+
+def safe_external_url(url: str) -> str:
+    """Return a clean http(s) URL, or an empty string if unsafe/invalid."""
+    if not isinstance(url, str):
+        return ""
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return cleaned
+
+
+def normalize_completion_status(value: str) -> str:
+    """Normalize user or scraped completion status to completed/ongoing/unknown."""
+    if not isinstance(value, str):
+        return "unknown"
+    cleaned = re.sub(r"\s+", "", value).lower()
+    if cleaned in {"completed", "已完结", "完结", "全本", "全文完", "完本", "大结局", "完"}:
+        return "completed"
+    if cleaned in {"ongoing", "连载中", "连载", "未完", "待续", "未完待续", "更新中"}:
+        return "ongoing"
+    return "unknown"
+
+
+def completion_status_label(status: str) -> str:
+    return COMPLETION_STATUS_LABELS[normalize_completion_status(status)]
+
+
+def infer_completion_status(
+    raw_title: str = "",
+    metadata_text: str = "",
+    links: Iterable[object] = (),
+    chapters: Iterable[tuple[str, str]] = (),
+    page_titles: Iterable[str] = (),
+) -> str:
+    """Detect completion status from titles, headers, links, and chapter endings."""
+    link_labels: list[str] = []
+    for item in links:
+        if isinstance(item, str):
+            link_labels.append(item)
+        else:
+            for attr in ("source_title", "text", "subject"):
+                val = getattr(item, attr, "")
+                if isinstance(val, str) and val.strip():
+                    link_labels.append(val)
+
+    # Latest installment (links / downloaded page titles / final chapter) wins over opening preamble.
+    installment_status = "unknown"
+    for label in [*reversed(link_labels), *reversed(list(page_titles))]:
+        text = str(label or "").strip()
+        if not text:
+            continue
+        if _COMPLETED_MARKER_RE.search(text):
+            return "completed"
+        if installment_status == "unknown" and _ONGOING_MARKER_RE.search(text):
+            installment_status = "ongoing"
+
+    chapter_list = list(chapters)
+    for title, body in reversed(chapter_list):
+        if _COMPLETED_MARKER_RE.search(title):
+            return "completed"
+        if installment_status == "unknown" and _ONGOING_MARKER_RE.search(title):
+            installment_status = "ongoing"
+        tail_lines = [line.strip() for line in body.splitlines() if line.strip()][-8:]
+        for line in reversed(tail_lines):
+            if _COMPLETED_TAIL_RE.fullmatch(line):
+                return "completed"
+            if installment_status == "unknown" and _ONGOING_TAIL_RE.fullmatch(line):
+                installment_status = "ongoing"
+        break
+
+    header_status = "unknown"
+    lines = metadata_text.splitlines()
+    for raw_line in lines[:40]:
+        line = raw_line.strip()
+        header = _STATUS_HEADER_RE.match(line)
+        if header:
+            normalized = normalize_completion_status(header.group("value"))
+            if normalized != "unknown":
+                header_status = normalized
+                break
+        if _COMPLETED_TAIL_RE.fullmatch(line):
+            return "completed"
+        if header_status == "unknown" and _ONGOING_TAIL_RE.fullmatch(line):
+            header_status = "ongoing"
+    if header_status != "unknown":
+        return header_status
+
+    if installment_status != "unknown":
+        return installment_status
+
+    title_text = str(raw_title or "").strip()
+    if title_text:
+        if _COMPLETED_MARKER_RE.search(title_text):
+            return "completed"
+        if _ONGOING_MARKER_RE.search(title_text):
+            return "ongoing"
+
+    for raw_line in reversed([ln.strip() for ln in lines if ln.strip()][-8:]):
+        if _COMPLETED_TAIL_RE.fullmatch(raw_line):
+            return "completed"
+        if _ONGOING_TAIL_RE.fullmatch(raw_line):
+            return "ongoing"
+    return "unknown"
 
 
 @dataclass
@@ -1954,17 +2087,19 @@ def extract_book_metadata(
         if author:
             site_author = html.unescape(author[1]).strip()
     metadata_source = raw_text or cleaned_text
+    resolved_title = re.sub(
+        r"\s+",
+        " ",
+        title_override.strip()
+        if title_override
+        else site_title or preferred_book_title(raw_title, metadata_source),
+    ).strip()
     return BookMetadata(
-        title=re.sub(
-            r"\s+",
-            " ",
-            title_override.strip()
-            if title_override
-            else site_title or preferred_book_title(raw_title, metadata_source),
-        ).strip(),
+        title=resolved_title,
         author=site_author or extract_book_author(raw_title, metadata_source),
         description=extract_book_description(cleaned_text),
-        source_url=source_url.strip(),
+        source_url=safe_external_url(source_url) or source_url.strip(),
+        status=infer_completion_status(raw_title or resolved_title, metadata_source),
     )
 
 
@@ -4227,15 +4362,22 @@ def epub_xhtml(title: str, body: str) -> str:
 </body></html>'''
 
 
-def book_info_xhtml(metadata: BookMetadata) -> str:
-    title = html.escape(metadata.title)
-    if metadata.source_url:
-        linked_title = (
-            f'<a href="{html.escape(metadata.source_url, quote=True)}">《{title}》</a>'
-        )
+def book_info_xhtml(metadata: BookMetadata, chapter_count: int | None = None) -> str:
+    title = html.escape(metadata.title or "未命名")
+    author = html.escape((metadata.author or "").strip() or "未知")
+    safe_url = safe_external_url(metadata.source_url)
+    if safe_url:
+        escaped_url = html.escape(safe_url, quote=True)
+        source_value = f'<a href="{escaped_url}">{escaped_url}</a>'
     else:
-        linked_title = f"《{title}》"
-    author = html.escape(metadata.author or "未署名")
+        source_value = '<span class="book-meta-muted">未提供</span>'
+    status_label = html.escape(completion_status_label(metadata.status))
+    count_row = (
+        '<p class="book-meta-item book-chapters"><span class="book-meta-label">总计章节：</span>'
+        f'<span class="book-meta-value">总计 {int(chapter_count)} 章</span></p>'
+        if chapter_count is not None
+        else ""
+    )
     description = ""
     if metadata.description:
         paragraphs = "\n".join(
@@ -4245,15 +4387,7 @@ def book_info_xhtml(metadata: BookMetadata) -> str:
             for line in metadata.description.splitlines()
             if line.strip()
         )
-        description = f"<h2>简介</h2>{paragraphs}"
-    source = ""
-    if metadata.source_url:
-        escaped_url = html.escape(metadata.source_url, quote=True)
-        source = (
-            '<p class="book-source" style="margin:2.5em 0 0;text-indent:0;'
-            'font-size:0.85em;color:#666;overflow-wrap:anywhere;">来源：'
-            f'<a href="{escaped_url}">{escaped_url}</a></p>'
-        )
+        description = f'<h2 class="book-intro-title">简介</h2>{paragraphs}'
     return f'''<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN" lang="zh-CN">
@@ -4262,10 +4396,11 @@ def book_info_xhtml(metadata: BookMetadata) -> str:
 <style type="text/css">{EPUB_CSS}</style></head>
 <body epub:type="frontmatter" xmlns:epub="http://www.idpf.org/2007/ops"
  style="margin:0 8%;font-family:serif;font-size:1em;line-height:1.8;">
-<section epub:type="titlepage"><h1 class="book-title"
- style="margin:3.5em 0 1.8em;text-align:center;font-size:1.7em;">{linked_title}</h1>
-<p class="book-author" style="margin:0 0 2.5em;text-align:center;text-indent:0;">
-作者：{author}</p>{description}{source}</section></body></html>'''
+<section epub:type="titlepage" class="studio-titlepage"><h1 class="book-title"
+ style="margin:2.4em 0 1.2em;text-align:center;font-size:1.65em;">《{title}》</h1>
+<div class="book-meta-card"><p class="book-meta-item book-meta-title"><span class="book-meta-label">原文标题：</span><span class="book-meta-value">{title}</span></p>
+<p class="book-meta-item book-author"><span class="book-meta-label">原文作者：</span><span class="book-meta-value">{author}</span></p>
+<p class="book-meta-item book-source"><span class="book-meta-label">原文链接：</span>{source_value}</p>{count_row}<p class="book-meta-item book-status"><span class="book-meta-label">是否完结：</span><span class="book-meta-value">{status_label}</span></p></div>{description}</section></body></html>'''
 
 
 EPUB_CSS = """@charset "UTF-8";
@@ -4311,6 +4446,38 @@ p {
   line-height: 1.8;
   orphans: 2;
   widows: 2;
+}
+.studio-titlepage .book-title {
+  page-break-before: auto;
+  break-before: auto;
+  margin: 2em 0 1.2em;
+}
+.book-meta-card {
+  margin: 1.2em 0 2em;
+  padding: 1em 1.25em;
+  border: 1px solid #e6e5e2;
+  border-radius: 8px;
+  background: #fafaf9;
+}
+.book-meta-item {
+  margin: 0.45em 0;
+  text-indent: 0 !important;
+  text-align: left !important;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.book-meta-label {
+  color: #6b6b66;
+  font-weight: 600;
+}
+.book-meta-muted {
+  color: #8a8a85;
+}
+.book-source a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
 }
 nav {
   line-height: 1.7;
@@ -4378,9 +4545,14 @@ def write_txt(
                 paragraphs.append("\u3000\u3000" + line.lstrip(" \u3000"))
         chapter_blocks.append("\n\n".join(headings + paragraphs))
         previous_path = hierarchy_path
-    information = [f"《{metadata.title}》", f"作者：{metadata.author or '未署名'}"]
-    if metadata.source_url:
-        information.append(f"来源：{metadata.source_url}")
+    information = [
+        f"《{metadata.title}》",
+        f"原文标题：{metadata.title}",
+        f"原文作者：{(metadata.author or '').strip() or '未知'}",
+        f"原文链接：{safe_external_url(metadata.source_url) or '未提供'}",
+        f"总计章节：总计 {len(chapters)} 章",
+        f"是否完结：{completion_status_label(metadata.status)}",
+    ]
     if metadata.description:
         description = "\n\n".join(
             "　　" + line.lstrip(" \u3000")
@@ -4579,7 +4751,7 @@ def write_epub(
     ]
     spine: list[str] = ['<itemref idref="book-info"/>']
     files: list[tuple[str, str]] = [
-        ("OEBPS/book-info.xhtml", book_info_xhtml(metadata))
+        ("OEBPS/book-info.xhtml", book_info_xhtml(metadata, chapter_count=len(chapters)))
     ]
     if not include_info:
         manifest.pop()
@@ -4615,9 +4787,10 @@ def write_epub(
         if metadata.author
         else ""
     )
+    safe_url = safe_external_url(metadata.source_url)
     source = (
-        f"<dc:source>{html.escape(metadata.source_url)}</dc:source>"
-        if metadata.source_url
+        f"<dc:source>{html.escape(safe_url)}</dc:source>"
+        if safe_url
         else ""
     )
     description = (
@@ -4625,9 +4798,15 @@ def write_epub(
         if metadata.description
         else ""
     )
+    normalized_status = normalize_completion_status(metadata.status)
+    status_meta = (
+        f'<meta name="studio:status" content="{html.escape(normalized_status, quote=True)}"/>'
+        if normalized_status != "unknown"
+        else ""
+    )
     opf = f'''<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
-<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">{identifier}</dc:identifier><dc:title>{html.escape(metadata.title)}</dc:title>{creator}<dc:language>zh</dc:language>{source}{description}</metadata>
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">{identifier}</dc:identifier><dc:title>{html.escape(metadata.title)}</dc:title>{creator}<dc:language>zh</dc:language>{source}{description}{status_meta}</metadata>
 <manifest>{''.join(manifest)}</manifest><spine toc="ncx">{''.join(spine)}</spine></package>'''
     if isinstance(path, Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4668,6 +4847,7 @@ def write_chapter_source_cache(
             "author": metadata.author,
             "description": metadata.description,
             "source_url": metadata.source_url,
+            "status": normalize_completion_status(metadata.status),
         },
         "chapters": [
             {"title": title, "body": body}
@@ -4716,6 +4896,7 @@ def read_chapter_source_cache(
             author=str(raw_metadata.get("author", "")).strip(),
             description=str(raw_metadata.get("description", "")).strip(),
             source_url=str(raw_metadata.get("source_url", "")).strip(),
+            status=normalize_completion_status(str(raw_metadata.get("status", ""))),
         )
     else:
         metadata = BookMetadata(title=str(payload.get("book_title", "")).strip())
@@ -5182,6 +5363,7 @@ def write_chapter_plan(
         f"<<<书名：{metadata.title}>>>",
         f"<<<作者：{metadata.author}>>>",
         f"<<<来源网址：{metadata.source_url}>>>",
+        f"<<<完结状态：{completion_status_label(metadata.status)}>>>",
         REVIEW_DESCRIPTION_START,
         metadata.description,
         REVIEW_DESCRIPTION_END,
@@ -5226,6 +5408,7 @@ def read_chapter_plan(
     book_title = ""
     author = ""
     source_url = ""
+    status = "unknown"
     description_lines: list[str] = []
     reading_description = False
     cache_name = ""
@@ -5256,6 +5439,10 @@ def read_chapter_plan(
         source_match = REVIEW_SOURCE_RE.fullmatch(stripped)
         if source_match:
             source_url = source_match.group("source").strip()
+            continue
+        status_match = REVIEW_STATUS_RE.fullmatch(stripped)
+        if status_match:
+            status = normalize_completion_status(status_match.group("status"))
             continue
         cache_match = REVIEW_CACHE_RE.fullmatch(stripped)
         if cache_match:
@@ -5316,6 +5503,7 @@ def read_chapter_plan(
             author=author,
             description="\n".join(description_lines).strip(),
             source_url=source_url,
+            status=status,
         ),
         cache_name,
         requests,
@@ -7354,7 +7542,8 @@ def infer_cool18_search_metadata(
         title=chosen_title,
         author=chosen_author,
         description="",
-        source_url=source_url.strip(),
+        source_url=safe_external_url(source_url) or source_url.strip(),
+        status=infer_completion_status(chosen_title, "", links=entries),
     )
 
 
@@ -7528,6 +7717,9 @@ def read_directory(url, timeout, retries, title=None, pattern=None, external=Fal
             links.append(Link(url, index.title, -1, "base", post_body=body))
     if not classical_catalog(url):
         links = sort_links(links)
+    inferred_status = infer_completion_status(metadata.title, raw_readable, links=links)
+    if normalize_completion_status(metadata.status) == "unknown" or inferred_status == "completed":
+        metadata.status = inferred_status
     return index_html, metadata, links, reply_links
 
 
@@ -7582,6 +7774,11 @@ def main(selected=None) -> int:
             author=plan_metadata.author or cached_metadata.author,
             description=plan_metadata.description or cached_metadata.description,
             source_url=plan_metadata.source_url or cached_metadata.source_url,
+            status=(
+                plan_metadata.status
+                if normalize_completion_status(plan_metadata.status) != "unknown"
+                else cached_metadata.status
+            ),
         )
         (
             source_chapters,
@@ -7956,6 +8153,15 @@ def main(selected=None) -> int:
     ]
     review_reports.extend(chapter_gap_reports(chapters))
     review_reports = list(dict.fromkeys(review_reports))
+    inferred_status = infer_completion_status(
+        metadata.title,
+        "",
+        links=queue,
+        chapters=chapters,
+        page_titles=(page.page_title for page in downloaded_pages),
+    )
+    if normalize_completion_status(metadata.status) == "unknown" or inferred_status == "completed":
+        metadata.status = inferred_status
 
     approved = review_before_export(
         destination,

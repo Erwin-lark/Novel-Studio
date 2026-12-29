@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from books import (BUILTIN_TEMPLATE_NAME, BookError, Renderer, atomic_json, builtin_template_epub,
-                   checked_zip, effective_segments, import_source, node, parse_xml, safe_path, text_of, uid, walk)
+                   checked_zip, completion_status_label, effective_segments, import_source, is_info_node, node,
+                   normalize_completion_status, parse_xml, safe_external_url, safe_path, text_of, uid, walk)
 
 
 def now():
@@ -25,7 +26,9 @@ def now():
 
 def new_state(title="未命名作品"):
     return {"schema": 1, "id": str(uuid.uuid4()), "revision": 0, "confirmed_revision": None,
-            "created": now(), "updated": now(), "metadata": {"title": title, "author": "", "description": "", "language": "zh-CN"},
+            "created": now(), "updated": now(),
+            "metadata": {"title": title, "author": "", "description": "", "language": "zh-CN",
+                         "source_url": "", "status": "unknown"},
             "template": None, "sources": [], "tree": [], "cover": {"kind": "none"},
             "style": {"indent": None, "line_height": None, "paragraph_gap": None, "heading_align": "template", "use_fonts": True}}
 
@@ -153,6 +156,10 @@ class Projects:
                     values['language'] = info['language']
                 if info.get('description'):
                     values['description'] = info['description'].replace('\r', '')
+                if safe_external_url(info.get('source_url', '')):
+                    values['source_url'] = safe_external_url(info['source_url'])
+                if normalize_completion_status(info.get('status', '')) != 'unknown':
+                    values['status'] = normalize_completion_status(info['status'])
                 if source["author"]:
                     values["author"] = source["author"]
                 operations = [{"op": "metadata", "values": values}]
@@ -188,7 +195,7 @@ class Projects:
                         continue
                     result.append({"id": s["id"], "title": display_title(s), "updated": s["updated"], "revision": s["revision"],
                                    "author": s["metadata"]["author"], "cover": s["cover"]["kind"] != "none",
-                                   "chapters": sum(bool(n["segments"]) for n, ok in walk(s["tree"]) if ok)})
+                                   "chapters": sum(bool(n["segments"]) and not is_info_node(n) for n, ok in walk(s["tree"]) if ok)})
                 except (ValueError, KeyError, OSError):
                     continue
             return sorted(result, key=lambda s: s["updated"], reverse=True)
@@ -235,6 +242,8 @@ class Projects:
 
     def view(self, doc):
         state = copy.deepcopy(doc["state"])
+        state["metadata"].setdefault("source_url", "")
+        state["metadata"]["status"] = normalize_completion_status(state["metadata"].get("status", ""))
         state["change_token"] = self.change_token(state["id"])
         state["can_undo"], state["can_redo"] = bool(doc["undo"]), bool(doc["redo"])
         state["events"] = doc["events"][-30:]
@@ -452,14 +461,26 @@ class Projects:
         elif kind == "metadata":
             values = op.get("values", {})
             for key, value in values.items():
-                if key not in {"title", "author", "description", "language"} or not isinstance(value, str):
+                if key not in {"title", "author", "description", "language", "source_url", "status"} or not isinstance(value, str):
                     raise BookError("无效的书籍信息字段。")
-                if len(value) > (15000 if key == "description" else 500) or any(ord(c) < 32 and c not in "\n\t" for c in value):
+                limit = 15000 if key == "description" else 2000 if key == "source_url" else 500
+                if len(value) > limit or any(ord(c) < 32 and c not in "\n\t" for c in value):
                     raise BookError("书籍信息过长或包含无效字符。")
                 if key == "title":
                     value = title_value(value)
-                if key == "language" and not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", value):
+                elif key == "language" and not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", value):
                     raise BookError("语言格式应为 zh-CN、en 等。")
+                elif key == "source_url":
+                    cleaned = value.strip()
+                    if cleaned:
+                        safe = safe_external_url(cleaned)
+                        if not safe:
+                            raise BookError("原文链接仅支持 http:// 或 https:// 公开网址。")
+                        value = safe
+                    else:
+                        value = ""
+                elif key == "status":
+                    value = normalize_completion_status(value)
                 state["metadata"][key] = value
         elif kind == "style":
             for key, value in op.get("values", {}).items():
@@ -611,7 +632,7 @@ class Projects:
                     errors.append(str(exc))
             result = {"revision": state["revision"], "sources": per_source, "warnings": sorted(set(warnings)), "errors": sorted(set(errors)),
                       "duplicates": duplicate_groups, "excluded": [{"id": n["id"], "title": n["title"]} for n, _ in nodes if not n["included"]],
-                      "chapters": sum(bool(n["segments"]) for n, ok in nodes if ok), "chars": sum(s["chars"] for s in per_source), "images": sum(s["images"] for s in per_source)}
+                      "chapters": renderer.chapter_count, "chars": sum(s["chars"] for s in per_source), "images": sum(s["images"] for s in per_source)}
             self.report_cache[project_id] = copy.deepcopy(result)
             return result
 
@@ -774,6 +795,8 @@ class Projects:
                             or not re.fullmatch(r"covers/[a-f0-9]{16}\.(png|jpg)", cover.get('path', ''))):
                         raise BookError("无效封面路径。")
                 self.validate(state)
+                state["metadata"].setdefault("source_url", "")
+                state["metadata"].setdefault("status", "unknown")
                 self.apply_op(state, {"op": "metadata", "values": state["metadata"].copy()})
                 self.apply_op(state, {"op": "style", "values": state["style"].copy()})
                 doc = {"state": state, "undo": [], "redo": [], "events": []}
@@ -792,8 +815,23 @@ class Projects:
                 raise BookError('章节不存在。')
             view = Renderer(self.directory(project_id), state)
             rows = editing.rows(view, found[2])
-            return {'id': node_id, 'revision': state['revision'], 'title': found[2]['title'],
-                    'rows': rows, 'text': '\n'.join(row['text'] for row in rows)}
+            payload = {'id': node_id, 'revision': state['revision'], 'title': found[2]['title'],
+                       'rows': rows, 'text': '\n'.join(row['text'] for row in rows)}
+            if is_info_node(found[2], view.segments):
+                meta = state['metadata']
+                status_val = normalize_completion_status(meta.get('status', ''))
+                payload['is_info'] = True
+                payload['info'] = {
+                    'title': str(meta.get('title') or '').strip(),
+                    'author': str(meta.get('author') or '').strip() or '未知',
+                    'raw_author': str(meta.get('author') or '').strip(),
+                    'source_url': safe_external_url(meta.get('source_url', '')),
+                    'chapter_count': view.chapter_count,
+                    'status': status_val,
+                    'status_label': completion_status_label(status_val),
+                    'description': str(meta.get('description') or '').strip(),
+                }
+            return payload
 
     def export_text(self, project_id, revision):
         with self.lock:
@@ -995,22 +1033,50 @@ class Projects:
                 template = import_source(builtin_template_epub(), BUILTIN_TEMPLATE_NAME, self.directory(project_id))
                 state['template'] = dict(source_id=template['id'], sample_id=template['default_sample'], include_content=False)
             data = io.BytesIO()
-            metadata = jobs.core.BookMetadata(**result['metadata'])
-            metadata.source_url = ''
-            jobs.core.write_epub(data, metadata, chapters, include_info=False)
+            raw_meta = result.get('metadata', {})
+            metadata = jobs.core.BookMetadata(
+                title=str(raw_meta.get('title', '')).strip() or '未命名作品',
+                author=str(raw_meta.get('author', '')).strip(),
+                description=str(raw_meta.get('description', '')).strip(),
+                source_url=safe_external_url(str(raw_meta.get('source_url') or job.get('url') or '')),
+                status=normalize_completion_status(str(raw_meta.get('status', ''))),
+            )
+            is_new_book = not state['sources']
+            has_info = any(is_info_node(n) for n, _ in walk(state['tree']))
+            include_info = is_new_book and not has_info
+            jobs.core.write_epub(data, metadata, chapters, include_info=include_info)
             source = import_source(data.getvalue(), metadata.title + '.epub', self.directory(project_id))
-            # Generated EPUBs have one original segment per spine item. The source is
-            # referenced only by a successful commit, including across undo and redo.
+            # Generated EPUBs have one original segment per spine item. Skip the info
+            # page so cleanup records stay aligned to actual chapters.
             removed = jobs.removed_text(path.parent, result)
-            records = {cid: removed[index] for cid, index in zip(source['segments'], adopted)}
+            chapter_segments = [
+                cid for cid, seg in source['segments'].items()
+                if not seg.get('is_info') and not seg.get('path', '').endswith('book-info.xhtml')
+            ]
+            records = {cid: removed[index] for cid, index in zip(chapter_segments, adopted)}
             atomic_json(self.directory(project_id) / 'cleanup' / (source['id'] + '.json'), records)
-            if not state['sources']:
-                self.apply_op(state, dict(op='metadata', values={k: v for k, v in vars(metadata).items()
-                              if k in ('title', 'author', 'description') and v and not state['metadata'].get(k)}))
+            if is_new_book:
+                updates = {}
+                for key in ('title', 'author', 'description', 'source_url'):
+                    val = getattr(metadata, key, '')
+                    if val and not state['metadata'].get(key):
+                        updates[key] = val
+                if metadata.status != 'unknown' and normalize_completion_status(state['metadata'].get('status', '')) == 'unknown':
+                    updates['status'] = metadata.status
+                if updates:
+                    self.apply_op(state, dict(op='metadata', values=updates))
                 if state['metadata']['title'] == '未命名作品':
                     state['metadata']['title'] = title_value(metadata.title)
                 state['tree'] = source['tree'][0]['children']
             else:
+                updates = {}
+                if metadata.source_url and not state['metadata'].get('source_url'):
+                    updates['source_url'] = metadata.source_url
+                current_status = normalize_completion_status(state['metadata'].get('status', ''))
+                if metadata.status != 'unknown' and (current_status == 'unknown' or (current_status == 'ongoing' and metadata.status == 'completed')):
+                    updates['status'] = metadata.status
+                if updates:
+                    self.apply_op(state, dict(op='metadata', values=updates))
                 state['tree'].extend(source['tree'])
             state['sources'].append(summary(source))
             return dict(self.commit(doc, state, '采集网页 · ' + metadata.title), appended=len(chapters))

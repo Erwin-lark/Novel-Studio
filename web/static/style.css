@@ -945,6 +945,104 @@ article {
 #page p.marked {
   background: var(--tint);
 }
+#page .infoPage {
+  font-family: system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
+}
+#page .infoPage h1 {
+  text-align: left;
+  font: 700 28px/1.4 system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
+  letter-spacing: 0;
+  margin: 0 0 10px;
+}
+#page .infoBookTitle {
+  font: 650 20px/1.5 var(--serif);
+  color: var(--ink);
+  margin: 0 0 18px;
+  overflow-wrap: anywhere;
+}
+#page .infoCard {
+  margin: 0 0 16px;
+  padding: 4px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fafaf9;
+}
+#page .infoRow {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+#page .infoRow:last-child {
+  border-bottom: 0;
+}
+#page .infoLabel {
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 560;
+}
+#page .infoValue {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#page .infoLink {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+#page .infoMuted {
+  color: var(--dim);
+}
+#page .infoStatusSelect {
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 13px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  color: var(--ink);
+  width: auto;
+}
+#page .infoActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 18px;
+}
+#page .infoIntro {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+#page .infoIntro h2 {
+  font-size: 16px;
+  margin: 0 0 10px;
+}
+#page .infoIntro p {
+  font: 17px/1.9 var(--serif);
+  text-indent: 2em;
+  margin: 0.5em 0;
+  min-height: 0;
+}
+.infoReadonlyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 13px;
+}
+.infoReadonlyRow span {
+  color: var(--dim);
+}
 #page [data-marks~="bold"] { font-weight: bold; }
 #page [data-marks~="italic"] { font-style: italic; }
 #page [data-marks~="underline"] { text-decoration: underline; }

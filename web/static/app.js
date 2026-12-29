@@ -114,11 +114,24 @@ let pendingShelfDelete = [],
   pendingShelfRestore = [],
   deletedBooks = [];
 const folded = new Set(),
-  panelNames = { agent: "Agent", style: "排版", info: "书籍信息" };
+  panelNames = { agent: "Agent", style: "排版", info: "书籍信息" },
+  STATUS_LABELS = { completed: "已完结", ongoing: "连载中", unknown: "未知" };
 const project = (path) => "/projects/" + state.id + (path ? "/" + path : "");
 const nodeById = (id) => flattened.find((n) => n.id === id),
   node = () => nodeById(current);
-const chapters = () => flattened.filter((n) => n.enabled && n.segments.length);
+const isInfoNode = (n) => n?.role === "info";
+const chapters = () => flattened.filter((n) => n.enabled && n.segments.length && !isInfoNode(n));
+const navigable = () => flattened.filter((n) => n.enabled && n.segments.length);
+function safeExternalUrl(raw) {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.trim();
+  if (!cleaned || /[\s\u0000-\u001f\u007f]/.test(cleaned)) return "";
+  try {
+    const parsed = new URL(cleaned);
+    if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host) return cleaned;
+  } catch {}
+  return "";
+}
 const actionEl = (name, container = document) =>
   container.querySelector('[data-do="' + name + '"]');
 const pressed = (name, value) =>
@@ -738,8 +751,8 @@ async function open(next) {
   $("reference").value = "";
   reference(false);
   const inTab = bookmark(state.id);
-  const last = chapters().find(n => n.id === inTab) || chapters().find(n => n.id === state.bookmark);
-  await select(last?.id || chapters()[0]?.id || flattened[0]?.id);
+  const last = navigable().find(n => n.id === inTab) || navigable().find(n => n.id === state.bookmark);
+  await select(last?.id || navigable()[0]?.id || flattened[0]?.id);
   if (last && !state.bookmark) await rememberChapter();
   welcome();
   await loadSettings();
@@ -765,13 +778,17 @@ function locationBar() {
     included = chapters(),
     idx = included.indexOf(n);
   $("position").textContent =
-    idx >= 0
-      ? idx + 1 + " / " + included.length
-      : n?.segments.length
-        ? "已排除"
-        : n
-          ? "分卷"
-          : "";
+    isInfoNode(n)
+      ? n.enabled
+        ? "扉页"
+        : "已排除"
+      : idx >= 0
+        ? idx + 1 + " / " + included.length
+        : n?.segments.length
+          ? "已排除"
+          : n
+            ? "分卷"
+            : "";
   $("location").textContent =
     [nodeById(n?.parent)?.title, n?.title].filter(Boolean).join("  /  ") ||
     "尚未添加章节";
@@ -797,6 +814,57 @@ function locationBar() {
   $("scope").options[0].disabled = idx < 0;
   if (idx < 0) $("scope").value = "book";
   scopeText();
+}
+function renderInfoPage(n, data) {
+  const info = data.info || {
+    title: state.metadata.title || n.title,
+    author: (state.metadata.author || "").trim() || "未知",
+    source_url: safeExternalUrl(state.metadata.source_url || ""),
+    chapter_count: chapters().length,
+    status: state.metadata.status || "unknown",
+    status_label: STATUS_LABELS[state.metadata.status || "unknown"] || "未知",
+    description: state.metadata.description || "",
+  };
+  const linkUrl = safeExternalUrl(info.source_url);
+  const linkHtml = linkUrl
+    ? `<a class="infoLink" href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">${esc(linkUrl)}</a>`
+    : `<span class="infoMuted">未提供</span>`;
+  const statusOptions = [
+    ["completed", "已完结"],
+    ["ongoing", "连载中"],
+    ["unknown", "未知"],
+  ]
+    .map(([val, label]) => option(val, label, info.status))
+    .join("");
+  const intro = info.description
+    ? `<section class="infoIntro"><h2>简介</h2>${info.description
+        .split(/\r?\n/)
+        .filter((line) => line.trim())
+        .map((line) => `<p>${esc(line.trim())}</p>`)
+        .join("")}</section>`
+    : "";
+  $("page").innerHTML =
+    `<div class="infoPage"><h1>${esc(n.title)}</h1>` +
+    `<div class="infoBookTitle">《${esc(info.title)}》</div>` +
+    `<dl class="infoCard">` +
+    `<div class="infoRow"><dt class="infoLabel">原文标题</dt><dd class="infoValue">${esc(info.title)}</dd></div>` +
+    `<div class="infoRow"><dt class="infoLabel">原文作者</dt><dd class="infoValue">${esc(info.author || "未知")}</dd></div>` +
+    `<div class="infoRow"><dt class="infoLabel">原文链接</dt><dd class="infoValue">${linkHtml}</dd></div>` +
+    `<div class="infoRow"><dt class="infoLabel">总计章节</dt><dd class="infoValue">总计 ${info.chapter_count} 章</dd></div>` +
+    `<div class="infoRow"><dt class="infoLabel">是否完结</dt><dd class="infoValue infoStatusCell"><select id="infoInlineStatus" class="infoStatusSelect" aria-label="是否完结">${statusOptions}</select></dd></div>` +
+    `</dl>` +
+    `<div class="infoActions">${button("editBookInfo", "编辑书籍信息", "border")}</div>` +
+    `${intro}</div>`;
+  const selectEl = $("infoInlineStatus");
+  if (selectEl) {
+    selectEl.onchange = () => {
+      const nextStatus = selectEl.value;
+      perform(async () => {
+        await edit([{ op: "metadata", values: { status: nextStatus } }], "更新完结状态");
+        notify("完结状态已更新为「" + (STATUS_LABELS[nextStatus] || "未知") + "」");
+      });
+    };
+  }
 }
 async function select(id, keep = false) {
   manuscript.close();
@@ -836,29 +904,33 @@ async function select(id, keep = false) {
   if (preview)
     $("preview").src =
       base + "/api" + project("preview?node=" + id + "&r=" + state.revision);
-  const title = n.title.match(/^(第\s*[^\s章卷节回]+\s*[章卷节回])\s*(.+)$/);
-  $("page").innerHTML =
-    (title
-      ? `<h1><span>${esc(title[1])}</span>${esc(title[2])}</h1>`
-      : `<h1>${esc(n.title)}</h1>`) +
-    data.rows
-      .map((r, i) => {
-        if (!i && r.heading && (r.text.trim() === n.title || n.body_title))
-          return "";
-        return manuscript.paragraph(r, i);
-      })
-      .join("");
-  if (!data.rows.length)
-    $("page").insertAdjacentHTML(
-      "beforeend",
-      n.children.length
-        ? "<p>从目录选择章节。</p>"
-        : "<p>在预览中查看图片或原书版式。</p>",
-    );
+  if (data.is_info || isInfoNode(n)) {
+    renderInfoPage(n, data);
+  } else {
+    const title = n.title.match(/^(第\s*[^\s章卷节回]+\s*[章卷节回])\s*(.+)$/);
+    $("page").innerHTML =
+      (title
+        ? `<h1><span>${esc(title[1])}</span>${esc(title[2])}</h1>`
+        : `<h1>${esc(n.title)}</h1>`) +
+      data.rows
+        .map((r, i) => {
+          if (!i && r.heading && (r.text.trim() === n.title || n.body_title))
+            return "";
+          return manuscript.paragraph(r, i);
+        })
+        .join("");
+    if (!data.rows.length)
+      $("page").insertAdjacentHTML(
+        "beforeend",
+        n.children.length
+          ? "<p>从目录选择章节。</p>"
+          : "<p>在预览中查看图片或原书版式。</p>",
+      );
+  }
   $("words").textContent =
     data.text.replace(/\s/g, "").length.toLocaleString() +
     " 字 · " +
-    (preview ? "成书预览" : "正文编辑");
+    (preview ? "成书预览" : data.is_info || isInfoNode(n) ? "书籍信息" : "正文编辑");
   if (mode) showPanel(mode);
   $("paper").scrollTop = keep ? scroll : 0;
   if (!keep && !$("drawer").open && !$("modal").open)
@@ -910,9 +982,28 @@ function pending() {
   }
   if (draft && mode === "info") {
     const values = {};
-    for (const key of ["title", "author", "language", "description"]) {
-      const v = $(key === "title" ? "bookTitle" : key).value;
-      if (v !== state.metadata[key]) values[key] = v;
+    for (const [key, id] of [
+      ["title", "bookTitle"],
+      ["author", "author"],
+      ["source_url", "sourceUrl"],
+      ["status", "bookStatus"],
+      ["language", "language"],
+      ["description", "description"],
+    ]) {
+      const el = $(id);
+      if (!el) continue;
+      let v = el.value;
+      if (key === "source_url") {
+        v = v.trim();
+        if (v && !safeExternalUrl(v)) {
+          el.setAttribute("aria-invalid", "true");
+          el.focus();
+          throw Error("原文链接仅支持 http:// 或 https:// 公开网址。");
+        }
+        el.removeAttribute("aria-invalid");
+      }
+      if (v !== (state.metadata[key] ?? (key === "status" ? "unknown" : "")))
+        values[key] = v;
     }
     if (Object.keys(values).length) ops.push({ op: "metadata", values });
   }
@@ -970,7 +1061,7 @@ async function save() {
       });
       dirty = draft = false;
       refresh(result);
-      if (ops.some((op) => op.op === "paragraphs") || preview)
+      if (ops.some((op) => op.op === "paragraphs" || op.op === "metadata") || preview || isInfoNode(node()))
         await select(current, true);
       else if (mode) showPanel(mode);
     } catch (e) {
@@ -1125,9 +1216,19 @@ function showPanel(name) {
       "</div></div>" +
       field("书名", "bookTitle", meta.title) +
       field("作者", "author", meta.author) +
+      field("原文链接", "sourceUrl", meta.source_url || "", "url") +
+      `<label>是否完结<select id="bookStatus">${[
+        ["completed", "已完结"],
+        ["ongoing", "连载中"],
+        ["unknown", "未知"],
+      ]
+        .map(([k, t]) => option(k, t, meta.status || "unknown"))
+        .join("")}</select></label>` +
+      `<div class="infoReadonlyRow"><span>总计章节</span><strong>总计 ${chapters().length} 章</strong></div>` +
       field("语言", "language", meta.language) +
       `<label>简介<textarea id="description" rows="4">${esc(meta.description)}</textarea></label>` +
       panelSave("保存书籍信息");
+    if ($("sourceUrl")) $("sourceUrl").placeholder = "https://...";
   } else if (name === "style") {
     const before = $("styleScope")?.value,
       local = n?.enabled && n.segments.length;
@@ -1198,7 +1299,7 @@ function structure() {
   modal(
     "整理章节",
     `<h3>${esc(n.title)}</h3><small>操作作用于当前目录项。排除保留原文，可重新纳入。调整后可撤销。</small><div class="inline">${button("rename", "改标题")}${button("up", icon("up") + "上移")}${button("down", icon("down") + "下移")}${button("include", n.included ? "排除" : "纳入")}</div>
- ${chapter?.rows.length ? `<fieldset><legend>分章与合并</legend><label>分章位置<select id="line">${chapter.rows.map((r, i) => option(i, i + 1 + " · " + r.text.slice(0, 30), selectedLine?.line ?? Math.min(1, chapter.rows.length - 1))).join("")}</select></label><div class="inline">${button("split", selectedLine?.start ? "从选中位置分章" : "从段前分章")}${following && following.source_id === n.source_id && following.included === n.included && !following.body_title && !n.children.length && following.segments.length && !following.children.length ? button("merge", "合并下一章") : ""}</div></fieldset>` : ""}
+ ${chapter?.rows.length && !isInfoNode(n) ? `<fieldset><legend>分章与合并</legend><label>分章位置<select id="line">${chapter.rows.map((r, i) => option(i, i + 1 + " · " + r.text.slice(0, 30), selectedLine?.line ?? Math.min(1, chapter.rows.length - 1))).join("")}</select></label><div class="inline">${button("split", selectedLine?.start ? "从选中位置分章" : "从段前分章")}${following && following.source_id === n.source_id && following.included === n.included && !following.body_title && !n.children.length && following.segments.length && !following.children.length ? button("merge", "合并下一章") : ""}</div></fieldset>` : ""}
  <details><summary>移动层级与新建分组</summary><label>上级目录<select id="parent">${option("", "顶层", n.parent)}${eligible.map((e) => option(e.id, e.title, n.parent)).join("")}</select></label>${button("move", "移至该层末尾")}${field("新建顶层分组", "groupTitle", "新分组")}${button("group", "添加分组")}</details>
  <details><summary>分卷与解除分卷</summary><label>从本章到<select id="end">${siblings
    .slice(n.index)
@@ -2916,6 +3017,14 @@ const actions = {
   closePanel: () => changePane(null),
   style: () => changePane("style"),
   info: () => changePane("info"),
+  editBookInfo: () => {
+    if (mode === "info") {
+      if (small.matches && !$("drawer").open) openDrawer("right", actionEl("editBookInfo"));
+      $("bookTitle")?.focus();
+      return;
+    }
+    return changePane("info");
+  },
   agent: () => changePane("agent"),
   fold: (b) => {
     const id = b.dataset.id;

@@ -271,7 +271,9 @@ class CleanupHistoryTests(unittest.TestCase):
         self.job['project_id'] = self.pid
         self.jobs.save(self.job)
         self.book = self.projects.collect(self.pid, 0, self.jobs, self.job['id'], 1)
-        self.first, self.second = [chapter['id'] for chapter in self.book['tree']]
+        self.assertEqual(self.book['tree'][0].get('role'), 'info')
+        self.assertEqual(self.projects.list()[0]['chapters'], 2)
+        self.first, self.second = [chapter['id'] for chapter in self.book['tree'][1:]]
 
     def history(self):
         return self.projects.cleanup_history(self.pid, self.jobs)['chapters']
@@ -1075,6 +1077,283 @@ class Cool18SearchAdaptationTests(unittest.TestCase):
             self.assertIn('贴主:搬运账号于2026_12_25 1:05:00编辑', cleanup_texts)
 
 
+class TitlePageTests(unittest.TestCase):
+    def _collect_url(self, root, url, pages, *, title=""):
+        jobs = NovelJobs(root / 'jobs')
+        self.addCleanup(jobs.close)
+        projects = Projects(root / 'projects')
+        created = projects.create()
+        pid = created['id']
+        with mock.patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(PublicFetcher, 'fetch', lambda _, target, *args: pages[target]):
+            catalog = jobs.catalog(url)
+            job_id, run_id = 'c' * 32, 'd' * 32
+            run_dir = jobs.directory(job_id) / run_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            req = {'mode': 'download', 'url': catalog.get('url', url), 'selected': [c['id'] for c in catalog['chapters']]}
+            if title:
+                req['title'] = title
+            atomic_json(run_dir / 'request.json', req)
+            execute(run_dir)
+            result = json.loads((run_dir / 'result.json').read_bytes())
+            job = {
+                'id': job_id,
+                'project_id': pid,
+                'title': result['metadata']['title'],
+                'url': url,
+                'requested_title': title,
+                'external': False,
+                'revision': 1,
+                'run': run_id,
+                'result_run': run_id,
+                'status': 'ready',
+                'logs': [],
+                'error': '',
+                'exported': None,
+                'metadata': result['metadata'],
+                'reports': result['reports'],
+                'blockers': result['blockers'],
+                'cleanup': result['cleanup'],
+                'chapters': [
+                    {'index': i, 'title': t, 'path': result['paths'][i], 'chars': len(b)}
+                    for i, (t, b) in enumerate(result['chapters'])
+                ],
+            }
+            jobs.save(job)
+            book = projects.collect(pid, created['revision'], jobs, job_id, 1)
+            return projects, jobs, book
+
+    def test_single_post_reply_chain_and_search_generate_titlepage_with_five_fields(self):
+        # 1. Single post with missing author and unknown completion status.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            single_url = 'https://reader.example.org/view?mode=post&id=42'
+            single_html = (
+                '<html><head><title>海边短札</title></head>'
+                '<body><h1>海边短札</h1><div class="post-content"><pre>'
+                + '<br>'.join(['夜风从码头吹过来，灯塔的光扫过水面。' * 5, '黎明前渔船陆续靠岸。' * 5])
+                + '</pre></div></body></html>'
+            )
+            projects, _, book = self._collect_url(root, single_url, {single_url: single_html})
+            self.assertEqual(book['tree'][0]['title'], '书籍信息')
+            self.assertEqual(book['tree'][0]['role'], 'info')
+            self.assertEqual(projects.list()[0]['chapters'], 1)
+            info_view = projects.read_chapter(book['id'], book['tree'][0]['id'])
+            self.assertTrue(info_view['is_info'])
+            self.assertEqual(info_view['info']['title'], '海边短札')
+            self.assertEqual(info_view['info']['author'], '未知')
+            self.assertEqual(info_view['info']['source_url'], single_url)
+            self.assertEqual(info_view['info']['chapter_count'], 1)
+            self.assertEqual(info_view['info']['status_label'], '未知')
+
+        # 2. Reply thread where later installment marks completion (已完结).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root_url = 'https://cool18.com/bbs4/index.php?app=forum&act=threadview&tid=95001'
+            reply_url = 'https://cool18.com/bbs4/index.php?act=threadview&app=forum&tid=95002'
+            child_api = 'https://cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=95001'
+            page1 = Cool18AdaptationTests._cool18_html(
+                95001,
+                '【长风万里破浪行…】（1-2 连载中）作者：山川',
+                [
+                    '【长风万里破浪行全本录】（1-2 连载中）',
+                    '作者：山川',
+                    '第1章 启航',
+                    '海风吹拂着帆面，远处的港湾渐行渐远，灯火在水面上轻轻摇晃。' * 4,
+                    '第2章 风起',
+                    '夜色降临后海浪逐渐升高，水手们紧握着舵轮前行。' * 4,
+                ],
+            )
+            page2 = Cool18AdaptationTests._cool18_html(
+                95002,
+                '【长风万里破浪行…】（3 完结）作者：山川',
+                ['【长风万里破浪行全本录】（3 完结）', '第3章 归岸', '船队在暮色中驶回熟悉的港口，所有旅途画上句号，岸边站满了迎接的人。' * 4, '（全文完）'],
+                parent_tid=95001,
+            )
+            children = json.dumps([
+                {'tid': '95002', 'rootid': '95001', 'uptid': '95001', 'uid': '52600001',
+                 'username': '搬运账号', 'subject': '【长风万里破浪行…】（3 完结）作者：山川', 'size': '5000'},
+            ], ensure_ascii=False)
+            projects, _, book = self._collect_url(root, root_url, {root_url: page1, child_api: children, reply_url: page2})
+            self.assertEqual(book['tree'][0]['role'], 'info')
+            info_view = projects.read_chapter(book['id'], book['tree'][0]['id'])
+            self.assertEqual(info_view['info']['title'], '长风万里破浪行全本录')
+            self.assertEqual(info_view['info']['author'], '山川')
+            self.assertEqual(info_view['info']['source_url'], root_url)
+            self.assertEqual(info_view['info']['chapter_count'], 3)
+            self.assertEqual(info_view['info']['status'], 'completed')
+            self.assertEqual(info_view['info']['status_label'], '已完结')
+
+        # 3. Search page collection with ongoing marker (连载中).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            search_url = 'https://www.cool18.com/search.php?keyword=%E6%98%A5%E9%A3%8E'
+            tid1 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=96001'
+            search_html = Cool18SearchAdaptationTests._search_html([
+                (tid1, '禁忌书屋', '【春风十里】（1-2 连载中）作者：晚舟', '2026-12-27 10:00'),
+            ], keyword='%E6%98%A5%E9%A3%8E')
+            post1 = Cool18AdaptationTests._cool18_html(
+                96001,
+                '【春风十里】（1-2 连载中）作者：晚舟',
+                ['【春风十里】', '作者：晚舟', '第1章 初遇', '微风吹过庭院里的杏树枝头。' * 4, '（未完待续）'],
+            )
+            child_api = 'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=96001'
+            projects, _, book = self._collect_url(root, search_url, {search_url: search_html, tid1: post1, child_api: '[]'})
+            info_view = projects.read_chapter(book['id'], book['tree'][0]['id'])
+            self.assertEqual(info_view['info']['title'], '春风十里')
+            self.assertEqual(info_view['info']['author'], '晚舟')
+            self.assertEqual(info_view['info']['source_url'], search_url)
+            self.assertEqual(info_view['info']['chapter_count'], 1)
+            self.assertEqual(info_view['info']['status'], 'ongoing')
+            self.assertEqual(info_view['info']['status_label'], '连载中')
+
+    def test_chapter_count_sync_and_status_editing_and_xss_blocking(self):
+        from books import parse_xml, text_of
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs, job = seeded_jobs(root / 'jobs')
+            self.addCleanup(jobs.close)
+            projects = Projects(root / 'projects')
+            created = projects.create()
+            pid = created['id']
+            jobs.save(dict(job, project_id=pid))
+            book = projects.collect(pid, created['revision'], jobs, job['id'], 1)
+            info_id, ch1_id, ch2_id = [n['id'] for n in book['tree']]
+
+            # Info page cannot be split or merged.
+            with self.assertRaises(BookError):
+                projects.edit(pid, book['revision'], [{'op': 'split', 'id': info_id, 'line': 1, 'offset': 0}])
+            with self.assertRaises(BookError):
+                projects.edit(pid, book['revision'], [{'op': 'merge', 'id': info_id, 'next': ch1_id}])
+
+            # Append another collected chapter -> chapter count updates to 3 without adding a second info page.
+            extra = dict(job, id='e' * 32, project_id=pid)
+            with mock.patch(__name__ + '.TWO', TWO.replace('傍晚', '深夜')):
+                prepare_run(jobs.directory(extra['id']) / extra['run'])
+            jobs.save(extra)
+            book = projects.collect(pid, book['revision'], jobs, extra['id'], 1)
+            self.assertEqual(sum(n.get('role') == 'info' for n in book['tree']), 1)
+            self.assertEqual(projects.read_chapter(pid, info_id)['info']['chapter_count'], 3)
+            self.assertEqual(projects.report(pid)['chapters'], 3)
+            self.assertEqual(projects.list()[0]['chapters'], 3)
+
+            # Split chapter 1 -> chapter count becomes 4.
+            ch1_rows = projects.read_chapter(pid, ch1_id)['rows']
+            book = projects.edit(pid, book['revision'], [{'op': 'split', 'id': ch1_id, 'line': 1, 'offset': 6}])
+            self.assertEqual(projects.read_chapter(pid, info_id)['info']['chapter_count'], 4)
+            split_id = book['created_ids'][0]
+
+            # Merge split piece back -> chapter count becomes 3.
+            book = projects.edit(pid, book['revision'], [{'op': 'merge', 'id': ch1_id, 'next': split_id}])
+            self.assertEqual(projects.read_chapter(pid, info_id)['info']['chapter_count'], 3)
+
+            # Exclude chapter 2 -> chapter count becomes 2.
+            book = projects.edit(pid, book['revision'], [{'op': 'include', 'id': ch2_id, 'included': False}])
+            self.assertEqual(projects.read_chapter(pid, info_id)['info']['chapter_count'], 2)
+
+            # Edit completion status and reject unsafe XSS URLs.
+            for bad_url in ('javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', 'file:///etc/passwd'):
+                with self.assertRaises(BookError):
+                    projects.edit(pid, book['revision'], [{'op': 'metadata', 'values': {'source_url': bad_url}}])
+
+            book = projects.edit(pid, book['revision'], [{'op': 'metadata', 'values': {
+                'status': '已完结',
+                'source_url': 'https://books.example.test/novel?id=77&page=1',
+            }}])
+            info_view = projects.read_chapter(pid, info_id)
+            self.assertEqual(info_view['info']['status_label'], '已完结')
+            self.assertEqual(info_view['info']['chapter_count'], 2)
+
+            # Preview includes target=_blank and all 5 fields with clickable <a href>.
+            preview_html = projects.preview(pid, info_id).decode('utf-8')
+            self.assertIn('原文标题：', preview_html)
+            self.assertIn('原文作者：', preview_html)
+            self.assertIn('原文链接：', preview_html)
+            self.assertIn('总计 2 章', preview_html)
+            self.assertIn('已完结', preview_html)
+            self.assertIn('<a href="https://books.example.test/novel?id=77&amp;page=1" target="_blank" rel="noopener noreferrer">', preview_html)
+
+            # Export EPUB and verify XHTML titlepage + OPF + round-trip re-import.
+            epub_bytes, _ = projects.export(pid, book['revision'])
+            with zipfile.ZipFile(io.BytesIO(epub_bytes)) as zf:
+                self.assertIsNone(zf.testzip())
+                info_xhtml = zf.read(f'EPUB/{info_id}.xhtml').decode('utf-8')
+                self.assertIn('studio-titlepage', info_xhtml)
+                self.assertIn('<a href="https://books.example.test/novel?id=77&amp;page=1">', info_xhtml)
+                self.assertIn('总计 2 章', info_xhtml)
+                self.assertIn('已完结', info_xhtml)
+                opf_xml = zf.read('EPUB/package.opf').decode('utf-8')
+                self.assertIn('<dc:source>https://books.example.test/novel?id=77&amp;page=1</dc:source>', opf_xml)
+
+            reimported = projects.create_from_file(epub_bytes, 'roundtrip.epub')
+            self.assertEqual(reimported['tree'][0]['role'], 'info')
+            self.assertEqual(reimported['metadata']['source_url'], 'https://books.example.test/novel?id=77&page=1')
+            self.assertEqual(reimported['metadata']['status'], 'completed')
+            re_info = projects.read_chapter(reimported['id'], reimported['tree'][0]['id'])
+            self.assertEqual(re_info['info']['chapter_count'], 3)  # Includes the appended volume divider page + 2 chapters.
+            self.assertEqual(re_info['info']['source_url'], 'https://books.example.test/novel?id=77&page=1')
+            re_preview = projects.preview(reimported['id'], reimported['tree'][0]['id']).decode('utf-8')
+            self.assertIn('<a href="https://books.example.test/novel?id=77&amp;page=1"', re_preview)
+
+            # Confirm novel_archiver.book_info_xhtml blocks unsafe schemes directly too.
+            core = load_core()
+            bad_xhtml = core.book_info_xhtml(core.BookMetadata(title='测试', source_url='javascript:alert(1)', status='unknown'), chapter_count=3)
+            self.assertNotIn('javascript:', bad_xhtml)
+            self.assertIn('未提供', bad_xhtml)
+            self.assertIn('总计 3 章', bad_xhtml)
+            self.assertIn('未知', bad_xhtml)
+            parsed = parse_xml(bad_xhtml)
+            self.assertIn('原文标题：测试', text_of(parsed))
+
+            # Older TXT/EPUB projects without a titlepage still work cleanly.
+            legacy = projects.create_from_txt('第一章 起点\n\n一段旧书正文。'.encode(), 'legacy.txt')
+            self.assertEqual(legacy['metadata']['source_url'], '')
+            self.assertEqual(legacy['metadata']['status'], 'unknown')
+            self.assertEqual(projects.report(legacy['id'])['chapters'], 1)
+            legacy_epub, _ = projects.export(legacy['id'], legacy['revision'])
+            self.assertTrue(legacy_epub.startswith(b'PK'))
+
+
+    def test_threadsearch_titlepage_and_completion_status_integration(self):
+        # Verify act=threadsearch works end-to-end with completion status inference and titlepage generation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ts_url = 'https://www.cool18.com/bbs4/index.php?action=search&bbsdr=bbs4&act=threadsearch&app=forum&keywords=%E9%9D%92%E5%B1%B1&submit=%E6%9F%A5%E8%AF%A2'
+            tid1 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=97001'
+            tid2 = 'https://www.cool18.com/bbs4/index.php?act=threadview&app=forum&tid=97002'
+            ts_html = Cool18ThreadSearchAdaptationTests._threadsearch_html([
+                ('97002', '【青山远行】（2 完结）作者：云舒', '搬运员', '12/28/26'),
+                ('97001', '【青山远行】（1 连载中）作者：云舒', '搬运员', '12/27/26'),
+            ], keywords='%E9%9D%92%E5%B1%B1')
+            empty_p2 = Cool18ThreadSearchAdaptationTests._threadsearch_html([], page=2, keywords='%E9%9D%92%E5%B1%B1')
+            post1 = Cool18AdaptationTests._cool18_html(
+                97001,
+                '【青山远行】（1 连载中）作者：云舒',
+                ['【青山远行】', '作者：云舒', '第1章 出发', '清晨的雾气缭绕在山脚下，石阶延伸向云海。' * 4],
+            )
+            post2 = Cool18AdaptationTests._cool18_html(
+                97002,
+                '【青山远行】（2 完结）作者：云舒',
+                ['【青山远行】', '作者：云舒', '第2章 登顶', '夕阳染红了整片山脊，漫长的旅程圆满结束。' * 4, '（全文完）'],
+            )
+            pages = {
+                ts_url: ts_html,
+                f'{ts_url}&p=2': empty_p2,
+                tid1: post1,
+                tid2: post2,
+                'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=97001': '[]',
+                'https://www.cool18.com/bbs4/index.php?app=forum&act=achildlist&tid=97002': '[]',
+            }
+            projects, _, book = self._collect_url(root, ts_url, pages)
+            info_view = projects.read_chapter(book['id'], book['tree'][0]['id'])
+            self.assertEqual(info_view['info']['title'], '青山远行')
+            self.assertEqual(info_view['info']['author'], '云舒')
+            self.assertEqual(info_view['info']['source_url'], ts_url)
+            self.assertEqual(info_view['info']['chapter_count'], 2)
+            self.assertEqual(info_view['info']['status'], 'completed')
+            self.assertEqual(info_view['info']['status_label'], '已完结')
+
+
 class Cool18ThreadSearchAdaptationTests(unittest.TestCase):
     @staticmethod
     def _threadsearch_html(items, *, page=1, next_page=None, keywords='ecup', board='bbs4'):
@@ -1325,6 +1604,5 @@ class Cool18ThreadSearchAdaptationTests(unittest.TestCase):
             cleanup_texts = {item['text'] for item in res_a['cleanup']}
             self.assertIn('标签：校园', cleanup_texts)
             self.assertIn('贴主:红魔留名于2026_12_20 10:00:00编辑', cleanup_texts)
-
 
 

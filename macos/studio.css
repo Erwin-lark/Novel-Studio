@@ -56,6 +56,10 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
     background-color: var(--paper); color: var(--ink);
   }
   #preview, #transferPage { color-scheme: light; background-color: #fff; }
+  #page .infoCard { background: #1d1d1b; border-color: var(--border); }
+  #page .infoStatusSelect { background: var(--paper); border-color: var(--border); color: var(--ink); }
+  #page .infoLink { color: #7cb3ff; }
+  .infoReadonlyRow { background: var(--canvas); border-color: var(--border); color: var(--ink); }
 }
 
 /* Keep the chapter path and inspector actions visible even in a short window. */

@@ -5,7 +5,7 @@ from collections import Counter
 from xml.etree import ElementTree as ET
 
 from books import ALIGNMENTS, MARKS, XHTML
-from books import (BookError, has_content, local, node, parse_xml, partition_body,
+from books import (BookError, has_content, is_info_node, local, node, parse_xml, partition_body,
                    text_of, txt_heading, uid, walk, x)
 from novel_archiver import is_forum_edit
 
@@ -93,6 +93,20 @@ def manual_style(el):
 
 
 def rows(renderer, entry):
+    if is_info_node(entry, renderer.segments):
+        body = renderer.build_info_body(preview=False)
+        return [
+            dict(
+                cid=entry['segments'][0] if entry['segments'] else '',
+                index=index,
+                text=text_of(el),
+                editable=False,
+                heading=local(el.tag).startswith('h'),
+                detected=False,
+                noise=False,
+            )
+            for index, el in enumerate(blocks(body))
+        ]
     result = []
     trailing_edits = []
     for cid in entry['segments']:
@@ -371,6 +385,8 @@ def restore_text(renderer, state, entry, cid, changes):
 
 def split(renderer, state, siblings, index, line, offset=0):
     entry = siblings[index]
+    if is_info_node(entry, renderer.segments):
+        raise BookError('书籍信息扉页不支持分章。')
     values = rows(renderer, entry)
     if type(line) != int or not 0 <= line < len(values) or entry['children']:
         raise BookError('请选择末级章节中的分章位置。')
@@ -413,6 +429,8 @@ def split(renderer, state, siblings, index, line, offset=0):
 def merge(siblings, index, following):
     left = siblings[index]
     right = siblings[index + 1] if index + 1 < len(siblings) else None
+    if is_info_node(left) or is_info_node(right):
+        raise BookError('书籍信息扉页不能与正文章节合并。')
     if (not right or right['id'] != following or left['included'] != right['included']
             or left['source_id'] != right['source_id'] or right.get('body_title') is not None
             or any(n['children'] or not n['segments'] for n in (left, right))):
