@@ -43,6 +43,80 @@ img,svg { max-width: 100%; height: auto; } pre { white-space: pre-wrap; }
 blockquote { margin: 1em 1.5em; } .studio-group { text-align:center; margin-top:20%; }
 .studio-caption { text-indent:0; text-align:center; } table { max-width:100%; }
 """
+TITLEPAGE_CSS = """body.studio-titlepage-body { margin: 0 8%; font-family: system-ui, "PingFang SC", "Noto Sans SC", serif; line-height: 1.75; }
+.studio-titlepage { max-width: 680px; margin: 0 auto; padding: 1.5em 0 2em; }
+body .studio-titlepage .book-title { margin: 0.6em 0 1.2em; text-align: center; font-size: 1.55em; line-height: 1.45; text-indent: 0 !important; }
+.book-meta-card { margin: 1.2em 0 1.8em; padding: 1em 1.25em; border: 1px solid #e6e5e2; border-radius: 8px; background: #fafaf9; }
+body .studio-titlepage .book-meta-item { margin: 0.5em 0 !important; text-indent: 0 !important; text-align: left !important; line-height: 1.7; overflow-wrap: anywhere; }
+.book-meta-label { color: #6b6b66; font-weight: 600; }
+.book-meta-value { color: #262623; }
+.book-meta-muted { color: #8a8a85; }
+.book-source a { color: #2563eb; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+body .studio-titlepage .book-intro-title { margin: 1.6em 0 0.7em; font-size: 1.15em; text-indent: 0 !important; text-align: left !important; }
+body .studio-titlepage .book-intro-p { text-indent: 2em; margin: 0.55em 0; line-height: 1.8; }
+"""
+COMPLETION_STATUS_LABELS = {
+    "completed": "已完结",
+    "ongoing": "连载中",
+    "unknown": "未知",
+}
+
+
+def safe_external_url(url):
+    """Return a clean http(s) URL, or an empty string if unsafe/invalid."""
+    if not isinstance(url, str):
+        return ""
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return cleaned
+
+
+def normalize_completion_status(value):
+    """Normalize completion status to completed, ongoing, or unknown."""
+    if not isinstance(value, str):
+        return "unknown"
+    cleaned = re.sub(r"\s+", "", value).lower()
+    if cleaned in {"completed", "已完结", "完结", "全本", "全文完", "完本", "大结局", "完"}:
+        return "completed"
+    if cleaned in {"ongoing", "连载中", "连载", "未完", "待续", "未完待续", "更新中"}:
+        return "ongoing"
+    return "unknown"
+
+
+def completion_status_label(status):
+    return COMPLETION_STATUS_LABELS[normalize_completion_status(status)]
+
+
+def is_info_node(entry, segments_map=None):
+    """Return True when a tree node represents the book title/info frontmatter."""
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("role") == "info":
+        return True
+    if segments_map is not None:
+        for cid in entry.get("segments", ()):
+            item = segments_map.get(cid)
+            meta = item[1] if isinstance(item, tuple) else item
+            if isinstance(meta, dict) and (meta.get("is_info") or meta.get("path", "").endswith("book-info.xhtml")):
+                return True
+    return False
+
+
+def is_titlepage_fragment(path, fragment):
+    if posixpath.basename(path) == "book-info.xhtml":
+        return True
+    for el in fragment.iter():
+        if "studio-titlepage" in el.get("class", "").split():
+            return True
+        if el.get("{" + EPUB + "}type") == "titlepage" and any(
+            "book-meta-card" in child.get("class", "").split() for child in el.iter()
+        ):
+            return True
+    return False
 
 
 class BookError(ValueError):
@@ -373,6 +447,8 @@ def import_epub(data, filename, directory, source_id):
                 raw = ET.tostring(sanitize(parse_xml(raw)), encoding="utf-8")
             target.write_bytes(raw)
             resources[path] = media
+    fallback_source_url = ""
+    fallback_status = "unknown"
     for path in documents:
         if path not in entries:
             raise BookError("正文页面缺失：" + path)
@@ -433,15 +509,34 @@ def import_epub(data, filename, directory, source_id):
             owners = targets.get(key, [])
             primary = max(owners, key=lambda entry: len(ancestors[entry["id"]])) if owners else None
             label = primary["title"] if primary else (sample["label"] or Path(path).stem)
+            info_fragment = is_titlepage_fragment(path, fragment)
+            if info_fragment:
+                if not fallback_source_url:
+                    for el in fragment.iter():
+                        if local(el.tag) == "p" and "book-source" in el.get("class", "").split():
+                            link = next((a for a in el.iter() if local(a.tag) == "a" and a.get("href")), None)
+                            if link is not None:
+                                fallback_source_url = safe_external_url(link.get("href", ""))
+                                break
+                if fallback_status == "unknown":
+                    for el in fragment.iter():
+                        if local(el.tag) == "p" and "book-status" in el.get("class", "").split():
+                            raw_status = text_of(el).split("：", 1)[-1].split(":", 1)[-1].strip()
+                            fallback_status = normalize_completion_status(raw_status)
+                            break
             meta = {"id": sid, "path": path, "title": label, "chars": len(re.sub(r"\s", "", plain)),
                     "hash": hashlib.sha256(re.sub(r"\s", "", plain).encode()).hexdigest(),
                     "images": sum(local(el.tag) in {"img", "image"} for el in fragment.iter()), "anchors": anchors,
                     "preview": plain.strip()[:100]}
+            if info_fragment:
+                meta["is_info"] = True
             segments[sid] = meta
             (directory / "segments" / (sid + ".xhtml")).write_bytes(ET.tostring(fragment, encoding="utf-8"))
             original_order.append(sid)
             if owners:
                 primary["segments"].append(sid)
+                if info_fragment:
+                    primary["role"] = "info"
                 for alias in owners:
                     # A volume often links to its first chapter. Keep the volume
                     # as a group so moving the actual child moves its content.
@@ -450,7 +545,10 @@ def import_epub(data, filename, directory, source_id):
                     alias["alias"] = sid
                     warnings.append("同一正文有多个目录入口：" + alias["title"] + "；正文只收录一次。")
             else:
-                additions.append(node(label, source_id, [sid]))
+                extra_node = node(label, source_id, [sid])
+                if info_fragment:
+                    extra_node["role"] = "info"
+                additions.append(extra_node)
     # Insert pages absent from TOC near the next TOC entry in spine order.
     positions = {sid: i for i, sid in enumerate(original_order)}
     def first_position(n):
@@ -467,9 +565,15 @@ def import_epub(data, filename, directory, source_id):
     best = max(samples, key=lambda s: s["score"])
     metadata = {key: next((text_of(el).strip() for el in elements(opf, key) if text_of(el).strip()), '')
                 for key in ('language', 'description')}
+    opf_source = next((safe_external_url(text_of(el)) for el in elements(opf, "source") if safe_external_url(text_of(el))), "")
+    metadata["source_url"] = opf_source or fallback_source_url
+    opf_status = next((normalize_completion_status(el.get("content", ""))
+                       for el in elements(opf, "meta") if el.get("name") == "studio:status"), "unknown")
+    metadata["status"] = opf_status if opf_status != "unknown" else fallback_status
     extra = [(local(el.tag), text_of(el).strip()) for el in opf.iter()
              if el.tag.startswith('{http://purl.org/dc/elements/1.1/}') and text_of(el).strip()
-             and local(el.tag) in EXTRA_DC]
+             and local(el.tag) in EXTRA_DC
+             and not (local(el.tag) == "source" and metadata["source_url"])]
     return {"id": source_id, "filename": filename, "title": title, "author": author, "format": "epub",
             "metadata": metadata, "extra_dc": extra, "mixed_nav": mixed_nav, "nav_paths": sorted(nav_paths),
             "reading_order": original_order if flattened != original_order else [],
@@ -808,6 +912,8 @@ class Renderer:
             src["segments"] = effective_segments(src, state)
         self.segments = {cid: (sid, meta) for sid, src in self.sources.items() for cid, meta in src["segments"].items()}
         self.active_nodes = [n for n, active in walk(state["tree"]) if active]
+        self.info_nodes = {n["id"] for n in self.active_nodes if is_info_node(n, self.segments)}
+        self.chapter_count = sum(bool(n["segments"]) and n["id"] not in self.info_nodes for n in self.active_nodes)
         self.owner = {cid: n["id"] for n in self.active_nodes for cid in n["segments"]}
         self.anchor_map, self.doc_map = {}, {}
         for n in self.active_nodes:
@@ -960,6 +1066,8 @@ class Renderer:
                 raw = (self.directory / 'sources' / sid / 'assets' / safe_path(path)).read_text('utf-8', errors='replace')
                 css += '\n' + self.css(raw, sid, path, preview, {(sid, path)})
             css += '\n' + self.css(sample.get('inline_css', ''), sid, base, preview)
+        if (chapter is not None and is_info_node(chapter, self.segments)) or (chapter is None and self.info_nodes):
+            css += '\n' + TITLEPAGE_CSS
         return css + self.overrides(chapter)
 
     def overrides(self, chapter):
@@ -998,7 +1106,10 @@ class Renderer:
                         continue
                     path, fragment = resolve(base, ref)
                     if path is None:
-                        if name == "href" and local(el.tag) == "a" and urlsplit(ref).scheme in {"http", "https", "mailto"}:
+                        if name == "href" and local(el.tag) == "a" and urlsplit(ref).scheme.lower() in {"http", "https", "mailto"}:
+                            if preview and urlsplit(ref).scheme.lower() in {"http", "https"}:
+                                el.set("target", "_blank")
+                                el.set("rel", "noopener noreferrer")
                             continue
                         el.attrib.pop(attr, None)
                         self.issues.append("已停用外部嵌入资源：" + ref[:150])
@@ -1028,7 +1139,48 @@ class Renderer:
                         dest = ""
                     el.attrib[attr] = self.relative_ref(dest, sid, base, preview)
 
+    def build_info_body(self, preview=False):
+        meta = self.state["metadata"]
+        title = str(meta.get("title") or "未命名").strip()
+        author = str(meta.get("author") or "").strip() or "未知"
+        safe_url = safe_external_url(meta.get("source_url", ""))
+        status_label = completion_status_label(meta.get("status", ""))
+        body = x("body", {"class": "studio-titlepage-body", "{" + EPUB + "}type": "frontmatter"})
+        section = ET.SubElement(body, "{" + XHTML + "}section", {"{" + EPUB + "}type": "titlepage", "class": "studio-titlepage"})
+        ET.SubElement(section, "{" + XHTML + "}h1", {"class": "book-title studio-title"}).text = f"《{title}》"
+        card = ET.SubElement(section, "{" + XHTML + "}div", {"class": "book-meta-card"})
+
+        def add_row(cls, label, value=None, link_url=""):
+            p = ET.SubElement(card, "{" + XHTML + "}p", {"class": f"book-meta-item {cls}"})
+            ET.SubElement(p, "{" + XHTML + "}span", {"class": "book-meta-label"}).text = label
+            if link_url:
+                attrs = {"href": link_url}
+                if preview:
+                    attrs["target"] = "_blank"
+                    attrs["rel"] = "noopener noreferrer"
+                ET.SubElement(p, "{" + XHTML + "}a", attrs).text = link_url
+            elif value is None:
+                ET.SubElement(p, "{" + XHTML + "}span", {"class": "book-meta-muted"}).text = "未提供"
+            else:
+                ET.SubElement(p, "{" + XHTML + "}span", {"class": "book-meta-value"}).text = value
+
+        add_row("book-meta-title", "原文标题：", title)
+        add_row("book-author", "原文作者：", author)
+        add_row("book-source", "原文链接：", link_url=safe_url)
+        add_row("book-chapters", "总计章节：", f"总计 {self.chapter_count} 章")
+        add_row("book-status", "是否完结：", status_label)
+
+        description = str(meta.get("description") or "").strip()
+        if description:
+            ET.SubElement(section, "{" + XHTML + "}h2", {"class": "book-intro-title"}).text = "简介"
+            for line in description.splitlines():
+                if line.strip():
+                    ET.SubElement(section, "{" + XHTML + "}p", {"class": "book-intro-p"}).text = line.strip()
+        return body
+
     def chapter(self, n, preview=False):
+        if is_info_node(n, self.segments):
+            return self.build_info_body(preview=preview)
         body = x("body")
         sample = self.sample or {"body_class": "", "p_class": "", "heading_class": "", "heading_tag": "h1", "wrappers": []}
         original_layout = False
@@ -1268,10 +1420,16 @@ class Renderer:
                '<dc:title>' + esc(meta["title"]) + '</dc:title>', '<dc:language>' + esc(meta["language"]) + '</dc:language>']
         if meta.get("author", "").strip():
             opf.append('<dc:creator>' + esc(meta["author"]) + '</dc:creator>')
+        safe_url = safe_external_url(meta.get("source_url", ""))
+        if safe_url:
+            opf.append('<dc:source>' + esc(safe_url) + '</dc:source>')
         if meta.get("description", "").strip():
             opf.append('<dc:description>' + esc(meta["description"]) + '</dc:description>')
+        status_value = normalize_completion_status(meta.get("status", ""))
+        if status_value != "unknown":
+            opf.append('<meta name="studio:status" content="' + esc(status_value) + '"/>')
         for key, value in self.state.get('extra_dc', []):
-            if key in EXTRA_DC:
+            if key in EXTRA_DC and not (key == "source" and safe_url):
                 opf.append('<dc:%s>%s</dc:%s>' % (key, esc(value), key))
         opf.extend(['<meta property="dcterms:modified">' + modified + '</meta>', '</metadata><manifest>'])
         for item_id, path, media, props in manifest:
