@@ -81,7 +81,7 @@ class NovelJobs:
                 raise BookError('未发现可读章节，请检查网址或改用公开目录页。')
             payload = dict(title=metadata.title, author=metadata.author,
                            chapters=[dict(id=core.link_id(link), title=link.text) for link in links])
-            note = core.cool18_search_catalog_note(index_html, url, len(links))
+            note = core.cool18_search_catalog_note(index_html, url, len(links), links=links)
             if note:
                 payload['note'] = note
             return payload
