@@ -43,6 +43,13 @@ img,svg { max-width: 100%; height: auto; } pre { white-space: pre-wrap; }
 blockquote { margin: 1em 1.5em; } .studio-group { text-align:center; margin-top:20%; }
 .studio-caption { text-indent:0; text-align:center; } table { max-width:100%; }
 """
+NAV_CSS = """body { margin: 1.5em 6%; font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif; line-height: 1.85; color: #222; }
+nav h1 { font-size: 1.4em; text-align: center; margin: 1.2em 0 1.4em; }
+nav ol { list-style: none; padding-left: 1.2em; margin: 0.3em 0; }
+nav > ol { padding-left: 0; }
+nav li { margin: 0.4em 0; }
+nav a { color: inherit; text-decoration: none; border-bottom: 1px solid #ddd; }
+"""
 TITLEPAGE_CSS = """body.studio-titlepage-body { margin: 0 8%; font-family: system-ui, "PingFang SC", "Noto Sans SC", serif; line-height: 1.75; }
 .studio-titlepage { max-width: 680px; margin: 0 auto; padding: 1.5em 0 2em; }
 body .studio-titlepage .book-title { margin: 0.6em 0 1.2em; text-align: center; font-size: 1.55em; line-height: 1.45; text-indent: 0 !important; }
@@ -958,7 +965,7 @@ class Renderer:
         target = "assets/" + sid + "/" + path
         if not preview and target in self.resources:
             return quote(target, safe='/')
-        if self.edition and not re.fullmatch(r'(?:image/(?:png|jpeg|gif|webp|svg\+xml)|font/(?:ttf|otf|woff2?)|application/(?:font-woff|vnd.ms-opentype|x-font-ttf)|audio/(?:mpeg|mp4)|video/mp4)', media):
+        if self.edition and not re.fullmatch(r'(?:image/(?:png|jpeg|gif|webp|svg\+xml)|font/(?:ttf|otf|woff2?|sfnt)|application/(?:font-woff2?|font-sfnt|vnd\.ms-opentype|x-font-(?:ttf|otf|opentype|woff))|audio/(?:mpeg|mp4)|video/mp4)', media):
             raise BookError('无法安全嵌入资源：' + path)
         if media == "text/css":
             raw = self.css(raw.decode("utf-8-sig", errors="replace"), sid, path, preview, visited).encode("utf-8")
@@ -1032,9 +1039,16 @@ class Renderer:
             if re.match(r"^data:(?:image/(?:png|jpeg|gif|webp)|font/[a-z0-9.+-]+);base64,[a-zA-Z0-9+/=]+$", ref, re.I):
                 return 'url("' + ref + '")'
             path, fragment = resolve(base, ref)
-            if not path or path not in self.sources[sid]["resources"]:
+            if not path:
                 if self.edition:
                     raise BookError('样式引用外部或缺失的资源，请修复后重试或仅迁移样式。')
+                self.issues.append("样式引用的资源缺失或为外部资源：" + ref[:150] + "；使用阅读器的备用显示。")
+                return "none"
+            if path not in self.sources[sid]["resources"]:
+                if self.edition:
+                    if not path.lower().endswith(('.ttf', '.otf', '.woff', '.woff2')):
+                        self.edition.css_warnings.add("母版样式引用的本地资源缺失（如 " + path + "），已自动跳过。")
+                    return "none"
                 self.issues.append("样式引用的资源缺失或为外部资源：" + ref[:150] + "；使用阅读器的备用显示。")
                 return "none"
             dest = self.relative_ref(self.asset(sid, path, preview, visited), sid, base, preview)
@@ -1044,6 +1058,16 @@ class Renderer:
         if self.edition and re.search(r'@import\b', css, re.I):
             raise BookError('母版含无法解析的样式引用。')
         css = re.sub(r"url\(([^)]*)\)", url, css, flags=re.I)
+        def clean_font_face(match):
+            block = match.group(0)
+            block = re.sub(r'(?:,\s*)?\bnone\b(?:\s+format\([^)]*\))?\s*(?:,\s*)?',
+                           lambda m: ', ' if m.group(0).lstrip().startswith(',') and m.group(0).rstrip().endswith(',') else '',
+                           block, flags=re.I)
+            block = re.sub(r'(?i)(src\s*:\s*)[,\s]+', r'\1', block)
+            block = re.sub(r',\s*;', ';', block)
+            block = re.sub(r'(?i)src\s*:\s*;', '', block)
+            return block
+        css = re.sub(r'@font-face\s*\{[^}]*\}', clean_font_face, css, flags=re.I | re.S)
         for i, rule in enumerate(imported_rules):
             css = css.replace("__STUDIO_CSS_IMPORT_%d__" % i, import_css(rule))
         if not self.state["style"].get("use_fonts", True):
@@ -1311,7 +1335,7 @@ class Renderer:
             return self.edition.navigation(listing, preview)
         nav.append(listing)
         nav_body.append(nav)
-        return self.document("目录", nav_body, "", preview)
+        return self.document("目录", nav_body, NAV_CSS, preview)
 
     def build(self):
         if not self.sample:
@@ -1408,10 +1432,15 @@ class Renderer:
         ncx_nodes(navmap, self.state["tree"])
         files["toc.ncx"] = ET.tostring(ncx, encoding="utf-8", xml_declaration=True)
         manifest.append(("ncx", "toc.ncx", "application/x-dtbncx+xml", ""))
+        cover_item_id = None
         for i, (path, (media, raw)) in enumerate(self.resources.items()):
             # CSS is inlined in chapter heads, so there is no unused CSS file.
             files[path] = raw
-            manifest.append(("res" + str(i), path, media, "cover-image" if path == cover_path else ""))
+            item_id = "res" + str(i)
+            is_cover = path == cover_path
+            if is_cover:
+                cover_item_id = item_id
+            manifest.append((item_id, path, media, "cover-image" if is_cover else ""))
         esc = lambda value: html.escape(str(value), quote=True)
         meta = self.state["metadata"]
         modified = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1420,6 +1449,8 @@ class Renderer:
                '<dc:title>' + esc(meta["title"]) + '</dc:title>', '<dc:language>' + esc(meta["language"]) + '</dc:language>']
         if meta.get("author", "").strip():
             opf.append('<dc:creator>' + esc(meta["author"]) + '</dc:creator>')
+        if cover_item_id:
+            opf.append('<meta name="cover" content="' + esc(cover_item_id) + '"/>')
         safe_url = safe_external_url(meta.get("source_url", ""))
         if safe_url:
             opf.append('<dc:source>' + esc(safe_url) + '</dc:source>')

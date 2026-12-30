@@ -8,30 +8,43 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from books import (EPUB, NUM, TEXT_TYPES, BookError, atomic_json, checked_zip, elements,
-                   local, nav_has_prose, parse_xml, resolve, safe_path, sanitize, scene_break, text_of, uid, x)
+                   local, nav_has_prose, parse_xml, read_toc, resolve, safe_path, sanitize, scene_break, text_of, uid, walk, x)
 
 TYPE = '{' + EPUB + '}type'
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 CONTAINERS = {'article', 'section', 'div', 'main', 'header'}
 ROLES = {'cover', 'front', 'back', 'chapter', 'volume', 'omit'}
 SLOT = 'data-studio-slot'
-ORNAMENT = re.compile(r'ornament|decor|flourish|vignette|filigree|adorn|fleur|花饰|装饰|纹样', re.I)
+ORNAMENT = re.compile(r'ornament|decor|flourish|vignette|filigree|adorn|fleur|top[-_]?img|header[-_]?img|banner|花饰|装饰|纹样', re.I)
 DIVIDER = re.compile(r'divider|separator|scene[-_ ]?break|分隔', re.I)
 VOLUME = re.compile(r'^(?:第\s*' + NUM + r'\s*[卷部篇集]|[卷部]\s*' + NUM + r'|volume\b|part\b)', re.I)
+CHAPTER_SEQ = re.compile(
+    r'^(第\s*' + NUM + r'\s*[卷部篇集章回话节]|(?:chapter|ch\.?|volume|vol\.?|part|prologue|epilogue)\s*[A-Za-z0-9.\-]+|'
+    r'序章|序言|序幕|楔子|引子|尾声|终章|大结局|番外(?:\s*' + NUM + r')?)'
+    r'(\s*[:：、.\-]?\s*)(.+)$',
+    re.I,
+)
+FRONT_STEMS = {'titlepage', 'title', 'copyright', 'front', 'dedication', 'halftitle', 'pretxt', 'ins', 'instruction', 'info', 'bookinfo', 'preface'}
+FRONT_TITLES = {'版权', '版权页', '扉页', '献词', '书名页', '制作说明', '简版制作说明', '阅读说明', '排版说明', '内容简介', '书籍信息'}
+BACK_STEMS = {'back', 'colophon', 'afterword', 'acknowledgments', 'backmatter', 'about', 'post'}
+BACK_TITLES = {'封底', '后记', '作者简介', '致谢', '完本感言', '完结感言', '作者感言', '全书完'}
 
 
-def role_for(body, path, title, cover, *, target=False):
+def role_for(body, path, title, cover, *, target=False, heading='', toc_label='', toc_has_children=False):
     types = set(body.get(TYPE, '').split())
     if len(body) == 1:
         types.update(body[0].get(TYPE, '').split())
-    name = Path(path).stem.lower().strip('0123456789_-')
+    name = Path(path).stem.lower().strip('0123456789_- ')
+    labels = [lbl.strip() for lbl in (title, heading, toc_label) if lbl and lbl.strip()]
     if types & {'part', 'volume'}:
+        return 'volume'
+    if any(VOLUME.match(lbl) for lbl in labels):
+        return 'volume'
+    if toc_has_children and sum(len(text_of(p).strip()) for p in elements(body, 'p')) < 80:
         return 'volume'
     if types & {'chapter', 'prologue', 'epilogue', 'bodymatter'} or sum(local(el.tag) in HEADINGS for el in body.iter()) > 1:
         return 'chapter'
-    if VOLUME.match(title):
-        return 'volume'
-    if 'cover' in types or (not text_of(body).strip() and name in {'cover', 'coverpage'}) or title == '封面':
+    if 'cover' in types or (not text_of(body).strip() and name in {'cover', 'coverpage'}) or any(lbl == '封面' for lbl in labels):
         return 'cover'
     if not text_of(body).strip() and cover and any(resolve(path, el.get('src', ''))[0] == cover for el in elements(body, 'img')):
         return 'cover'
@@ -41,18 +54,19 @@ def role_for(body, path, title, cover, *, target=False):
     # exclude unambiguous publication pages from a target's reading order.
     if target:
         if types & {'titlepage', 'halftitlepage', 'copyright-page', 'dedication', 'imprint'} or (
-                name in {'titlepage', 'copyright', 'halftitle'} or title in {'版权页', '扉页', '书名页'}):
+                name in {'titlepage', 'copyright', 'halftitle'} or any(lbl in {'版权页', '扉页', '书名页'} for lbl in labels)):
             return 'front'
-        if types & {'colophon', 'acknowledgments', 'about-the-author'} or title in {'封底', '作者简介', '致谢'}:
+        if types & {'colophon', 'acknowledgments', 'about-the-author'} or any(lbl in {'封底', '作者简介', '致谢'} for lbl in labels):
             return 'back'
         return 'chapter'
     if (types & {'frontmatter', 'titlepage', 'halftitlepage', 'copyright-page', 'dedication', 'imprint'}
-            or name in {'titlepage', 'title', 'copyright', 'front', 'dedication', 'halftitle'}
-            or title in {'版权', '版权页', '扉页', '献词', '书名页'}):
+            or name in FRONT_STEMS
+            or name.startswith(('instruction', 'pretxt'))
+            or any(lbl in FRONT_TITLES or lbl.startswith(('制作说明', '阅读说明', '内容简介')) for lbl in labels)):
         return 'front'
     if (types & {'backmatter', 'colophon', 'acknowledgments', 'about-the-author'}
-            or name in {'back', 'colophon', 'afterword', 'acknowledgments', 'backmatter', 'about'}
-            or title in {'封底', '后记', '作者简介', '致谢'}):
+            or name in BACK_STEMS
+            or any(lbl in BACK_TITLES for lbl in labels)):
         return 'back'
     return 'chapter'
 
@@ -75,6 +89,27 @@ def clean(body, *, target=False):
         for attr in list(el.attrib):
             if local(attr).lower() in {'base', 'ping', 'srcset', 'target', 'download', 'background', 'data'}:
                 del el.attrib[attr]
+    # Remove/unwrap empty hidden anchor nodes (e.g. Sigil display:none TOC targets)
+    # without allowing hidden prose text.
+    for parent in list(body.iter()):
+        for el in list(parent):
+            st = el.get('style', '')
+            if st and re.search(r'(?i)(?:display\s*:\s*none|visibility\s*:\s*hidden)', st):
+                if not text_of(el).strip() and not elements(el, 'img') and not elements(el, 'svg'):
+                    el_id = el.get('id')
+                    if el_id:
+                        anchor = x('span', {'id': el_id})
+                        anchor.tail = el.tail
+                        idx = list(parent).index(el)
+                        parent[idx:idx + 1] = [anchor]
+                    else:
+                        idx = list(parent).index(el)
+                        if el.tail:
+                            if idx:
+                                parent[idx - 1].tail = (parent[idx - 1].tail or '') + el.tail
+                            else:
+                                parent.text = (parent.text or '') + el.tail
+                        parent.remove(el)
     return body
 
 
@@ -111,6 +146,23 @@ class Master:
             self.direction = elements(opf, 'spine')[0].get('page-progression-direction')
             spine = [n.get('idref') for n in elements(opf, 'itemref')]
             nav_id = next((k for k, el in manifest.items() if 'nav' in el.get('properties', '').split()), None)
+            toc_map = {}
+            toc_nodes = []
+            if nav_id:
+                nav_item = manifest[nav_id]
+                nav_p, _ = resolve(opf_path, nav_item.get('href'))
+                if nav_p in entries:
+                    toc_nodes = read_toc(read(nav_p), nav_p, source['id'])
+            if not toc_nodes:
+                ncx_item = next((el for el in manifest.values() if el.get('media-type') == 'application/x-dtbncx+xml'), None)
+                if ncx_item is not None:
+                    ncx_p, _ = resolve(opf_path, ncx_item.get('href'))
+                    if ncx_p in entries:
+                        toc_nodes = read_toc(read(ncx_p), ncx_p, source['id'], ncx=True)
+            for node_item, _ in walk(toc_nodes):
+                tgt = node_item.get('target')
+                if tgt and tgt[0] not in toc_map:
+                    toc_map[tgt[0]] = (node_item['title'], bool(node_item['children']))
             seen = set()
             for key in spine + ([nav_id] if nav_id and nav_id not in spine else []):
                 item = manifest[key]
@@ -125,8 +177,14 @@ class Master:
                 body = next(iter(elements(doc, 'body')), None)
                 if body is None:
                     raise BookError('母版页面缺少正文容器。')
-                title = text_of(next(iter(elements(doc, 'title')), None)).strip() or Path(path).stem
-                page = dict(path=path, title=title, sheets=styles(doc, path), body=clean(body),
+                doc_title = text_of(next(iter(elements(doc, 'title')), None)).strip()
+                heading_el = next((el for el in body.iter() if local(el.tag) in HEADINGS and (text_of(el).strip() or el.get('title', '').strip())), None)
+                heading_text = (text_of(heading_el).strip() or heading_el.get('title', '').strip()) if heading_el is not None else ''
+                toc_label, toc_has_children = toc_map.get(path, ('', False))
+                generic_doc_title = not doc_title or bool(re.fullmatch(r'(?:chapter|page|section|part)\s*\d+(?:\s*-\s*\d+)?', doc_title, re.I))
+                label = toc_label or (heading_text if generic_doc_title and heading_text else doc_title) or heading_text or Path(path).stem
+                title = doc_title or toc_label or heading_text or Path(path).stem
+                page = dict(path=path, title=title, label=label, sheets=styles(doc, path), body=clean(body),
                             html={k: v for k, v in doc.attrib.items() if k in {'class', 'dir'}})
                 for el in body.iter():
                     el.attrib.pop(SLOT, None)
@@ -134,24 +192,54 @@ class Master:
                 if key == nav_id:
                     self.nav = dict(page, position=len(self.pages) if key in spine else None)
                 else:
-                    page['role'] = role_for(body, path, title, source.get('cover'))
+                    role = role_for(body, path, title, source.get('cover'),
+                                    heading=heading_text, toc_label=toc_label, toc_has_children=toc_has_children)
+                    p_count = sum(1 for el in elements(body, 'p') if text_of(el).strip())
+                    body_types = set(body.get(TYPE, '').split())
+                    if len(body) == 1:
+                        body_types.update(body[0].get(TYPE, '').split())
+                    page['role'] = role
+                    page['_numbered'] = bool(CHAPTER_SEQ.match(label) or CHAPTER_SEQ.match(heading_text))
+                    page['_explicit_chapter'] = bool(body_types & {'chapter', 'prologue', 'epilogue', 'bodymatter'})
+                    page['_p_count'] = p_count
                     self.pages.append(page)
+        # Context pass: pages before the first numbered story chapter/volume that lack
+        # chapter cues are front matter rather than chapter templates.
+        story_indices = [i for i, p in enumerate(self.pages)
+                         if p['role'] in {'chapter', 'volume'} and (p['_numbered'] or p['_explicit_chapter'] or p['role'] == 'volume')]
+        if story_indices:
+            first_story, last_story = story_indices[0], story_indices[-1]
+            for i, p in enumerate(self.pages):
+                if p['role'] != 'chapter' or p['_numbered'] or p['_explicit_chapter']:
+                    continue
+                if i < first_story and not re.search(r'序章|序言|序幕|楔子|引子|prologue', p['title'], re.I):
+                    p['role'] = 'front'
+                elif i > last_story and p['_p_count'] == 0:
+                    p['role'] = 'back'
+        for p in self.pages:
+            p.pop('_numbered', None)
+            p.pop('_explicit_chapter', None)
+            p.pop('_p_count', None)
         if not self.nav:
-            self.warnings.add('母版没有可复用的 EPUB 3 目录页，将按目标目录生成导航。')
+            self.warnings.add('源本为 EPUB 2（无 nav.xhtml），将按正文书目录自动生成导航页。')
         elif nav_has_prose(self.nav['body']):
             raise BookError('目录与正文或附文混排，请拆分为独立目录页或选择仅迁移样式。')
         if source.get('cover') and source['cover'] not in source['resources']:
             raise BookError('母版封面缺失，请修复后重试或仅迁移样式。')
         if any(p['role'] in {'front', 'back'} for p in self.pages):
-            self.warnings.add('前后页将连同文字整页保留，请核对这些页面的用途。')
+            self.warnings.add('前置页和后置页将连同原页面内容一并沿用自源本。')
         self.initial_warnings = self.warnings.copy()
 
     def review(self):
         cover = self.source.get('cover')
+        counts = {r: sum(1 for p in self.pages if p['role'] == r) for r in ('cover', 'front', 'volume', 'chapter', 'back', 'omit')}
         return dict(title=self.source['title'], author=self.source['author'], cover=bool(cover),
                     thumbnail=self.source['resources'].get(cover) in {'image/jpeg', 'image/png', 'image/gif', 'image/webp'},
-                    warnings=sorted(self.warnings), pages=[dict(label=p['title'][:100], path=p['path'], role=p['role'])
-                                                          for p in self.pages])
+                    warnings=sorted(self.warnings),
+                    summary=counts,
+                    extra_dc=self.source.get('extra_dc', []),
+                    metadata=self.source.get('metadata', {}),
+                    pages=[dict(label=p['label'][:100], path=p['path'], role=p['role']) for p in self.pages])
 
     def compile(self, roles):
         self.warnings = self.initial_warnings.copy()
@@ -162,6 +250,7 @@ class Master:
         if 'chapter' not in roles or roles.count('cover') > 1:
             raise BookError('请至少选择一个章页版型，并只保留一张封面页。')
         pages = []
+        seen_templates = set()
         if self.source.get('cover') and 'cover' not in roles:
             self.warnings.add('母版只有封面图，将为它生成独立封面页。')
         if 'volume' not in roles:
@@ -174,7 +263,22 @@ class Master:
             if role in {'chapter', 'volume'}:
                 skeleton(page, self.warnings)
                 page.pop('title')
-            page['body'] = ET.tostring(page['body'], encoding='unicode')
+                page.pop('label', None)
+                page['body'] = ET.tostring(page['body'], encoding='unicode')
+                sig = (
+                    role,
+                    tuple(sorted(page['html'].items())),
+                    tuple((s.get('path'), s.get('css'), s.get('media')) for s in page['sheets']),
+                    tuple(sorted(page.get('first', {}).items())),
+                    tuple(sorted(page.get('normal', {}).items())),
+                    tuple(sorted(page.get('initial', {}).items())),
+                    page['body'],
+                )
+                if sig in seen_templates:
+                    continue
+                seen_templates.add(sig)
+            else:
+                page['body'] = ET.tostring(page['body'], encoding='unicode')
             pages.append(page)
         nav = None
         if self.nav:
@@ -226,6 +330,8 @@ def skeleton(page, warnings):
     if sum(local(el.tag) in HEADINGS for el in body.iter()) > 1:
         warnings.add('同页含多个标题，将按首个标题和段落版式拆分目标章页。')
     first = paragraphs[0] if paragraphs else None
+    first_pos = order.index(first) if first is not None else len(order)
+    last_pos = order.index(paragraphs[-1]) if paragraphs else first_pos
     if first is not None:
         parent = parents[first]
         normal = next((p for p in paragraphs[1:] if parents[p] is parent), first)
@@ -238,6 +344,14 @@ def skeleton(page, warnings):
             warnings.add('章页含多种正文段落，将按首段和常规段落两种样式套用。')
     divider = next((el for el in body.iter() if local(el.tag) == 'hr' or scene_break(el)
                     or (not text_of(el).strip() and DIVIDER.search(el.get('class', '')))), None)
+    if divider is None and len(paragraphs) >= 2:
+        # Also detect image-only scene break blocks sitting between body paragraphs.
+        divider = next((
+            el for el in order[first_pos + 1:last_pos]
+            if local(el.tag) in {'div', 'p'} and el not in paragraphs
+            and not text_of(el).strip() and (elements(el, 'img') or elements(el, 'svg'))
+            and parents[el] in {body, parents[first]}
+        ), None)
     if divider is not None:
         divider.set(SLOT, 'divider')
     keep = {body}
@@ -246,18 +360,43 @@ def skeleton(page, warnings):
             keep.add(el)
             el = parents.get(el)
     if heading is not None:
-        dest = next((child for child in heading.iter() if (child.text or '').strip()
-                     and local(child.tag) in {'span', 'strong', 'em'}), heading)
-        for child in heading.iter():
-            child.text = child.tail = None
-            for attr in ('title', 'aria-label', 'alt'):
-                child.attrib.pop(attr, None)
-        dest.set(SLOT, 'label')
-        heading.set('data-studio-heading', '1')
+        seq_child = next((child for child in heading if local(child.tag) in {'span', 'strong', 'em'}
+                          and (child.text or '').strip()), None)
+        tail_after_seq = ''
+        if seq_child is not None:
+            idx = list(heading).index(seq_child)
+            tail_after_seq = (seq_child.tail or '') + ''.join(
+                (c.text or '') + (c.tail or '') for c in list(heading)[idx + 1:]
+            )
+        if seq_child is not None and tail_after_seq.strip():
+            br = next((c for c in list(heading)[list(heading).index(seq_child) + 1:] if local(c.tag) == 'br'), None)
+            for child in heading.iter():
+                child.text = child.tail = None
+                for attr in ('title', 'aria-label', 'alt'):
+                    child.attrib.pop(attr, None)
+            heading.attrib.pop('title', None)
+            for c in list(heading):
+                if c is not seq_child and c is not br:
+                    heading.remove(c)
+            seq_child.set(SLOT, 'seq')
+            if br is not None:
+                br.set(SLOT, 'sep')
+            heading.set('data-studio-heading', '1')
+        else:
+            dest = next((child for child in heading.iter() if (child.text or '').strip()
+                         and local(child.tag) in {'span', 'strong', 'em'}), heading)
+            for child in heading.iter():
+                child.text = child.tail = None
+                for attr in ('title', 'aria-label', 'alt'):
+                    child.attrib.pop(attr, None)
+            dest.set(SLOT, 'label')
+            heading.set('data-studio-heading', '1')
     if first is not None:
         first[:] = []
         first.text = None
         first.set(SLOT, 'flow')
+
+    divider_srcs = {el.get('src', '') for el in elements(divider, 'img')} if divider is not None else set()
 
     def trim(parent):
         parent.text = None
@@ -275,10 +414,15 @@ def skeleton(page, warnings):
                 trim(el)
                 continue
             hint = ' '.join(child.get('class', '') + ' ' + child.get('src', '') for child in el.iter())
-            if not text_of(el).strip() and (ORNAMENT.search(hint) or (local(parent.tag) == 'header' and elements(el, 'img'))):
+            has_graphic = bool(elements(el, 'img') or elements(el, 'svg'))
+            before_prose = order.index(el) < first_pos
+            if not text_of(el).strip() and has_graphic and (
+                    ORNAMENT.search(hint) or (local(parent.tag) == 'header') or before_prose):
                 continue
             if any(local(c.tag) in {'img', 'svg'} for c in el.iter()):
-                warnings.add('未标为装饰的母版正文插图将移除。')
+                el_srcs = {c.get('src', '') for c in elements(el, 'img')}
+                if not (divider_srcs and el_srcs and el_srcs <= divider_srcs):
+                    warnings.add('未标为装饰的母版正文插图将移除。')
             parent.remove(el)
     trim(body)
     if first is None:
@@ -316,9 +460,24 @@ def navigation_layout(nav, warnings):
     listing.set(SLOT, 'toc')
 
 
+def strip_legacy_font_urls(css):
+    """Drop reader-local legacy font URLs (res:, file:) inside @font-face blocks."""
+    def clean_block(match):
+        block = match.group(0)
+        return re.sub(
+            r'''(?:,\s*)?url\(\s*["']?(?:res:|res%3a|file:)[^)]*\)\s*(?:,\s*)?''',
+            lambda m: ', ' if m.group(0).lstrip().startswith(',') and m.group(0).rstrip().endswith(',') else '',
+            block,
+            flags=re.I,
+        )
+    css = re.sub(r'@font-face\s*\{[^}]*\}', clean_block, css, flags=re.I | re.S)
+    return re.sub(r'(?i)(src\s*:\s*)[,\s]+', r'\1', css)
+
+
 def safe_css(css):
     """Allow local styles, rejecting CSS that can evade URL rewriting or inject prose."""
     css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+    css = strip_legacy_font_urls(css)
     if len(css) > 1024 * 1024 or re.search(
             r'(?i)\\|[\x00-\x08\x0b\x0e-\x1f]|expression\s*\(|behavior\s*:|-moz-binding|'
             r'@(?!(?:import|media|supports|page|font-face|charset|namespace|keyframes|layer)\b)|'
@@ -368,6 +527,7 @@ class Edition:
         self.front, self.back = [], []
         self.sheets = {}
         self.used = set()
+        self.css_warnings = set()
         self.import_count = 0
         self.expanded_bytes = 0
         groups = {'chapter': [], 'volume': []}
@@ -419,7 +579,7 @@ class Edition:
             el.set('style', self.r.css(el.get('style'), self.sid, page['path'], preview))
 
     def document(self, title, page, body, preview, node=None):
-        key = (page['path'], preview)
+        key = (tuple((item.get('path'), item.get('css'), item.get('media')) for item in page['sheets']), preview)
         if key not in self.sheets:
             css = []
             for item in page['sheets']:
@@ -477,9 +637,29 @@ class Edition:
                 for anchor in anchors:
                     heading.append(anchor)
                 anchors.clear()
-                dest = slots['label']
-                dest.text = title.text
-                dest.extend(list(title))
+                if 'seq' in slots:
+                    seq_el = slots['seq']
+                    sep_el = slots.get('sep')
+                    plain_title = text_of(title)
+                    matched = CHAPTER_SEQ.match(plain_title) if not list(title) else None
+                    if matched:
+                        seq_el.text = matched.group(1)
+                        if sep_el is not None:
+                            sep_el.tail = matched.group(2) + matched.group(3)
+                        else:
+                            seq_el.tail = matched.group(2) + matched.group(3)
+                    else:
+                        if sep_el is not None and sep_el in list(heading):
+                            heading.remove(sep_el)
+                        if seq_el in list(heading):
+                            heading.remove(seq_el)
+                        heading.text = title.text
+                        for ch in list(title):
+                            heading.append(ch)
+                else:
+                    dest = slots['label']
+                    dest.text = title.text
+                    dest.extend(list(title))
                 for key, val in title.attrib.items():
                     if key != 'class':
                         heading.set(key, val)

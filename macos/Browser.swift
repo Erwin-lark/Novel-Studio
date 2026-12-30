@@ -52,7 +52,7 @@ import WebKit
                 return (["status": owner.exportFolder.status().dictionary], nil)
             case "exportProjectFile":
                 guard let path = payload["path"] as? String,
-                      path.hasPrefix("/api/projects/"),
+                      (path.hasPrefix("/api/projects/") || path.hasPrefix("/api/migration/download")),
                       !path.contains(".."),
                       !path.contains("://") else {
                     return (nil, "无效的导出路径。")

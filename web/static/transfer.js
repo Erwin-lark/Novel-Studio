@@ -6,9 +6,35 @@ let transfer = null;
 const transferPath = (op, batch, params = {}) =>
   "/migration/" + op + "?" + new URLSearchParams({ batch, ...params });
 
+const roleNames = {
+  chapter: "章页版型",
+  volume: "卷页版型",
+  cover: "保留封面",
+  front: "保留前页",
+  back: "保留后页",
+  omit: "跳过",
+};
+
+function isEpubSource(src) {
+  if (!src) return false;
+  if (src instanceof File) return /\.epub$/i.test(src.name);
+  return true;
+}
+
+function sourceLabel(src) {
+  if (!src) return "";
+  return src instanceof File ? src.name : src.title;
+}
+
+function closeBatchToken(batch) {
+  if (!batch) return Promise.resolve();
+  return api(transferPath("close", batch), {}).catch(() => {});
+}
+
 function endTransfer() {
   const t = transfer;
   transfer = null;
+  if (!t) return;
   t.stop = true;
   $("modal").classList.remove("transfer");
   $("transferFiles").value = "";
@@ -16,8 +42,7 @@ function endTransfer() {
   $("picker").value = "";
   picker = null;
   if (t.batch) {
-    api(transferPath("close", t.batch), {})
-      .catch(() => {})
+    closeBatchToken(t.batch)
       .finally(async () => {
         if (t.confirmed && !state) {
           const latest = await api("/projects");
@@ -30,148 +55,477 @@ function endTransfer() {
       .catch(error);
   }
 }
+
 function transferScreen(step, contents) {
   $("modal").classList.add("transfer");
-  const steps = ["选母版", "选书籍", "看效果", "取新书"];
+  const steps = ["选书与规则", "预览与导出"];
   modal(
     "排版迁移",
-    `<ol class="transferSteps">${steps.map((name, i) => `<li ${step === i ? 'aria-current="step"' : ""}><span>${i + 1}</span>${name}</li>`).join("")}</ol>${contents}`,
+    `<ol class="transferSteps twoSteps">${steps
+      .map(
+        (name, i) =>
+          `<li ${step === i ? 'aria-current="step"' : ""}><span>${i + 1}</span>${name}</li>`,
+      )
+      .join("")}</ol>${contents}`,
     true,
   );
 }
+
+function newTransferState() {
+  return {
+    masterSource: null,
+    targetSources: [],
+    mode: "full",
+    sample: "0",
+    ornaments: true,
+    fullIndex: 0,
+    options: {
+      title_from: "source",
+      author_fallback: false,
+      keep_cover: true,
+      keep_front: true,
+      keep_back: true,
+    },
+    roleOverrides: {},
+    showAllPages: false,
+    batch: null,
+    masterInfo: null,
+    plan: null,
+    items: [],
+    stop: false,
+    serial: 0,
+    confirmed: false,
+    selected: null,
+  };
+}
+
 function beginTransfer() {
   if (transfer) endTransfer();
-  transfer = { items: [], stop: false, serial: 0 };
-  transferScreen(
-    0,
-    `<h3>选择一本排版母版</h3><p class="muted">选一本母版，完整套用或仅迁移样式。每本目标书分别生成一个新项目。</p>
-    <button class="masterDrop" data-do="masterFile">${icon("upload")}导入母版 EPUB</button>
-    ${books.length ? `<h4>或从书架选择</h4><div class="transferShelf">${books.map((b, i) => `<button data-do="masterShelf" data-i="${i}"><span>${esc(b.title)}<small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small></span>${icon("right")}</button>`).join("")}</div>` : ""}
-    <div class="actions">${button("dismiss", "取消")}</div>`,
+  transfer = newTransferState();
+  renderSetup(transfer);
+}
+
+function canSwapTransfer(t) {
+  return Boolean(
+    t.masterSource &&
+      t.targetSources.length === 1 &&
+      isEpubSource(t.targetSources[0]) &&
+      !t.confirmed &&
+      !t.running,
   );
 }
-async function readMaster(t, source) {
-  if (t !== transfer) return;
-  const file = source instanceof File;
+
+function formatCharsCount(chars) {
+  if (!chars) return "";
+  if (chars >= 10000) return `约 ${(chars / 10000).toFixed(1)} 万字`;
+  return `${chars} 字`;
+}
+
+function renderMasterSlot(t) {
+  if (!t.masterSource) {
+    return `<div class="transferCardBody">
+      <button class="masterDrop" data-do="masterFile">${icon("upload")}选择源本 EPUB</button>
+      ${
+        books.length
+          ? `<label class="transferInlineLabel">或从书架选择源本
+              <select id="masterShelfSelect">
+                <option value="">请选择书架项目…</option>
+                ${books.map((b, i) => `<option value="${i}">${esc(b.title)}（${esc(b.author || "未填作者")} · ${b.chapters} 章）</option>`).join("")}
+              </select>
+            </label>`
+          : ""
+      }
+    </div>`;
+  }
+  const info = t.masterInfo;
+  const plan = t.plan;
+  const sum = plan?.summary;
+  const badges = sum
+    ? [
+        sum.cover ? "封面" : "",
+        sum.front ? `前置页 ${sum.front}` : "",
+        sum.volume ? `卷版式 ${sum.volume}` : "",
+        sum.chapter ? `章版式 ${sum.chapter}` : "",
+        sum.back ? `后置页 ${sum.back}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  return `<div class="transferPickedCard">
+    <div class="masterIdentity">
+      ${plan?.thumbnail ? `<img alt="源本封面" src="${base}/api${transferPath("cover", t.batch, { index: t.fullIndex })}">` : ""}
+      <div>
+        <strong>${esc(plan?.title || info?.title || sourceLabel(t.masterSource))}</strong>
+        <small>${esc((plan?.author || (t.masterSource instanceof File ? "" : t.masterSource.author) || "源本未标注作者") + (badges ? " · " + badges : ""))}</small>
+        <small class="muted">${esc(t.masterSource instanceof File ? t.masterSource.name : "来自书架")}</small>
+      </div>
+    </div>
+    ${t.masterLoading ? '<p class="muted" role="status">正在解析源本结构与样式…</p>' : ""}
+    <div class="transferCardOps">
+      <button type="button" class="border" data-do="masterFile">更换文件</button>
+      ${books.length ? `<button type="button" class="border" data-do="clearMaster">从书架重选</button>` : `<button type="button" class="border" data-do="clearMaster">清除</button>`}
+    </div>
+  </div>`;
+}
+
+function renderTargetSlot(t) {
+  const available = books.filter(
+    (b) =>
+      !(t.masterSource && !(t.masterSource instanceof File) && b.id === t.masterSource.id) &&
+      !t.targetSources.some((s) => !(s instanceof File) && s.id === b.id),
+  );
+  const pickedList = t.targetSources.length
+    ? `<ul class="transferTargetChips">${t.targetSources
+        .map(
+          (src, i) => `<li>
+            <span><strong>${esc(sourceLabel(src))}</strong><small>${src instanceof File ? "本地文件 · " + (src.size / (1024 * 1024)).toFixed(1) + " MiB" : "书架项目 · " + src.chapters + " 章"}</small></span>
+            <button type="button" class="border" data-do="removeSetupTarget" data-i="${i}" aria-label="移除 ${esc(sourceLabel(src))}">移除</button>
+          </li>`,
+        )
+        .join("")}</ul>`
+    : "";
+  return `<div class="transferCardBody">
+    ${pickedList}
+    <button class="masterDrop" data-do="localTargets">${icon("plus")}${t.targetSources.length ? "继续添加正文书" : "选择正文书（EPUB / TXT / MOBI）"}</button>
+    ${
+      available.length
+        ? `<label class="transferInlineLabel">或从书架添加正文书
+            <select id="targetShelfSelect">
+              <option value="">请选择书架项目…</option>
+              ${available.map((b) => `<option value="${esc(b.id)}">${esc(b.title)}（${esc(b.author || "未填作者")} · ${b.chapters} 章）</option>`).join("")}
+            </select>
+          </label>`
+        : ""
+    }
+    <p class="muted">支持多选，每本最多 100 MiB；仅提取正文与章节结构，不会修改原文件。</p>
+  </div>`;
+}
+
+function renderAdvancedOptions(t) {
+  const info = t.masterInfo;
+  if (!info) return "";
+  if (t.mode === "style") {
+    return `<details class="transferAdvanced" open>
+      <summary>文字样式选项</summary>
+      <div class="transferAdvancedBody">
+        <label>样式来源<select id="transferSample">${info.choices.map((o) => option(o.id, o.label, t.sample)).join("")}</select></label>
+        <label class="transferCheck"><input type="checkbox" id="ornaments" ${t.ornaments ? "checked" : ""}>带入标题和分隔符的小型 PNG 装饰</label>
+      </div>
+    </details>`;
+  }
+  const plan = t.plan;
+  const pages = plan?.pages || [];
+  const specialPages = pages
+    .map((p, idx) => ({ ...p, idx, role: t.roleOverrides[idx] || p.role }))
+    .filter((p) => t.showAllPages || p.role !== "chapter");
+  const roleCountLabel = plan?.summary
+    ? `封面 ${plan.summary.cover} · 前置 ${plan.summary.front} · 卷版式 ${plan.summary.volume} · 章版式 ${plan.summary.chapter} · 后置 ${plan.summary.back}`
+    : `${pages.length} 页`;
+  return `<details class="transferAdvanced">
+    <summary>高级微调（可选）</summary>
+    <div class="transferAdvancedBody">
+      ${
+        info.fullSources.length > 1
+          ? `<label>源本版本<select id="fullSource">${info.fullSources.map((label, i) => option(String(i), label, String(t.fullIndex))).join("")}</select></label>`
+          : ""
+      }
+      <div class="transferOptionGrid">
+        <label>书名来源
+          <select id="optTitleFrom">
+            ${option("source", "使用源本标题（推荐）", t.options.title_from)}
+            ${option("target", "保留正文书标题", t.options.title_from)}
+          </select>
+        </label>
+        <div class="transferCheckGroup">
+          <label class="transferCheck"><input type="checkbox" id="optAuthorFallback" ${t.options.author_fallback ? "checked" : ""}>源本未填作者时，补充正文书作者</label>
+          <label class="transferCheck"><input type="checkbox" id="optKeepCover" ${t.options.keep_cover ? "checked" : ""}>沿用源本封面与封面页</label>
+          <label class="transferCheck"><input type="checkbox" id="optKeepFront" ${t.options.keep_front ? "checked" : ""}>沿用源本前置页（扉页 / 制作说明 / 简介等）</label>
+          <label class="transferCheck"><input type="checkbox" id="optKeepBack" ${t.options.keep_back ? "checked" : ""}>沿用源本后置页（完本感言 / 后记等）</label>
+        </div>
+      </div>
+      ${
+        pages.length
+          ? `<details class="transferPagesReview">
+              <summary>核对页面用途 · ${esc(roleCountLabel)}</summary>
+              <p class="muted">已自动识别封面、前后附页、分卷页和正文章页版型。如某页识别有误，可手动改选；章页和卷页只取版式，不会带入源本正文。</p>
+              <div class="pageRoles">${specialPages
+                .map(
+                  (p) =>
+                    `<label><span>${esc(p.label)}<small>${esc(p.path)}</small></span><select data-page-index="${p.idx}">${Object.entries(
+                      roleNames,
+                    )
+                      .map(([key, label]) => option(key, label, p.role))
+                      .join("")}</select></label>`,
+                )
+                .join("")}</div>
+              ${
+                pages.some((p) => p.role === "chapter") && !t.showAllPages
+                  ? `<button type="button" class="border" data-do="showAllMasterPages">展开全部 ${pages.length} 页（含所有章节）</button>`
+                  : ""
+              }
+            </details>`
+          : ""
+      }
+    </div>
+  </details>`;
+}
+
+function renderSetup(t) {
+  const ready = Boolean(t.masterInfo && !t.masterLoading && t.targetSources.length && (t.mode === "style" || t.plan));
   transferScreen(
     0,
-    `<p role="status">正在读取 ${esc(source.name || source.title)} 的版式…</p>${button("dismiss", "取消")}`,
+    `<div class="transferDual">
+      <section class="transferSlot" aria-label="源本选择">
+        <div class="transferSlotHead">
+          <span class="transferBadge">1. 源本</span>
+          <small>沿用样式、封面、元数据、字体与前后附页</small>
+        </div>
+        ${renderMasterSlot(t)}
+      </section>
+      <div class="transferSwapCol">
+        <button type="button" class="border transferSwapBtn" data-do="swapTransfer" ${canSwapTransfer(t) ? "" : "disabled"} title="对调源本与正文书">
+          ${icon("undo")}<span>对调两本书</span>
+        </button>
+      </div>
+      <section class="transferSlot" aria-label="正文书选择">
+        <div class="transferSlotHead">
+          <span class="transferBadge">2. 正文书</span>
+          <small>仅提取正文内容与正文章节结构</small>
+        </div>
+        ${renderTargetSlot(t)}
+      </section>
+    </div>
+
+    <fieldset class="transferMode">
+      <legend>迁移方案</legend>
+      <label class="transferCheck transferModeCard">
+        <input type="radio" name="mode" value="full" ${t.mode === "full" ? "checked" : ""}>
+        <span><strong>除正文和正文章节结构外，全部沿用源本（推荐）</strong>
+        <small>完整保留源本封面、书名资料、CSS 样式、字体、装饰图与前后附页；仅迁入正文书的章节与原文文字。</small></span>
+      </label>
+      <label class="transferCheck transferModeCard">
+        <input type="radio" name="mode" value="style" ${t.mode === "style" ? "checked" : ""}>
+        <span><strong>仅迁移基础文字样式</strong>
+        <small>保留正文书自己的封面与书名资料，只套用源本的基础字距、行距、缩进等排版样式。</small></span>
+      </label>
+    </fieldset>
+
+    ${t.plan?.warnings?.length && t.mode === "full" ? `<p class="transferNote">${t.plan.warnings.map(esc).join(" ")}</p>` : ""}
+    ${renderAdvancedOptions(t)}
+
+    <div class="actions">
+      ${button("dismiss", "取消")}
+      <button type="button" class="primary" data-do="startAnalysis" ${ready ? "" : "disabled"}>开始分析并预览 ${icon("arrow")}</button>
+    </div>`,
   );
+  bindSetupEvents(t);
+}
+
+function bindSetupEvents(t) {
+  const masterSel = $("masterShelfSelect");
+  if (masterSel) {
+    masterSel.onchange = () => {
+      if (masterSel.value === "") return;
+      loadMasterSource(t, books[Number(masterSel.value)]);
+    };
+  }
+  const targetSel = $("targetShelfSelect");
+  if (targetSel) {
+    targetSel.onchange = () => {
+      if (!targetSel.value) return;
+      const picked = books.find((b) => b.id === targetSel.value);
+      if (picked) {
+        t.targetSources.push(picked);
+        renderSetup(t);
+      }
+    };
+  }
+  const modeField = document.querySelector(".transferMode");
+  if (modeField) {
+    modeField.onchange = (e) => {
+      if (e.target.name !== "mode") return;
+      t.mode = e.target.value;
+      if (t.mode === "full" && t.masterInfo && !t.plan && !t.masterLoading) {
+        inspectMasterPlan(t);
+      } else {
+        renderSetup(t);
+      }
+    };
+  }
+  if ($("transferSample")) {
+    $("transferSample").onchange = () => {
+      t.sample = $("transferSample").value;
+    };
+  }
+  if ($("ornaments")) {
+    $("ornaments").onchange = () => {
+      t.ornaments = $("ornaments").checked;
+    };
+  }
+  if ($("fullSource")) {
+    $("fullSource").onchange = () => {
+      t.fullIndex = Number($("fullSource").value);
+      t.roleOverrides = {};
+      inspectMasterPlan(t);
+    };
+  }
+  if ($("optTitleFrom")) {
+    $("optTitleFrom").onchange = () => {
+      t.options.title_from = $("optTitleFrom").value;
+    };
+  }
+  if ($("optAuthorFallback")) {
+    $("optAuthorFallback").onchange = () => {
+      t.options.author_fallback = $("optAuthorFallback").checked;
+    };
+  }
+  if ($("optKeepCover")) {
+    $("optKeepCover").onchange = () => {
+      t.options.keep_cover = $("optKeepCover").checked;
+    };
+  }
+  if ($("optKeepFront")) {
+    $("optKeepFront").onchange = () => {
+      t.options.keep_front = $("optKeepFront").checked;
+    };
+  }
+  if ($("optKeepBack")) {
+    $("optKeepBack").onchange = () => {
+      t.options.keep_back = $("optKeepBack").checked;
+    };
+  }
+  all(".pageRoles select").forEach((sel) => {
+    sel.onchange = () => {
+      t.roleOverrides[Number(sel.dataset.pageIndex)] = sel.value;
+    };
+  });
+}
+
+async function loadMasterSource(t, source) {
+  if (t !== transfer) return;
+  const oldBatch = t.batch;
+  t.batch = null;
+  t.masterInfo = null;
+  t.plan = null;
+  t.roleOverrides = {};
+  t.showAllPages = false;
+  t.masterSource = source;
+  t.masterLoading = true;
+  renderSetup(t);
+  if (oldBatch) closeBatchToken(oldBatch);
+  const file = source instanceof File;
   try {
     const info = await api(
-      "/migration/master" +
-        (file ? "?name=" + encodeURIComponent(source.name) : ""),
+      "/migration/master" + (file ? "?name=" + encodeURIComponent(source.name) : ""),
       file ? source : { project: source.id },
     );
-    if (t !== transfer) return api(transferPath("close", info.batch), {});
-    Object.assign(t, info, { source });
-    transferScreen(
-      0,
-      `<div class="transferMaster"><span>母版</span><strong>${esc(info.title)}</strong>${button("restartTransfer", "重选", "")}</div>
-      <fieldset class="transferMode"><legend>迁移方式</legend>
-        <label class="transferCheck"><input type="radio" name="mode" value="style" checked>仅迁移样式</label>
-        <label class="transferCheck"><input type="radio" name="mode" value="full">完整套用母版</label>
-      </fieldset>
-      <div id="styleOptions">
-        <p class="muted">保留目标书的封面和书籍资料，所有章节共用所选样式。</p>
-        <label>样式来源<select id="transferSample">${info.choices.map((o) => option(o.id, o.label, "0")).join("")}</select></label>
-        <label class="transferCheck"><input type="checkbox" id="ornaments">带入标题和分隔符的小型 PNG 装饰</label>
-      </div>
-      <div id="fullOptions" hidden>
-        <label ${info.fullSources.length === 1 ? "hidden" : ""}>母版来源<select id="fullSource">${info.fullSources.map((label, i) => option(String(i), label, "0")).join("")}</select></label>
-        <div id="masterReview" aria-live="polite"></div>
-      </div>
-      <div class="actions">${button("dismiss", "取消")}${button("useMaster", "选择目标书籍 " + icon("arrow"), "primary")}</div>`,
-    );
-    document.querySelector(".transferMode").onchange = () => reviewMaster(t);
-    $("fullSource").onchange = () => reviewMaster(t);
+    if (t !== transfer || t.masterSource !== source) {
+      closeBatchToken(info.batch);
+      return;
+    }
+    t.batch = info.batch;
+    t.masterInfo = info;
+    t.fullIndex = 0;
+    if (t.mode === "full") {
+      await inspectMasterPlan(t);
+    } else {
+      t.masterLoading = false;
+      renderSetup(t);
+    }
   } catch (e) {
     if (t === transfer) {
-      beginTransfer();
+      t.masterSource = null;
+      t.masterLoading = false;
+      renderSetup(t);
       error(e);
     }
   }
 }
-const roleNames = {
-  chapter: "章页版型",
-  volume: "卷页版型",
-  cover: "保留封面",
-  front: "保留前页",
-  back: "保留后页",
-  omit: "跳过",
-};
-async function reviewMaster(t) {
-  const full =
-    document.querySelector(".transferMode :checked").value === "full";
-  const panel = $("masterReview"),
-    next = actionEl("useMaster");
-  const version = (t.reviewVersion = (t.reviewVersion || 0) + 1);
-  $("styleOptions").hidden = full;
-  $("fullOptions").hidden = !full;
-  $("warning").textContent = "";
-  next.disabled = full;
-  t.full = full;
-  if (!full) return;
-  panel.textContent = "正在核对母版页面…";
-  const index = Number($("fullSource").value);
+
+async function inspectMasterPlan(t) {
+  if (!t.batch || t !== transfer) return;
+  t.masterLoading = true;
+  renderSetup(t);
   try {
-    const plan = await api(transferPath("inspect", t.batch), { index });
-    if (t !== transfer || version !== t.reviewVersion) return;
+    const plan = await api(transferPath("inspect", t.batch), { index: t.fullIndex });
+    if (t !== transfer) return;
     t.plan = plan;
-    t.index = index;
-    panel.innerHTML = `<div class="masterIdentity">
-        ${plan.thumbnail ? `<img alt="母版封面" src="${base}/api${transferPath("cover", t.batch, { index })}">` : ""}
-        <div><strong>${esc(plan.title)}</strong><small>${esc(plan.author || "未填写作者")} · ${plan.cover ? "沿用母版封面" : "母版未标注封面图"}</small></div>
-      </div><p>书名、作者、书籍资料和保留页来自母版。卷章、正文、插图和脚注来自目标书。</p>
-      <details><summary>核对页面用途 · ${plan.pages.length} 页</summary>
-        <p class="muted">保留页会复制整页内容。卷页和章页只取版式，按顺序循环套用。请检查自动识别结果。</p>
-        <div class="pageRoles">${plan.pages
-          .map(
-            (p) =>
-              `<label><span>${esc(p.label)}<small>${esc(p.path)}</small></span><select>${Object.entries(
-                roleNames,
-              )
-                .map(([key, label]) => option(key, label, p.role))
-                .join("")}</select></label>`,
-          )
-          .join("")}</div>
-      </details><small>${plan.warnings.map(esc).join(" ")}</small>`;
-    next.disabled = false;
+    t.masterLoading = false;
+    renderSetup(t);
   } catch (e) {
-    if (t !== transfer || version !== t.reviewVersion) return;
-    panel.innerHTML =
-      '<p class="danger">' +
-      esc(e.message) +
-      "</p>" +
-      button("retryMaster", "重新读取");
+    if (t === transfer) {
+      t.masterLoading = false;
+      renderSetup(t);
+      error(e);
+    }
   }
 }
-function masterLine(t) {
-  return `<div class="transferMaster"><span>母版</span><div><strong>${esc(t.title)}</strong><small>${esc(t.sampleName)}${t.ornaments ? " · 含装饰" : ""}</small></div>${!t.confirmed && !t.running ? button("restartTransfer", t.items.length ? "重新开始" : "重选", "") : ""}</div>`;
+
+function buildEffectiveRoles(t) {
+  if (!t.plan) return null;
+  return t.plan.pages.map((p, idx) => t.roleOverrides[idx] || p.role);
 }
-function targetPicker(t) {
-  const available = books.filter(
-    (b) => b.id !== t.source.id && !t.items.some((it) => it.source.id === b.id),
-  );
-  transferScreen(
-    1,
-    `${masterLine(t)}${t.warnings?.length ? `<p class="muted">${t.warnings.map(esc).join(" ")}</p>` : ""}<h3>选择要套用版式的书</h3>
-    <button class="masterDrop" data-do="localTargets">${icon("plus")}选择本地文件，可多选</button>
-    <p class="muted">TXT、EPUB、MOBI · 每本最多 100 MiB，每批最多 ${t.limit} 本。${t.mobi ? "" : "MOBI 需在运行合页的电脑上安装 Calibre，或设置 NOVEL_EBOOK_CONVERT 后重启。"}</p>
-    ${available.length ? `<h4>从书架多选</h4><div class="transferShelf" id="transferShelf">${available.map((b) => `<label class="transferCheck"><input type="checkbox" value="${esc(b.id)}"><span>${esc(b.title)}<small>${esc(b.author || "未填写作者")} · ${b.chapters} 章</small></span></label>`).join("")}</div>` : ""}
-    <div class="actions">${t.items.length ? button("transferList", "返回清单") : button("restartTransfer", "返回选母版")}${available.length ? '<button class="primary" data-do="shelfTargets" disabled>添加所选书籍</button>' : ""}</div>`,
-  );
-  if ($("transferShelf"))
-    $("transferShelf").onchange = () => {
-      const count = all("#transferShelf input:checked").length;
-      const b = actionEl("shelfTargets");
-      b.disabled = !count;
-      b.textContent = count ? "添加 " + count + " 本" : "添加所选书籍";
-    };
+
+async function startAnalysis(t) {
+  if (t !== transfer || !t.masterInfo || !t.targetSources.length) return;
+  try {
+    const options =
+      t.mode === "full"
+        ? {
+            mode: "full",
+            index: t.fullIndex,
+            roles: buildEffectiveRoles(t),
+            options: t.options,
+          }
+        : {
+            mode: "style",
+            sample: t.sample,
+            decorations: t.ornaments,
+          };
+    // Ensure a clean batch if user navigated back from preview and re-ran.
+    if (t.items.length) {
+      const oldBatch = t.batch;
+      t.items = [];
+      t.selected = null;
+      t.batch = null;
+      await closeBatchToken(oldBatch);
+      const file = t.masterSource instanceof File;
+      const info = await api(
+        "/migration/master" + (file ? "?name=" + encodeURIComponent(t.masterSource.name) : ""),
+        file ? t.masterSource : { project: t.masterSource.id },
+      );
+      if (t !== transfer) {
+        closeBatchToken(info.batch);
+        return;
+      }
+      t.batch = info.batch;
+      t.masterInfo = info;
+      if (t.mode === "full") {
+        t.plan = await api(transferPath("inspect", t.batch), { index: t.fullIndex });
+      }
+    }
+    const chosen = await api(transferPath("choose", t.batch), options);
+    if (t !== transfer) return;
+    t.full = t.mode === "full";
+    t.warnings = chosen.warnings || [];
+    t.ornaments = chosen.ornaments || 0;
+    t.sampleName = t.full
+      ? `全部沿用源本 · ${t.plan.title}`
+      : `仅迁移文字样式 · ${t.masterInfo.choices.find((c) => c.id === t.sample)?.label || ""}`;
+    t.items = t.targetSources.map((source) => ({
+      source,
+      key: String(++t.serial),
+    }));
+    await processTransfers(t, t.items, false);
+  } catch (e) {
+    if (t === transfer) error(e);
+  }
 }
+
 function transferDone(t) {
   return t.items.filter((it) => it.result).length;
 }
+
 function transferRow(it, i, t) {
   const name =
     it.result?.title ||
@@ -186,22 +540,40 @@ function transferRow(it, i, t) {
       : it.active
         ? it.active
         : it.info
-          ? "待生成"
+          ? "待导出"
           : "待解析";
   const count = it.info?.chapters.filter((ch) => ch.body).length;
+  const charsTxt = formatCharsCount(it.info?.chars);
   const extra = it.info
-    ? `${it.info.author || "未填写作者"} · ${count} 章${it.info.cover ? " · 有封面" : ""}`
+    ? [it.info.author || "未填作者", `${count} 章`, charsTxt, it.info.cover ? "含封面" : ""]
+        .filter(Boolean)
+        .join(" · ")
     : "";
   const content = `<span class="transferIndex">${String(i + 1).padStart(2, "0")}</span><span><strong>${esc(name)}</strong><small>${esc([it.source.name || "书架项目", extra].filter(Boolean).join(" · "))}</small></span>`;
-  const op = (action, text) =>
-    `<button data-do="${action}" data-i="${i}" aria-label="${text}第 ${i + 1} 本">${text}</button>`;
+  const op = (action, text, cls = "border") =>
+    `<button type="button" class="${cls}" data-do="${action}" data-i="${i}" aria-label="${text}第 ${i + 1} 本">${text}</button>`;
   return `<li class="transferRow" data-index="${i}">
-    ${it.info && !t.running ? `<button data-do="viewTarget" data-i="${i}" class="transferTitle" aria-pressed="${t.selected === it}">${content}</button>` : `<div class="transferTitle">${content}</div>`}
-    <div class="transferOps"><span class="${it.error ? "danger" : it.result ? "success" : "muted"}">${status}</span>
-    ${t.running ? "" : it.result ? op("editTransfer", "编辑") + op("getTransfer", "下载") : (it.error || !it.info ? op("retryTransfer", "重试") : "") + ((!t.confirmed || !it.info) && it.source instanceof File ? op("replaceTransfer", "重选") : "") + op("removeTarget", "移除")}</div>
-    ${it.info?.excluded?.length ? `<small>已替换目标附页 · ${it.info.excluded.map(esc).join("、")}</small>` : ""}
-    ${it.error ? `<small class="danger">${esc(it.error)}</small>` : ""}</li>`;
+    ${
+      it.info && !t.running
+        ? `<button type="button" data-do="viewTarget" data-i="${i}" class="transferTitle" aria-pressed="${t.selected === it}">${content}</button>`
+        : `<div class="transferTitle">${content}</div>`
+    }
+    <div class="transferOps">
+      <span class="${it.error ? "danger" : it.result ? "success" : "muted"}">${status}</span>
+      ${
+        t.running
+          ? ""
+          : it.result
+            ? op("editTransfer", "打开编辑") + op("getTransfer", "导出 EPUB", "primary")
+            : (it.error || !it.info ? op("retryTransfer", "重试") : "") +
+              op("removeTarget", "移除")
+      }
+    </div>
+    ${it.info?.excluded?.length ? `<small class="muted">已自动排除正文书附页：${it.info.excluded.map(esc).join("、")}</small>` : ""}
+    ${it.error ? `<small class="danger">${esc(it.error)}</small>` : ""}
+  </li>`;
 }
+
 function transferList(t, focusIndex) {
   const done = transferDone(t),
     ready = t.items.filter((it) => it.info && !it.result && !it.error).length,
@@ -210,36 +582,101 @@ function transferList(t, focusIndex) {
     t.selected = t.items.find((it) => it.info);
   const pending = t.items.filter((it) => !it.info && !it.error && !it.active);
   const main = t.running
-    ? button("stopTransfer", "停止后续处理")
-    : `${pending.length ? button("resumeTransfer", "继续解析 " + pending.length + " 本") : ""}${!t.confirmed ? button("moreTargets", icon("plus") + "添加书籍") : ""}${done ? button("allTransfers", icon("download") + "下载全部 ZIP", ready ? "border" : "primary") : ""}${ready ? button("confirmTransfer", "确认生成 " + ready + " 本新书", "primary") : ""}`;
+    ? button("stopTransfer", "停止处理")
+    : `${pending.length ? button("resumeTransfer", "继续解析 " + pending.length + " 本") : ""}
+       ${done > 1 ? button("allTransfers", icon("download") + "下载全部 ZIP", ready ? "border" : "primary") : ""}
+       ${ready ? button("confirmTransfer", "生成并存入书架（" + ready + " 本）", "border") + button("confirmAndExport", "一键生成并导出 EPUB", "primary") : ""}`;
+
+  const summaryBanner = `<div class="transferMaster">
+    <span>${t.full ? "全部沿用源本" : "仅迁移样式"}</span>
+    <div>
+      <strong>${esc(t.masterInfo.title)} → ${t.items.length === 1 ? esc(sourceLabel(t.items[0].source)) : `${t.items.length} 本正文书`}</strong>
+      <small>${esc(t.sampleName)}${t.warnings?.length ? " · " + esc(t.warnings[0]) : ""}</small>
+    </div>
+    ${!t.confirmed && !t.running ? button("backToSetup", "修改设置", "border") : ""}
+  </div>`;
+
   transferScreen(
-    t.confirmed ? 3 : 2,
-    `${masterLine(t)}
-    <div class="transferCounts" role="status"><strong>${t.running ? t.running + " " + t.progress + " / " + t.total : `共 ${t.items.length} 本`}</strong><span>${ready} 本待生成 · ${done} 本已生成${failed && !t.running ? button("viewFailures", failed + " 本失败", "danger") : ""}</span></div>
+    1,
+    `${summaryBanner}
+    <div class="transferCounts" role="status">
+      <strong>${t.running ? t.running + " " + t.progress + " / " + t.total : `共 ${t.items.length} 本`}</strong>
+      <span>${ready} 本待生成 · ${done} 本已入架${failed && !t.running ? button("viewFailures", failed + " 本失败", "danger") : ""}</span>
+    </div>
     ${t.running ? `<progress aria-label="批次进度" max="${t.total}" value="${t.progress}"></progress>` : ""}
-    <div class="transferGrid ${t.running || !t.selected ? "compact" : ""}"><ol class="transferRows">${t.items.map((it, i) => transferRow(it, i, t)).join("")}</ol>
-    ${t.running || !t.selected ? "" : '<div id="transferPreview"></div>'}</div>
-    <p class="muted">${t.running ? "完成当前书后停止，其余书可继续处理。" : done ? "新书已存入书架。下载的是本批生成时的版本。" : "选择书名核对章节。每本另存为迁移版，原书保留。"}</p>
-    <div class="actions">${!t.running ? button("dismiss", t.confirmed ? "返回书架" : "取消", "") : ""}${main}</div>`,
+    <div class="transferGrid ${t.running || !t.selected ? "compact" : ""}">
+      <ol class="transferRows">${t.items.map((it, i) => transferRow(it, i, t)).join("")}</ol>
+      ${t.running || !t.selected ? "" : '<div id="transferPreview"></div>'}
+    </div>
+    <p class="muted">${
+      t.running
+        ? "完成当前书后停止，不会修改任何原始文件。"
+        : done
+          ? "新书已存入书架。点击「导出 EPUB」将保存到默认导出文件夹（同名自动编号防覆盖）或弹出保存位置。"
+          : "请先在右侧预览封面、前后附页、目录与正文章节排版，确认无误后一键生成或导出。"
+    }</p>
+    <div class="actions">
+      ${!t.running ? button("dismiss", t.confirmed ? "完成并返回书架" : "取消", "") : ""}
+      ${main}
+    </div>`,
   );
   if ($("transferPreview")) showTransferPreview(t);
   const row = document.querySelector(`[data-index="${focusIndex}"]`);
-  if (t.running) actionEl("stopTransfer").focus({ preventScroll: true });
+  if (t.running) actionEl("stopTransfer")?.focus({ preventScroll: true });
   if (row) {
     row.scrollIntoView({ block: "nearest" });
     if (!t.running) row.querySelector("button")?.focus({ preventScroll: true });
   }
 }
+
 function showTransferPreview(t) {
   const it = t.selected,
     info = it.info;
-  it.chapter ||= (
+  const firstProse = (
     info.chapters.find((ch) => ch.text) || info.chapters.find((ch) => ch.body)
-  ).id;
+  )?.id;
+  it.chapter ||= firstProse;
+  const pages = info.pages || [];
+  const quickItems = [];
+  const coverPage = pages.find((p) => p.role === "cover");
+  const frontPage = pages.find((p) => p.role === "front");
+  const navPage = pages.find((p) => p.id === "nav");
+  const backPage = pages.find((p) => p.role === "back");
+  if (coverPage) quickItems.push({ id: coverPage.id, label: "封面" });
+  if (frontPage) quickItems.push({ id: frontPage.id, label: "前置附页" });
+  if (navPage) quickItems.push({ id: navPage.id, label: "目录" });
+  if (firstProse) quickItems.push({ id: firstProse, label: "正文首章" });
+  if (backPage) quickItems.push({ id: backPage.id, label: "后置附页" });
+
+  const allOptions = [...pages, ...info.chapters];
   const target = $("transferPreview");
-  target.innerHTML = `<strong>${esc(info.title)}</strong>${t.full ? `<small>沿用母版资料 · 正文来自《${esc(info.target)}》${info.excluded.length ? " · 已排除目标附页「" + info.excluded.map(esc).join("、") + "」" : ""}</small>` : ""}<select id="transferChapter" aria-label="预览章节">${[...(info.pages || []), ...info.chapters].map((ch) => option(ch.id, ch.title, it.chapter)).join("")}</select><iframe sandbox title="套用母版后的章节预览" id="transferPage"></iframe>`;
+  target.innerHTML = `<div class="transferPreviewHead">
+      <strong>${esc(info.title)}</strong>
+      <small>${
+        t.full
+          ? `样式/封面/资料来自源本 · 正文（${info.chapters.filter((c) => c.body).length} 章 / ${formatCharsCount(info.chars)}）来自《${esc(info.target)}》`
+          : `共 ${info.chapters.filter((c) => c.body).length} 章 · ${formatCharsCount(info.chars)}`
+      }</small>
+      ${info.warnings?.length ? `<small class="muted">${esc(info.warnings.slice(0, 2).join(" "))}</small>` : ""}
+    </div>
+    ${
+      quickItems.length
+        ? `<div class="transferQuickTabs" role="group" aria-label="快速切换预览">${quickItems
+            .map(
+              (q) =>
+                `<button type="button" class="border" data-do="jumpPreview" data-chapter="${esc(q.id)}" aria-pressed="${it.chapter === q.id}">${esc(q.label)}</button>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    <select id="transferChapter" aria-label="选择预览页面或章节">${allOptions.map((ch) => option(ch.id, ch.title, it.chapter)).join("")}</select>
+    <iframe sandbox title="迁移排版效果预览" id="transferPage"></iframe>`;
+
   const render = () => {
     it.chapter = $("transferChapter").value;
+    all(".transferQuickTabs button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.chapter === it.chapter)),
+    );
     $("transferPage").src =
       base +
       "/api" +
@@ -248,6 +685,7 @@ function showTransferPreview(t) {
   $("transferChapter").onchange = render;
   render();
 }
+
 async function processTransfers(t, items, confirm = false) {
   if (t !== transfer || t.running || !items.length) return;
   if (confirm) t.confirmed = true;
@@ -262,12 +700,12 @@ async function processTransfers(t, items, confirm = false) {
     it.active = t.running;
     transferList(t, t.items.indexOf(it));
     try {
-      if (confirm)
+      if (confirm) {
         it.result = await api(
           transferPath("confirm", t.batch, { key: it.key }),
           {},
         );
-      else {
+      } else {
         if (file && it.source.size > 100 * 1024 * 1024)
           throw Error("文件超过 100 MiB，请选择较小的书。");
         it.info = await api(
@@ -282,7 +720,7 @@ async function processTransfers(t, items, confirm = false) {
       it.error =
         e instanceof TypeError
           ? confirm
-            ? "未收到生成结果。重试可找回已完成的新书。"
+            ? "未收到生成结果，请重试。"
             : "连接中断，请重试。"
           : e.message || "操作失败，请重试。";
     }
@@ -290,114 +728,153 @@ async function processTransfers(t, items, confirm = false) {
     t.progress++;
   }
   t.running = null;
-  if (t === transfer)
+  if (t === transfer) {
     transferList(
       t,
       items.length === 1 && items[0].error
         ? t.items.indexOf(items[0])
         : undefined,
     );
+  }
 }
-async function addTargets(t, sources) {
-  if (t !== transfer) return;
-  if (sources.length + t.items.length > t.limit)
-    throw Error("每批最多 " + t.limit + " 本，请减少选择。");
-  const added = sources.map((source) => ({ source, key: String(++t.serial) }));
-  t.items.push(...added);
-  await processTransfers(t, added);
+
+async function exportMigratedItem(t, it) {
+  if (!it?.result) return;
+  const rawName = (it.result.title || it.info?.title || "迁移新书") + ".epub";
+  const filename = exportFolderStore.safeFileName(rawName, it.result.id);
+  const apiDownloadPath = "/api" + transferPath("download", t.batch, { key: it.key });
+
+  if (exportFolderStore.isMacNative()) {
+    const res = await exportFolderStore.nativeCall({
+      op: "exportProjectFile",
+      path: apiDownloadPath,
+      method: "GET",
+      body: null,
+      filename,
+    });
+    if (res?.cancelled) return;
+    notify(
+      res?.usedDefault
+        ? `已保存到默认位置：${res.filename}`
+        : `已导出 ${res?.filename || filename}`,
+    );
+    return;
+  }
+
+  let targetDir = await exportFolderStore.resolveWritableDirectoryOnClick();
+  if (targetDir.mode === "unavailable") {
+    const choice = await askWebUnavailableFolder(targetDir, { single: true });
+    if (choice === "cancel") return;
+    targetDir = choice === "fallback" ? { mode: "fallback" } : choice;
+  }
+
+  const response = await fetch(base + apiDownloadPath);
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw Error(err.error || "导出失败，请重试。");
+  }
+  const blob = await response.blob();
+
+  if (targetDir.mode === "directory") {
+    try {
+      const savedName = await exportFolderStore.writeWithoutReplacing(
+        targetDir.handle,
+        filename,
+        blob,
+      );
+      notify(`已保存到「${targetDir.name}」：${savedName}`);
+      return;
+    } catch (err) {
+      await askWebUnavailableFolder(
+        {
+          mode: "unavailable",
+          reason: err?.name === "NotFoundError" ? "missing" : "unauthorized",
+          name: targetDir.name,
+        },
+        { single: true, blob, filename },
+      );
+      return;
+    }
+  }
+
+  saveBlob(blob, filename);
+  notify("已导出 " + filename);
 }
-function chooseFiles(t, replace) {
+
+function chooseTargetFiles(t) {
   const input = $("transferFiles");
-  input.multiple = !replace;
+  input.multiple = true;
   input.value = "";
   input.onchange = () => {
     const files = [...input.files];
     if (!files.length || t !== transfer) return;
-    perform(async () => {
-      if (replace) {
-        await api(transferPath("remove", t.batch, { key: replace.key }), {});
-        if (t !== transfer) return;
-        replace.info = null;
-        replace.chapter = null;
-        replace.key = String(++t.serial);
-        replace.source = files[0];
-        await processTransfers(t, [replace]);
-      } else await addTargets(t, files);
-    });
+    if (files.length + t.targetSources.length > (t.masterInfo?.limit || 30)) {
+      error(Error("每批最多 30 本，请减少选择。"));
+      return;
+    }
+    t.targetSources.push(...files);
+    renderSetup(t);
   };
   input.click();
 }
+
 const transferActions = {
-  restartTransfer: () => {
-    if (transfer.items.length)
-      transferScreen(
-        0,
-        '<h3>重新选择母版？</h3><p>本批清单和预览将清空，原书会保留。</p><div class="actions">' +
-          button("transferList", "返回清单") +
-          button("resetTransfer", "重新选母版", "primary") +
-          "</div>",
-      );
-    else beginTransfer();
-  },
-  resetTransfer: beginTransfer,
   masterFile: () => {
     const t = transfer;
-    pick(".epub", (file) => readMaster(t, file));
+    pick(".epub", (file) => loadMasterSource(t, file));
   },
-  masterShelf: (b) => readMaster(transfer, books[Number(b.dataset.i)]),
-  useMaster: async () => {
-    const t = transfer,
-      sample = $("transferSample");
-    const options = t.full
-      ? {
-          mode: "full",
-          index: t.index,
-          roles: all(".pageRoles select").map((s) => s.value),
-        }
-      : {
-          mode: "style",
-          sample: sample.value,
-          decorations: $("ornaments").checked,
-        };
-    const info = await api(transferPath("choose", t.batch), options);
-    t.sampleName = t.full
-      ? "完整套用母版 · " +
-        t.plan.title +
-        " · " +
-        (t.plan.author || "未填写作者")
-      : "仅迁移样式 · " + sample.selectedOptions[0].text;
-    t.warnings = info.warnings;
-    if (t === transfer) {
-      t.ornaments = info.ornaments;
-      targetPicker(t);
-    }
+  clearMaster: () => {
+    const t = transfer;
+    const oldBatch = t.batch;
+    t.batch = null;
+    t.masterSource = null;
+    t.masterInfo = null;
+    t.plan = null;
+    t.roleOverrides = {};
+    renderSetup(t);
+    closeBatchToken(oldBatch);
   },
-  retryMaster: () => reviewMaster(transfer),
-  localTargets: () => chooseFiles(transfer),
-  shelfTargets: () =>
-    addTargets(
-      transfer,
-      all("#transferShelf input:checked").map((e) =>
-        books.find((b) => b.id === e.value),
-      ),
-    ),
+  localTargets: () => chooseTargetFiles(transfer),
+  removeSetupTarget: (b) => {
+    const t = transfer;
+    t.targetSources.splice(Number(b.dataset.i), 1);
+    renderSetup(t);
+  },
+  swapTransfer: () => {
+    const t = transfer;
+    if (!canSwapTransfer(t)) return;
+    const prevMaster = t.masterSource;
+    const prevTarget = t.targetSources[0];
+    t.targetSources = [prevMaster];
+    loadMasterSource(t, prevTarget);
+  },
+  showAllMasterPages: () => {
+    transfer.showAllPages = true;
+    renderSetup(transfer);
+    document.querySelector(".transferPagesReview")?.setAttribute("open", "");
+  },
+  startAnalysis: () => startAnalysis(transfer),
+  backToSetup: () => {
+    const t = transfer;
+    if (t.confirmed || t.running) return;
+    renderSetup(t);
+  },
   viewFailures: () => {
     const index = transfer.items.findIndex((it) => it.error);
+    if (index < 0) return;
     if (transfer.items[index].info) {
       transfer.selected = transfer.items[index];
       transferList(transfer);
     }
     const row = document.querySelector('[data-index="' + index + '"]');
-    row.querySelector("[data-do=retryTransfer]").focus();
-    row.scrollIntoView({ block: "nearest" });
+    row?.querySelector("[data-do=retryTransfer]")?.focus();
+    row?.scrollIntoView({ block: "nearest" });
   },
   resumeTransfer: () =>
     processTransfers(
       transfer,
       transfer.items.filter((it) => !it.info && !it.error),
     ),
-  moreTargets: () => targetPicker(transfer),
-  transferList: () => transferList(transfer),
   viewTarget: (b) => {
     const t = transfer;
     t.selected = t.items[Number(b.dataset.i)];
@@ -405,8 +882,13 @@ const transferActions = {
       el.setAttribute("aria-pressed", String(b === el)),
     );
     showTransferPreview(t);
-    b.closest(".transferRow").scrollIntoView({ block: "nearest" });
-    if (matchMedia("(max-width:720px)").matches) $("transferChapter").focus();
+    b.closest(".transferRow")?.scrollIntoView({ block: "nearest" });
+    if (matchMedia("(max-width:720px)").matches) $("transferChapter")?.focus();
+  },
+  jumpPreview: (b) => {
+    if (!$("transferChapter")) return;
+    $("transferChapter").value = b.dataset.chapter;
+    $("transferChapter").onchange();
   },
   removeTarget: async (b) => {
     const t = transfer,
@@ -415,14 +897,13 @@ const transferActions = {
     await api(transferPath("remove", t.batch, { key: it.key }), {});
     if (t !== transfer) return;
     t.items.splice(i, 1);
+    t.targetSources.splice(i, 1);
     if (t.items.length) transferList(t, Math.min(i, t.items.length - 1));
     else {
       t.confirmed = false;
-      targetPicker(t);
+      renderSetup(t);
     }
   },
-  replaceTransfer: (b) =>
-    chooseFiles(transfer, transfer.items[Number(b.dataset.i)]),
   retryTransfer: (b) => {
     const it = transfer.items[Number(b.dataset.i)];
     return processTransfers(transfer, [it], !!it.info);
@@ -433,6 +914,18 @@ const transferActions = {
       transfer.items.filter((it) => it.info && !it.result && !it.error),
       true,
     ),
+  confirmAndExport: async () => {
+    const t = transfer;
+    const targets = t.items.filter((it) => it.info && !it.result && !it.error);
+    await processTransfers(t, targets, true);
+    if (t !== transfer) return;
+    const done = t.items.filter((it) => it.result);
+    if (done.length === 1) {
+      await exportMigratedItem(t, done[0]);
+    } else if (done.length > 1) {
+      transferDownload("archive", "");
+    }
+  },
   editTransfer: async (b) => {
     const t = transfer;
     const book = await api(
@@ -441,9 +934,10 @@ const transferActions = {
     if (t === transfer) await open(book);
   },
   getTransfer: (b) =>
-    transferDownload("download", transfer.items[Number(b.dataset.i)].key),
+    exportMigratedItem(transfer, transfer.items[Number(b.dataset.i)]),
   allTransfers: () => transferDownload("archive", ""),
 };
+
 function transferDownload(op, key) {
   const a = document.createElement("a");
   a.href = base + "/api" + transferPath(op, transfer.batch, { key });

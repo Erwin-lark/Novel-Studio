@@ -2030,7 +2030,176 @@ progress {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   color: var(--dim);
-  margin-bottom: 24px;
+  margin-bottom: 14px;
+}
+.transferSteps.twoSteps {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.transferDual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  margin-bottom: 12px;
+}
+.transferSlot {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.transferSlotHead {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.transferBadge {
+  font-weight: 650;
+  font-size: 15px;
+  color: var(--ink);
+}
+.transferSwapCol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.transferSwapBtn {
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  min-height: 54px;
+}
+.transferCardBody,
+.transferPickedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+.transferInlineLabel {
+  margin: 0 !important;
+  font-size: 13px !important;
+}
+.transferCardOps {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+.transferTargetChips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.transferTargetChips li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.transferTargetChips span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.transferModeCard {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  flex: 1 1 280px;
+  align-items: flex-start !important;
+}
+.transferModeCard:has(:checked) {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.transferModeCard span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.transferNote {
+  font-size: 13px;
+  color: var(--dim);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+}
+.transferAdvanced {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--paper);
+}
+.transferAdvanced > summary {
+  font-weight: 600;
+  font-size: 14px;
+}
+.transferAdvancedBody {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.transferOptionGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 12px;
+  align-items: start;
+}
+.transferCheckGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.transferCheckGroup .transferCheck {
+  margin: 0 !important;
+  min-height: 32px;
+  font-weight: 450;
+}
+.transferPreviewHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.transferQuickTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.transferQuickTabs button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.transferQuickTabs button[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 760px) {
+  .transferDual,
+  .transferOptionGrid {
+    grid-template-columns: 1fr;
+  }
+  .transferSwapBtn {
+    width: 100%;
+    flex-direction: row;
+    min-height: 40px;
+  }
 }
 .transferSteps li {
   display: flex;
