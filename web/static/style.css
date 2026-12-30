@@ -2137,6 +2137,140 @@ progress {
   background: var(--canvas);
   border: 1px solid var(--border);
 }
+.transferMatterSummary,
+.transferMatterSection,
+.transferMatterReport {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.transferMatterReport {
+  padding: 7px 10px;
+  gap: 5px;
+}
+.transferMatterSummary {
+  margin: 12px 0;
+}
+.transferMatterSummaryHead,
+.transferMatterSectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.transferMatterSummaryHead strong,
+.transferMatterSectionHead strong,
+.transferMatterReport > strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.transferMatterList,
+.transferMatterReport ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.transferMatterReport ul {
+  gap: 4px;
+}
+.transferMatterList li,
+.transferMatterReport li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.transferMatterReport li {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.transferMatterName {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.transferMatterName small {
+  color: var(--dim);
+  font-size: 12px;
+}
+.transferMatterState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+.transferMatterBadge {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.transferMatterBadge[data-tone="ok"] {
+  background: #e9f6ef;
+  color: #166534;
+  border-color: #b7e2c8;
+}
+.transferMatterBadge[data-tone="warn"] {
+  background: #fef6e4;
+  color: #92400e;
+  border-color: #f4d89a;
+}
+.transferMatterBadge[data-tone="muted"] {
+  color: var(--dim);
+}
+.transferMatterRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.transferMatterRow {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 0 !important;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper) !important;
+}
+.transferMatterRow.is-disabled {
+  opacity: 0.6;
+}
+.transferMatterRow > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.transferMatterRow small {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+.transferMatterWarn {
+  color: #92400e !important;
+}
 .transferAdvanced {
   margin: 12px 0;
   border: 1px solid var(--border);
@@ -2192,7 +2326,8 @@ progress {
 }
 @media (max-width: 760px) {
   .transferDual,
-  .transferOptionGrid {
+  .transferOptionGrid,
+  .transferMatterRow {
     grid-template-columns: 1fr;
   }
   .transferSwapBtn {
@@ -2365,6 +2500,8 @@ progress {
 .transferIndex {
   color: var(--dim);
   font-size: 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .transferOps {
   gap: 4px;
@@ -2391,7 +2528,7 @@ progress {
 }
 #transferPage {
   width: 100%;
-  height: clamp(175px, 30dvh, 310px);
+  height: clamp(240px, 34dvh, 360px);
   border: 0;
   border-top: 1px solid var(--border);
 }

@@ -87,6 +87,9 @@ function newTransferState() {
       keep_back: true,
     },
     roleOverrides: {},
+    matterModes: {},
+    advancedOpen: false,
+    pagesReviewOpen: false,
     showAllPages: false,
     batch: null,
     masterInfo: null,
@@ -201,6 +204,79 @@ function renderTargetSlot(t) {
   </div>`;
 }
 
+function effectiveMatterPages(t) {
+  return (t.plan?.pages || [])
+    .map((p, idx) => ({ ...p, idx, role: t.roleOverrides[idx] || p.role }))
+    .filter((p) => p.role === "front" || p.role === "back");
+}
+
+function effectiveMatterMode(t, p) {
+  if (p.role === "front" && !t.options.keep_front) return "omit";
+  if (p.role === "back" && !t.options.keep_back) return "omit";
+  if (t.matterModes[p.idx]) return t.matterModes[p.idx];
+  return p.default_matter_mode || (p.replaceable ? "replace" : "omit");
+}
+
+function matterSummaryInfo(t, p) {
+  const mode = effectiveMatterMode(t, p);
+  if (mode === "replace") {
+    return {
+      badge: "源本样式 + 正文书内容",
+      tone: "ok",
+      detail:
+        p.matter_kind === "titlepage"
+          ? "填入正文书书籍信息（无对应内容则跳过）"
+          : "匹配正文书对应内容（无对应则自动跳过）",
+    };
+  }
+  if (mode === "keep_source") {
+    return {
+      badge: "保留源本原文与样式",
+      tone: "warn",
+      detail: "沿用源本此页全部文字与样式",
+    };
+  }
+  const disabledByGroup =
+    (p.role === "front" && !t.options.keep_front) ||
+    (p.role === "back" && !t.options.keep_back);
+  return {
+    badge: "跳过此页",
+    tone: "muted",
+    detail: disabledByGroup
+      ? "已在高级微调中关闭"
+      : p.matter_kind === "reader_guide"
+        ? "阅读器设置说明，目标书无对应内容"
+        : p.fallback_reason || "已设置为跳过",
+  };
+}
+
+function renderMatterSummary(t) {
+  if (t.mode !== "full" || !t.plan) return "";
+  const pages = effectiveMatterPages(t);
+  if (!pages.length) {
+    return `<div class="transferMatterSummary">
+      <div class="transferMatterSummaryHead"><strong>前后附页处理摘要</strong><small class="muted">源本无前置或后置附页</small></div>
+    </div>`;
+  }
+  return `<div class="transferMatterSummary">
+    <div class="transferMatterSummaryHead">
+      <strong>前后附页处理摘要</strong>
+      <small class="muted">默认保留源本视觉样式并替换为正文书内容；可在下方「高级微调 → 前后附页内容」逐页修改</small>
+    </div>
+    <ul class="transferMatterList">
+      ${pages
+        .map((p) => {
+          const info = matterSummaryInfo(t, p);
+          return `<li>
+            <span class="transferMatterName"><strong>${esc(p.label)}</strong><small>${esc(p.matter_kind_label || (p.role === "front" ? "前置" : "后置"))} · ${esc(p.path)}</small></span>
+            <span class="transferMatterState"><em class="transferMatterBadge" data-tone="${info.tone}">${esc(info.badge)}</em><small class="muted">${esc(info.detail)}</small></span>
+          </li>`;
+        })
+        .join("")}
+    </ul>
+  </div>`;
+}
+
 function renderAdvancedOptions(t) {
   const info = t.masterInfo;
   if (!info) return "";
@@ -215,13 +291,14 @@ function renderAdvancedOptions(t) {
   }
   const plan = t.plan;
   const pages = plan?.pages || [];
+  const matterPages = effectiveMatterPages(t);
   const specialPages = pages
     .map((p, idx) => ({ ...p, idx, role: t.roleOverrides[idx] || p.role }))
     .filter((p) => t.showAllPages || p.role !== "chapter");
   const roleCountLabel = plan?.summary
     ? `封面 ${plan.summary.cover} · 前置 ${plan.summary.front} · 卷版式 ${plan.summary.volume} · 章版式 ${plan.summary.chapter} · 后置 ${plan.summary.back}`
     : `${pages.length} 页`;
-  return `<details class="transferAdvanced">
+  return `<details class="transferAdvanced" ${t.advancedOpen ? "open" : ""}>
     <summary>高级微调（可选）</summary>
     <div class="transferAdvancedBody">
       ${
@@ -239,13 +316,43 @@ function renderAdvancedOptions(t) {
         <div class="transferCheckGroup">
           <label class="transferCheck"><input type="checkbox" id="optAuthorFallback" ${t.options.author_fallback ? "checked" : ""}>源本未填作者时，补充正文书作者</label>
           <label class="transferCheck"><input type="checkbox" id="optKeepCover" ${t.options.keep_cover ? "checked" : ""}>沿用源本封面与封面页</label>
-          <label class="transferCheck"><input type="checkbox" id="optKeepFront" ${t.options.keep_front ? "checked" : ""}>沿用源本前置页（扉页 / 制作说明 / 简介等）</label>
-          <label class="transferCheck"><input type="checkbox" id="optKeepBack" ${t.options.keep_back ? "checked" : ""}>沿用源本后置页（完本感言 / 后记等）</label>
+          <label class="transferCheck"><input type="checkbox" id="optKeepFront" ${t.options.keep_front ? "checked" : ""}>启用源本前置附页（默认保留样式、替换为正文书内容）</label>
+          <label class="transferCheck"><input type="checkbox" id="optKeepBack" ${t.options.keep_back ? "checked" : ""}>启用源本后置附页（默认保留样式、替换为正文书内容）</label>
         </div>
       </div>
       ${
+        matterPages.length
+          ? `<div class="transferMatterSection">
+              <div class="transferMatterSectionHead">
+                <strong>前后附页内容</strong>
+                <small class="muted">每张附页可单独设置：用源本样式填入正文书内容、保留源本原文或跳过。</small>
+              </div>
+              <div class="transferMatterRows">${matterPages
+                .map((p) => {
+                  const mode = effectiveMatterMode(t, p);
+                  const groupOff =
+                    (p.role === "front" && !t.options.keep_front) ||
+                    (p.role === "back" && !t.options.keep_back);
+                  return `<label class="transferMatterRow ${groupOff ? "is-disabled" : ""}">
+                    <span>
+                      <strong>${esc(p.label)}</strong>
+                      <small>${esc(p.matter_kind_label || "")} · ${esc(p.path)}</small>
+                      ${!p.replaceable && p.fallback_reason ? `<small class="transferMatterWarn">${esc(p.fallback_reason)}</small>` : ""}
+                    </span>
+                    <select data-matter-index="${p.idx}" ${groupOff ? "disabled" : ""}>
+                      <option value="replace" ${mode === "replace" ? "selected" : ""} ${p.replaceable ? "" : "disabled"}>使用源本样式 + 填入正文书对应内容</option>
+                      <option value="keep_source" ${mode === "keep_source" ? "selected" : ""}>保留源本原文字与样式</option>
+                      <option value="omit" ${mode === "omit" ? "selected" : ""}>跳过此页</option>
+                    </select>
+                  </label>`;
+                })
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+      ${
         pages.length
-          ? `<details class="transferPagesReview">
+          ? `<details class="transferPagesReview" ${t.pagesReviewOpen ? "open" : ""}>
               <summary>核对页面用途 · ${esc(roleCountLabel)}</summary>
               <p class="muted">已自动识别封面、前后附页、分卷页和正文章页版型。如某页识别有误，可手动改选；章页和卷页只取版式，不会带入源本正文。</p>
               <div class="pageRoles">${specialPages
@@ -301,7 +408,7 @@ function renderSetup(t) {
       <label class="transferCheck transferModeCard">
         <input type="radio" name="mode" value="full" ${t.mode === "full" ? "checked" : ""}>
         <span><strong>除正文和正文章节结构外，全部沿用源本（推荐）</strong>
-        <small>完整保留源本封面、书名资料、CSS 样式、字体、装饰图与前后附页；仅迁入正文书的章节与原文文字。</small></span>
+        <small>保留源本封面、CSS 样式、字体、装饰图与前后附页视觉样式；前后附页文字默认替换为正文书对应内容，正文原样迁入。</small></span>
       </label>
       <label class="transferCheck transferModeCard">
         <input type="radio" name="mode" value="style" ${t.mode === "style" ? "checked" : ""}>
@@ -310,6 +417,7 @@ function renderSetup(t) {
       </label>
     </fieldset>
 
+    ${renderMatterSummary(t)}
     ${t.plan?.warnings?.length && t.mode === "full" ? `<p class="transferNote">${t.plan.warnings.map(esc).join(" ")}</p>` : ""}
     ${renderAdvancedOptions(t)}
 
@@ -366,7 +474,20 @@ function bindSetupEvents(t) {
     $("fullSource").onchange = () => {
       t.fullIndex = Number($("fullSource").value);
       t.roleOverrides = {};
+      t.matterModes = {};
       inspectMasterPlan(t);
+    };
+  }
+  const advEl = document.querySelector(".transferAdvanced");
+  if (advEl) {
+    advEl.ontoggle = () => {
+      t.advancedOpen = advEl.open;
+    };
+  }
+  const revEl = document.querySelector(".transferPagesReview");
+  if (revEl) {
+    revEl.ontoggle = () => {
+      t.pagesReviewOpen = revEl.open;
     };
   }
   if ($("optTitleFrom")) {
@@ -387,16 +508,25 @@ function bindSetupEvents(t) {
   if ($("optKeepFront")) {
     $("optKeepFront").onchange = () => {
       t.options.keep_front = $("optKeepFront").checked;
+      renderSetup(t);
     };
   }
   if ($("optKeepBack")) {
     $("optKeepBack").onchange = () => {
       t.options.keep_back = $("optKeepBack").checked;
+      renderSetup(t);
     };
   }
+  all(".transferMatterRows select").forEach((sel) => {
+    sel.onchange = () => {
+      t.matterModes[Number(sel.dataset.matterIndex)] = sel.value;
+      renderSetup(t);
+    };
+  });
   all(".pageRoles select").forEach((sel) => {
     sel.onchange = () => {
       t.roleOverrides[Number(sel.dataset.pageIndex)] = sel.value;
+      renderSetup(t);
     };
   });
 }
@@ -408,6 +538,7 @@ async function loadMasterSource(t, source) {
   t.masterInfo = null;
   t.plan = null;
   t.roleOverrides = {};
+  t.matterModes = {};
   t.showAllPages = false;
   t.masterSource = source;
   t.masterLoading = true;
@@ -466,6 +597,14 @@ function buildEffectiveRoles(t) {
   return t.plan.pages.map((p, idx) => t.roleOverrides[idx] || p.role);
 }
 
+function buildEffectiveMatterModes(t) {
+  const result = {};
+  for (const p of effectiveMatterPages(t)) {
+    result[String(p.idx)] = effectiveMatterMode(t, p);
+  }
+  return result;
+}
+
 async function startAnalysis(t) {
   if (t !== transfer || !t.masterInfo || !t.targetSources.length) return;
   try {
@@ -475,7 +614,7 @@ async function startAnalysis(t) {
             mode: "full",
             index: t.fullIndex,
             roles: buildEffectiveRoles(t),
-            options: t.options,
+            options: { ...t.options, matter_modes: buildEffectiveMatterModes(t) },
           }
         : {
             mode: "style",
@@ -639,14 +778,33 @@ function showTransferPreview(t) {
   const pages = info.pages || [];
   const quickItems = [];
   const coverPage = pages.find((p) => p.role === "cover");
-  const frontPage = pages.find((p) => p.role === "front");
+  const frontPages = pages.filter((p) => p.role === "front");
   const navPage = pages.find((p) => p.id === "nav");
-  const backPage = pages.find((p) => p.role === "back");
+  const backPages = pages.filter((p) => p.role === "back");
   if (coverPage) quickItems.push({ id: coverPage.id, label: "封面" });
-  if (frontPage) quickItems.push({ id: frontPage.id, label: "前置附页" });
+  frontPages.slice(0, 3).forEach((p, idx) =>
+    quickItems.push({ id: p.id, label: p.title || (frontPages.length > 1 ? `前置 ${idx + 1}` : "前置附页") }),
+  );
   if (navPage) quickItems.push({ id: navPage.id, label: "目录" });
   if (firstProse) quickItems.push({ id: firstProse, label: "正文首章" });
-  if (backPage) quickItems.push({ id: backPage.id, label: "后置附页" });
+  backPages.slice(0, 3).forEach((p, idx) =>
+    quickItems.push({ id: p.id, label: p.title || (backPages.length > 1 ? `后置 ${idx + 1}` : "后置附页") }),
+  );
+
+  const report = info.matter_report || [];
+  const reportHtml = report.length
+    ? `<div class="transferMatterReport">
+        <strong>附页处理结果</strong>
+        <ul>${report
+          .map(
+            (r) =>
+              `<li><span>${esc(r.label)}</span><small class="transferMatterBadge" data-tone="${
+                r.action === "replaced" ? "ok" : r.action === "kept" ? "warn" : "muted"
+              }">${esc(r.status_text)}</small></li>`,
+          )
+          .join("")}</ul>
+      </div>`
+    : "";
 
   const allOptions = [...pages, ...info.chapters];
   const target = $("transferPreview");
@@ -654,11 +812,12 @@ function showTransferPreview(t) {
       <strong>${esc(info.title)}</strong>
       <small>${
         t.full
-          ? `样式/封面/资料来自源本 · 正文（${info.chapters.filter((c) => c.body).length} 章 / ${formatCharsCount(info.chars)}）来自《${esc(info.target)}》`
+          ? `样式/封面/字体来自源本 · 正文（${info.chapters.filter((c) => c.body).length} 章 / ${formatCharsCount(info.chars)}）来自《${esc(info.target)}》`
           : `共 ${info.chapters.filter((c) => c.body).length} 章 · ${formatCharsCount(info.chars)}`
       }</small>
       ${info.warnings?.length ? `<small class="muted">${esc(info.warnings.slice(0, 2).join(" "))}</small>` : ""}
     </div>
+    ${reportHtml}
     ${
       quickItems.length
         ? `<div class="transferQuickTabs" role="group" aria-label="快速切换预览">${quickItems
