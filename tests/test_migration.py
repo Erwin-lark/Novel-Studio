@@ -388,6 +388,143 @@ class MigrationTests(unittest.TestCase):
                 self.action('stage', body='正文'.encode(), name='原文.txt')
             self.assertFalse(self.shelf.list())
 
+    def test_epub2_master_front_back_header_img_seq_title_and_legacy_fonts(self):
+        from test_integration import PNG
+        master = epub2_duokan_master(PNG)
+        q = self.migrations.action('master', {'name': 'epub2-master.epub'}, master)
+        self.params = {'batch': q['batch']}
+        review = self.action('inspect', body={})
+        roles = [p['role'] for p in review['pages']]
+        self.assertEqual(roles, ['cover', 'front', 'front', 'volume', 'chapter', 'chapter', 'back'])
+        self.assertEqual(review['summary'], {'cover': 1, 'front': 2, 'volume': 1, 'chapter': 2, 'back': 1, 'omit': 0})
+
+        self.action('choose', body={'mode': 'full'})
+        target_raw = fixture('新编正文', '加料独有段落')
+        # Add an extra prologue chapter with subheading and a *** scene break to target.
+        with zipfile.ZipFile(io.BytesIO(target_raw)) as z:
+            ch = z.read('OEBPS/chapter.xhtml').decode()
+            target = replace_files(target_raw, {
+                'OEBPS/chapter.xhtml': ch.replace('第1章 起点', '第1章 晨曦初露').replace('第一段正文', '第一段正文</p><p>***</p><p>分隔后正文')
+            })
+        info = self.action('stage', body=target, name='target.epub')
+        self.assertTrue(info['cover'])
+        self.assertGreater(info['chars'], 0)
+        res = self.action('confirm')
+        with zipfile.ZipFile(self.action('download')[0]) as z:
+            self.assertIsNone(z.testzip())
+            opf = parse_xml(z.read('EPUB/package.opf'))
+            self.assertEqual(opf.findtext('.//{http://purl.org/dc/elements/1.1/}title'), '源本精排')
+            self.assertTrue(opf.findall('.//{*}meta[@name="cover"]'))
+            xhtmls = {p: z.read(p).decode() for p in z.namelist() if p.endswith('.xhtml')}
+            all_html = '\n'.join(xhtmls.values())
+            for expected in ['制作说明', '内容简介引用段', '完本感言', 'top-img-box', 'topimg.png',
+                             '<span class="chapter-sequence-number">第1章</span><br />', '晨曦初露',
+                             'class="cc"', 'cc.png', '加料独有段落', '分隔后正文', 'local("宋体")']:
+                self.assertIn(expected, all_html)
+            self.assertNotIn('源本旧正文', all_html)
+            self.assertNotIn('res:///', all_html)
+            self.assertNotIn('file:///', all_html)
+            self.assertNotIn(', ;', all_html)
+            # Confirm normalized target prose is preserved without loss.
+            chapter_texts = ''.join(text_of(parse_xml(html)) for path, html in xhtmls.items() if path.startswith('EPUB/n'))
+            self.assertIn('第1章晨曦初露', chapter_texts.replace(' ', '').replace('\n', ''))
+            self.assertIn('分隔后正文', chapter_texts)
+
+    def test_full_master_options_override_title_author_and_matter(self):
+        from test_integration import PNG
+        master = epub2_duokan_master(PNG)
+        q = self.migrations.action('master', {'name': 'epub2-master.epub'}, master)
+        self.params = {'batch': q['batch']}
+        self.action('inspect', body={})
+        self.action('choose', body={
+            'mode': 'full',
+            'options': {
+                'title_from': 'target',
+                'author_fallback': True,
+                'keep_front': False,
+                'keep_back': False,
+            },
+        })
+        self.action('stage', body=fixture('目标书名', '目标独有正文'), name='target.epub')
+        res = self.action('confirm')
+        self.assertEqual(res['title'], '目标书名 · 迁移版')
+        with zipfile.ZipFile(self.action('download')[0]) as z:
+            opf = parse_xml(z.read('EPUB/package.opf'))
+            self.assertEqual(opf.findtext('.//{http://purl.org/dc/elements/1.1/}title'), '目标书名')
+            self.assertEqual(opf.findtext('.//{http://purl.org/dc/elements/1.1/}creator'), '测试作者')
+            all_html = ''.join(z.read(p).decode() for p in z.namelist() if p.endswith('.xhtml'))
+            self.assertNotIn('制作说明', all_html)
+            self.assertNotIn('完本感言', all_html)
+            self.assertIn('目标独有正文', all_html)
+            self.assertIn('topimg.png', all_html)
+
+
+def epub2_duokan_master(png_bytes):
+    pages = {
+        'Text/cover.html': ('Cover', '<body><div class="cover"><img class="cover" src="../Images/cover.jpg" alt=""/></div></body>'),
+        'Text/instruction.html': ('简版制作说明', '<body class="speci"><div class="oval"><h3 class="ovaltitle">制作说明</h3><p class="ovaltxt">排版说明文字。</p></div></body>'),
+        'Text/pretxt.html': ('', '<body><h3 title="内容简介" style="display: none;" id="sigil_toc_id_1"></h3><div class="foot"><blockquote><p>内容简介引用段。</p></blockquote></div></body>'),
+        'Text/chapter1.html': ('chapter 1 - 0', '<body class="head"><h1 class="vol-title"><span>第一卷</span><br/> 卷名示例</h1></body>'),
+        'Text/chapter2.html': ('chapter 2 - 0', '<body><div class="top-img-box"><img class="top-img" src="../Images/topimg.png" alt="top"/></div><h2 class="chapter-title"><span class="chapter-sequence-number">第一章</span><br/> 源本旧标题</h2><p>源本旧正文首段。</p><div class="cc"><img class="cc" src="../Images/cc.png" alt="cc"/></div><p>源本旧正文次段。</p></body>'),
+        'Text/chapter3.html': ('chapter 3 - 0', '<body><div class="top-img-box"><img class="top-img" src="../Images/topimg.png" alt="top"/></div><h2 class="chapter-title"><span class="chapter-sequence-number">第二章</span><br/> 源本第二章</h2><p>源本旧正文三段。</p><div class="cc"><img class="cc" src="../Images/cc.png" alt="cc"/></div><p>源本旧正文四段。</p></body>'),
+        'Text/post.html': ('', '<body><h1 class="post">完本感言</h1><p class="ps">感谢阅读。</p></body>'),
+    }
+    css_fonts = '''@font-face {
+        font-family: "zw";
+        src: local("宋体"), local("Songti SC"), url(../Fonts/zw.ttf), url(res:///opt/sony/ebook/FONT/zw.ttf), url(file:///mnt/us/DK_System/system/fonts/zw.ttf);
+    }'''
+    css_main = '''@import url("../Styles/fonts.css");
+    body { font-family: "zw", serif; }
+    .speci { background: #c10e2f url(../Images/missing-bg.png) no-repeat top; }
+    h2.chapter-title { text-align: center; }
+    span.chapter-sequence-number { font-size: 0.7em; }
+    .top-img-box, .cc { text-align: center; }'''
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        z.writestr('mimetype', 'application/epub+zip')
+        z.writestr('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+        manifest = ['<item id="ncxtoc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+                    '<item id="fonts_css" href="Styles/fonts.css" media-type="text/css"/>',
+                    '<item id="main_css" href="Styles/main.css" media-type="text/css"/>',
+                    '<item id="cover.jpg" href="Images/cover.jpg" media-type="image/jpeg"/>',
+                    '<item id="topimg.png" href="Images/topimg.png" media-type="image/png"/>',
+                    '<item id="cc.png" href="Images/cc.png" media-type="image/png"/>']
+        z.writestr('OEBPS/Styles/fonts.css', css_fonts)
+        z.writestr('OEBPS/Styles/main.css', css_main)
+        z.writestr('OEBPS/Images/cover.jpg', png_bytes)
+        z.writestr('OEBPS/Images/topimg.png', png_bytes)
+        z.writestr('OEBPS/Images/cc.png', png_bytes)
+        spine = []
+        for idx, (path, (title, body)) in enumerate(pages.items()):
+            iid = f'p{idx}'
+            manifest.append(f'<item id="{iid}" href="{path}" media-type="application/xhtml+xml"/>')
+            spine.append(f'<itemref idref="{iid}"/>')
+            z.writestr('OEBPS/' + path, f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>{title}</title><link rel="stylesheet" href="../Styles/fonts.css" type="text/css"/><link rel="stylesheet" href="../Styles/main.css" type="text/css"/></head>{body}</html>')
+        z.writestr('OEBPS/toc.ncx', '''<?xml version="1.0" encoding="utf-8"?>
+        <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+          <head><meta name="dtb:uid" content="epub2-test"/></head><docTitle><text>源本精排</text></docTitle>
+          <navMap>
+            <navPoint id="np1" playOrder="1"><navLabel><text>制作说明</text></navLabel><content src="Text/instruction.html"/></navPoint>
+            <navPoint id="np2" playOrder="2"><navLabel><text>内容简介</text></navLabel><content src="Text/pretxt.html#sigil_toc_id_1"/></navPoint>
+            <navPoint id="np3" playOrder="3"><navLabel><text>第一卷 卷名示例</text></navLabel><content src="Text/chapter1.html"/>
+              <navPoint id="np4" playOrder="4"><navLabel><text>第一章 源本旧标题</text></navLabel><content src="Text/chapter2.html"/></navPoint>
+              <navPoint id="np5" playOrder="5"><navLabel><text>第二章 源本第二章</text></navLabel><content src="Text/chapter3.html"/></navPoint>
+            </navPoint>
+            <navPoint id="np6" playOrder="6"><navLabel><text>完本感言</text></navLabel><content src="Text/post.html"/></navPoint>
+          </navMap>
+        </ncx>''')
+        z.writestr('OEBPS/content.opf', '''<?xml version="1.0" encoding="utf-8"?>
+        <package version="2.0" unique-identifier="uid" xmlns="http://www.idpf.org/2007/opf">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:identifier id="uid">epub2-test</dc:identifier>
+            <dc:title>源本精排</dc:title>
+            <dc:language>zh-CN</dc:language>
+            <dc:rights>EasyPub Synthetic</dc:rights>
+            <meta name="cover" content="cover.jpg"/>
+          </metadata>
+          <manifest>''' + ''.join(manifest) + '</manifest><spine toc="ncxtoc">' + ''.join(spine) + '</spine></package>')
+    return out.getvalue()
+
 
 def illustrated_master(cover=None, ornament=None, font=None):
     from test_integration import PNG

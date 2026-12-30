@@ -90,6 +90,7 @@ class Batch:
         self.full_sources = []
         self.plan = None
         self.full = None
+        self.full_options = {}
         self.profile = None
         self.items = {}
         self.touched = time.monotonic()
@@ -176,12 +177,21 @@ class Batch:
             raise BookError('封面格式不支持缩略图，请预览封面页。')
         return (self.plan.root / 'assets' / safe_path(path)).read_bytes(), media
 
-    def choose(self, key, decorations, mode='style', index=0, roles=None):
+    def choose(self, key, decorations, mode='style', index=0, roles=None, options=None):
         if mode == 'full' and not self.items:
             if self.plan is None or self.plan_index != index:
                 self.inspect(index)
-            warnings = self.plan.compile(roles)
+            opts = dict(options or {})
+            effective_roles = roles if roles is not None else [p['role'] for p in self.plan.pages]
+            if opts.get('keep_front') is False:
+                effective_roles = ['omit' if r == 'front' else r for r in effective_roles]
+            if opts.get('keep_back') is False:
+                effective_roles = ['omit' if r == 'back' else r for r in effective_roles]
+            if opts.get('keep_cover') is False:
+                effective_roles = ['omit' if r == 'cover' else r for r in effective_roles]
+            warnings = self.plan.compile(effective_roles)
             self.full = self.plan
+            self.full_options = opts
             self.profile = None
             return {'warnings': warnings, 'ornaments': 0}
         if mode != 'style':
@@ -237,9 +247,19 @@ class Batch:
             state.pop('edition', None)
             state.pop('target_title', None)
             if self.full:
-                state['target_title'] = state['metadata']['title']
+                target_meta = copy.deepcopy(state['metadata'])
+                target_cover = copy.deepcopy(state['cover'])
+                state['target_title'] = target_meta['title']
                 state['style'] = new_state()['style']
                 self.full.install(directory, state)
+                if self.full_options.get('title_from') == 'target':
+                    state['metadata']['title'] = target_meta['title']
+                    state.pop('target_title', None)
+                if self.full_options.get('author_fallback') and not state['metadata'].get('author', '').strip():
+                    if target_meta.get('author', '').strip():
+                        state['metadata']['author'] = target_meta['author'].strip()
+                if self.full_options.get('keep_cover') is False:
+                    state['cover'] = target_cover if target_cover.get('kind') in {'source', 'custom'} else {'kind': 'none'}
                 self.stage.apply_op(state, {'op': 'metadata', 'values': state['metadata'].copy()})
                 excluded = self.exclude_matter(state, directory)
             else:
@@ -256,6 +276,9 @@ class Batch:
                 if issues:
                     raise BookError('无法完整套用，请核对母版和目标书的引用：' + '；'.join(issues[:3]))
                 renderer.edition.prune()
+                css_warnings = sorted(renderer.edition.css_warnings)
+            else:
+                css_warnings = []
             self.stage.save({'state': state, 'events': [], 'undo': [], 'redo': []})
             size = sum(f.stat().st_size for f in directory.rglob('*') if f.is_file())
             if size + sum(i['size'] for i in self.items.values()) > 1024**3:
@@ -265,13 +288,17 @@ class Batch:
                         for n, active in walk(state['tree']) if active and not n.get('alias')]
             if not any(ch['body'] for ch in chapters):
                 raise BookError('目标书没有已纳入的正文。')
+            total_chars = sum(view['segment_counts'][cid]['chars']
+                              for n, active in walk(state['tree']) if active and not n.get('alias')
+                              for cid in n['segments'])
             info = {'title': state['metadata']['title'], 'author': state['metadata']['author'],
-                    'chapters': chapters, 'cover': state['cover']['kind'] != 'none'}
+                    'chapters': chapters, 'chars': total_chars, 'cover': state['cover']['kind'] != 'none'}
             if self.full:
                 layout_pages = renderer.edition.aux
-                info.update(target=state['target_title'], excluded=excluded,
-                            pages=[{'id': k, 'title': p['title']} for k, p in layout_pages.items()]
-                                  + [{'id': 'nav', 'title': '目录'}])
+                info.update(target=state.get('target_title', state['metadata']['title']), excluded=excluded,
+                            warnings=css_warnings,
+                            pages=[{'id': k, 'title': p['title'], 'role': p['role']} for k, p in layout_pages.items()]
+                                  + [{'id': 'nav', 'title': '目录', 'role': 'nav'}])
             self.items[key] = dict(pid=pid, guard=guard, source=project, digest=digest, size=size, summary=info, result=None)
             return info
         except Exception:
@@ -435,7 +462,7 @@ class Migrations:
                 return batch.action(operation, params, payload)
             if operation == 'choose':
                 return batch.choose(payload.get('sample'), payload.get('decorations'), payload.get('mode', 'style'),
-                                    payload.get('index', 0), payload.get('roles'))
+                                    payload.get('index', 0), payload.get('roles'), payload.get('options'))
             if operation == 'inspect':
                 return batch.inspect(payload.get('index', 0))
             if operation == 'cover':
