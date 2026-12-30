@@ -253,7 +253,7 @@ class MigrationTests(unittest.TestCase):
         info = self.action('stage', body=raw, name='同名.txt')
         self.action('stage', 'b', raw.replace('松林'.encode(), '溪流'.encode()), name='同名.txt')
         self.assertEqual(info['target'], '同名')
-        self.assertIn('扉页', self.action('preview', chapter='page-1').decode())
+        self.assertIn('书籍信息', self.action('preview', chapter='page-1').decode())
         self.assertIn('明月', self.action('preview', chapter='nav').decode())
         first = self.action('confirm')
         second = self.action('confirm', 'b')
@@ -268,9 +268,10 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual([ref.get('linear', 'yes') for ref in refs], ['yes'])
             book = b''.join(z.read(path) for path in z.namelist()).decode(errors='ignore')
             book += ''.join(text_of(parse_xml(z.read(path))) for path in z.namelist() if path.endswith('.xhtml'))
-            for missing in ['母版原文', '溪流', 'data-studio-slot', 'scripted()', '旧章名']:
+            for missing in ['母版原文', '溪流', 'data-studio-slot', 'scripted()', '旧章名', '印记']:
                 self.assertNotIn(missing, book)
-            for expected in ['晨', '松林', '云汀', '印记', '山水出版社', 'class="chapter-list"', 'ornament.png', 'cover-image']:
+            for expected in ['晨', '松林', '云汀', '山水出版社', '原文标题：同名', '总计章节：总计 3 章',
+                             'class="titlepage"', 'class="chapter-list"', 'ornament.png', 'cover-image']:
                 self.assertIn(expected, book)
             self.assertEqual(book.count('class="night"'), 2)
             self.assertEqual(book.count('class="day"'), 1)
@@ -417,11 +418,13 @@ class MigrationTests(unittest.TestCase):
             self.assertTrue(opf.findall('.//{*}meta[@name="cover"]'))
             xhtmls = {p: z.read(p).decode() for p in z.namelist() if p.endswith('.xhtml')}
             all_html = '\n'.join(xhtmls.values())
-            for expected in ['制作说明', '内容简介引用段', '完本感言', 'top-img-box', 'topimg.png',
+            for expected in ['class="speci"', 'class="oval"', 'class="ovaltitle"', 'class="ovaltxt"',
+                             '原文标题：新编正文', 'top-img-box', 'topimg.png',
                              '<span class="chapter-sequence-number">第1章</span><br />', '晨曦初露',
                              'class="cc"', 'cc.png', '加料独有段落', '分隔后正文', 'local("宋体")']:
                 self.assertIn(expected, all_html)
-            self.assertNotIn('源本旧正文', all_html)
+            for leaked in ['源本旧正文', '排版说明文字', '内容简介引用段', '完本感言', '感谢阅读']:
+                self.assertNotIn(leaked, all_html)
             self.assertNotIn('res:///', all_html)
             self.assertNotIn('file:///', all_html)
             self.assertNotIn(', ;', all_html)
@@ -457,6 +460,132 @@ class MigrationTests(unittest.TestCase):
             self.assertNotIn('完本感言', all_html)
             self.assertIn('目标独有正文', all_html)
             self.assertIn('topimg.png', all_html)
+
+    def test_styled_front_back_replaces_target_info_intro_afterword_and_links(self):
+        from test_integration import PNG
+        master = epub2_duokan_master(PNG)
+        with zipfile.ZipFile(io.BytesIO(master)) as z:
+            inst = z.read('OEBPS/Text/instruction.html').decode()
+            inst = inst.replace(
+                '</head>',
+                '<style>.oval{background:rgba(0,0,0,0.6);border:3px solid #ac6d27}.ovaltitle{color:#F9CC3A}.ovaltxt{color:#A5C036}.ovalnote{color:#E2DA9A}.line{border:dotted #A2906A}</style></head>'
+            ).replace(
+                '<body class="speci">',
+                '<body class="speci"><div class="shadow">'
+            ).replace(
+                '</div></body>',
+                '<hr class="line"/><p class="ovalnote">旧注</p></div></div></body>'
+            )
+            ins2 = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title></head><body><p>为了获得最佳阅读效果，请使用多看阅读设置：</p><ol><li>排版设为无</li><li>背景为预设</li><li>字体大小</li></ol></body></html>'
+            opf = z.read('OEBPS/content.opf').decode()
+            opf = opf.replace('<item id="p1" href="Text/instruction.html" media-type="application/xhtml+xml"/>',
+                              '<item id="p1" href="Text/instruction.html" media-type="application/xhtml+xml"/><item id="p_ins2" href="Text/ins2.html" media-type="application/xhtml+xml"/>')
+            opf = opf.replace('<itemref idref="p1"/>', '<itemref idref="p1"/><itemref idref="p_ins2"/>')
+            master = replace_files(master, {'OEBPS/Text/instruction.html': inst, 'OEBPS/content.opf': opf})
+        buf = io.BytesIO(master)
+        with zipfile.ZipFile(buf, 'a') as z:
+            z.writestr('OEBPS/Text/ins2.html', ins2.encode())
+        master = buf.getvalue()
+
+        # Build a synthetic target book with book-info, dc:description, safe & unsafe links, and an afterword.
+        target = fixture('目标佳作', '正文首段内容')
+        with zipfile.ZipFile(io.BytesIO(target)) as z:
+            t_opf = z.read('OEBPS/book.opf').decode()
+            t_nav = z.read('OEBPS/nav.xhtml').decode()
+        book_info_html = '''<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>书籍信息</title></head><body epub:type="frontmatter"><section epub:type="titlepage"><h1 class="book-title"><a href="https://example.com/book/42">《目标佳作》</a></h1><p class="book-author">作者：目标作者</p><p class="book-source">来源：<a href="https://example.com/book/42">https://example.com/book/42</a></p><p class="book-status">状态：已完结</p></section></body></html>'''
+        afterword_html = '''<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>后记</title></head><body epub:type="backmatter"><section epub:type="afterword"><h1>后记</h1><p>感谢支持，详见 <a href="https://example.com/after">官方说明</a> 与 <a href="javascript:alert(1)">恶意脚本</a>。</p></section></body></html>'''
+        t_opf = t_opf.replace('<dc:creator>测试作者</dc:creator>', '<dc:creator>目标作者</dc:creator>').replace(
+            '</metadata>', '<dc:description>这是目标书的简介第一段。\n简介第二段。</dc:description></metadata>')
+        t_opf = t_opf.replace('</manifest>', '<item id="binfo" href="book-info.xhtml" media-type="application/xhtml+xml"/><item id="aw" href="afterword.xhtml" media-type="application/xhtml+xml"/></manifest>')
+        t_opf = t_opf.replace('<itemref idref="chap"/>', '<itemref idref="binfo"/><itemref idref="chap"/>').replace('</spine>', '<itemref idref="aw"/></spine>')
+        t_nav = t_nav.replace('<ol>', '<ol><li><a href="book-info.xhtml">书籍信息</a></li>', 1).replace('</ol>', '<li><a href="afterword.xhtml">后记</a></li></ol>', 1)
+        target_buf = io.BytesIO(replace_files(target, {'OEBPS/book.opf': t_opf, 'OEBPS/nav.xhtml': t_nav}))
+        with zipfile.ZipFile(target_buf, 'a') as z:
+            z.writestr('OEBPS/book-info.xhtml', book_info_html)
+            z.writestr('OEBPS/afterword.xhtml', afterword_html)
+
+        q = self.migrations.action('master', {'name': 'styled-master.epub'}, master)
+        self.params = {'batch': q['batch']}
+        review = self.action('inspect', body={})
+        ins2_page = next(p for p in review['pages'] if p['path'].endswith('ins2.html'))
+        self.assertEqual(ins2_page['matter_kind'], 'reader_guide')
+        self.assertFalse(ins2_page['replaceable'])
+        self.assertEqual(ins2_page['default_matter_mode'], 'omit')
+
+        self.action('choose', body={'mode': 'full'})
+        info = self.action('stage', body=target_buf.getvalue(), name='target.epub')
+        reports = {r['label']: r for r in info['matter_report']}
+        self.assertEqual(reports['制作说明']['action'], 'replaced')
+        self.assertEqual(reports['ins2']['action'], 'omitted')
+        self.assertEqual(reports['内容简介']['action'], 'replaced')
+        self.assertEqual(reports['完本感言']['action'], 'replaced')
+
+        self.action('confirm')
+        with zipfile.ZipFile(self.action('download')[0]) as z:
+            self.assertIsNone(z.testzip())
+            xhtmls = {p: z.read(p).decode() for p in z.namelist() if p.endswith('.xhtml')}
+            all_html = '\n'.join(xhtmls.values())
+            # Styled cards & dark-surface high-contrast link color preserved, target info & afterword injected.
+            self.assertIn('class="shadow"', all_html)
+            self.assertIn('class="oval"', all_html)
+            self.assertIn('原文标题：目标佳作', all_html)
+            self.assertIn('原文作者：目标作者', all_html)
+            self.assertIn('href="https://example.com/book/42"', all_html)
+            self.assertIn('是否完结：已完结', all_html)
+            self.assertIn('#ffd97d', all_html)
+            self.assertIn('这是目标书的简介第一段。', all_html)
+            self.assertIn('class="post"', all_html)
+            self.assertIn('class="ps"', all_html)
+            self.assertIn('href="https://example.com/after"', all_html)
+            self.assertNotIn('javascript:alert', all_html)
+            # Reader guide and unrelated source text must not leak.
+            for leaked in ['多看阅读设置', '排版说明文字', '旧注', '内容简介引用段', '感谢阅读']:
+                self.assertNotIn(leaked, all_html)
+
+    def test_matter_per_page_keep_source_omit_and_unreplaceable_guard(self):
+        from test_integration import PNG
+        master = epub2_duokan_master(PNG)
+        with zipfile.ZipFile(io.BytesIO(master)) as z:
+            pre = z.read('OEBPS/Text/pretxt.html').decode()
+            # Turn pretxt into a table-only unreplaceable front page.
+            master = replace_files(master, {
+                'OEBPS/Text/pretxt.html': pre.replace('<div class="foot"><blockquote><p>内容简介引用段。</p></blockquote></div>',
+                                                      '<table><tr><td>表格内容</td></tr></table>')
+            })
+        q = self.migrations.action('master', {'name': 'master.epub'}, master)
+        self.params = {'batch': q['batch']}
+        review = self.action('inspect', body={})
+        pre_page = next(p for p in review['pages'] if p['path'].endswith('pretxt.html'))
+        post_page = next(p for p in review['pages'] if p['path'].endswith('post.html'))
+        self.assertFalse(pre_page['replaceable'])
+        self.assertEqual(pre_page['default_matter_mode'], 'omit')
+        # Trying to force 'replace' on an unreplaceable page raises a clear BookError instead of crashing.
+        with self.assertRaisesRegex(BookError, '结构特殊'):
+            self.action('choose', body={'mode': 'full', 'options': {'matter_modes': {str(pre_page['index']): 'replace'}}})
+
+        # User explicitly keeps source text on pretxt and post, while omitting instruction.
+        inst_page = next(p for p in review['pages'] if p['path'].endswith('instruction.html'))
+        self.action('choose', body={
+            'mode': 'full',
+            'options': {
+                'matter_modes': {
+                    str(inst_page['index']): 'omit',
+                    str(pre_page['index']): 'keep_source',
+                    str(post_page['index']): 'keep_source',
+                }
+            },
+        })
+        info = self.action('stage', body=fixture('目标', '正文'), name='target.epub')
+        reports = {r['label']: r for r in info['matter_report']}
+        self.assertEqual(reports['制作说明']['action'], 'omitted')
+        self.assertEqual(reports['内容简介']['action'], 'kept')
+        self.assertEqual(reports['完本感言']['action'], 'kept')
+        self.action('confirm')
+        with zipfile.ZipFile(self.action('download')[0]) as z:
+            all_html = '\n'.join(z.read(p).decode() for p in z.namelist() if p.endswith('.xhtml'))
+            self.assertIn('表格内容', all_html)
+            self.assertIn('感谢阅读', all_html)
+            self.assertNotIn('排版说明文字', all_html)
 
 
 def epub2_duokan_master(png_bytes):

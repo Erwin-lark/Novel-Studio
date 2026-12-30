@@ -14,11 +14,12 @@ import time
 import zipfile
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import layout
-from books import (BUILTIN_TEMPLATE_NAME, BookError, Renderer, import_source,
-                   parse_xml, safe_path, walk)
-from full_template import Master, role_for
+from books import (BUILTIN_TEMPLATE_NAME, BookError, Renderer, completion_status_label,
+                   import_source, is_info_node, parse_xml, safe_external_url, safe_path, walk, x)
+from full_template import Master, classify_matter_kind, extract_matter_blocks, role_for
 from projects import Projects, display_title, epub_name, new_state, now
 
 LIMIT = 100 * 1024 * 1024
@@ -189,7 +190,7 @@ class Batch:
                 effective_roles = ['omit' if r == 'back' else r for r in effective_roles]
             if opts.get('keep_cover') is False:
                 effective_roles = ['omit' if r == 'cover' else r for r in effective_roles]
-            warnings = self.plan.compile(effective_roles)
+            warnings = self.plan.compile(effective_roles, matter_modes=opts.get('matter_modes'))
             self.full = self.plan
             self.full_options = opts
             self.profile = None
@@ -246,6 +247,7 @@ class Batch:
                 shutil.rmtree(directory / 'sources' / old['source_id'])
             state.pop('edition', None)
             state.pop('target_title', None)
+            state.pop('target_matter', None)
             if self.full:
                 target_meta = copy.deepcopy(state['metadata'])
                 target_cover = copy.deepcopy(state['cover'])
@@ -261,7 +263,8 @@ class Batch:
                 if self.full_options.get('keep_cover') is False:
                     state['cover'] = target_cover if target_cover.get('kind') in {'source', 'custom'} else {'kind': 'none'}
                 self.stage.apply_op(state, {'op': 'metadata', 'values': state['metadata'].copy()})
-                excluded = self.exclude_matter(state, directory)
+                excluded, target_matter = self.exclude_matter(state, directory, target_meta)
+                state['target_matter'] = target_matter
             else:
                 css, assets, style = self.profile
                 state['template'] = layout.install(directory, css, assets)
@@ -295,9 +298,12 @@ class Batch:
                     'chapters': chapters, 'chars': total_chars, 'cover': state['cover']['kind'] != 'none'}
             if self.full:
                 layout_pages = renderer.edition.aux
+                assigned = renderer.edition.matter_assignments
                 info.update(target=state.get('target_title', state['metadata']['title']), excluded=excluded,
                             warnings=css_warnings,
-                            pages=[{'id': k, 'title': p['title'], 'role': p['role']} for k, p in layout_pages.items()]
+                            matter_report=renderer.edition.matter_report,
+                            pages=[{'id': k, 'title': assigned[k]['title'] if k in assigned else p['title'], 'role': p['role']}
+                                   for k, p in layout_pages.items()]
                                   + [{'id': 'nav', 'title': '目录', 'role': 'nav'}])
             self.items[key] = dict(pid=pid, guard=guard, source=project, digest=digest, size=size, summary=info, result=None)
             return info
@@ -305,19 +311,50 @@ class Batch:
             shutil.rmtree(directory, ignore_errors=True)
             raise
 
-    def exclude_matter(self, state, directory):
-        """Replace standalone target publication pages. Notes, illustrations and prose stay included."""
+    def exclude_matter(self, state, directory, target_meta=None):
+        """Extract mappable target front/back content and replace standalone publication pages."""
+        target_meta = target_meta or state.get('metadata', {})
         sources = {src['id']: self.stage.catalog(state['id'], src['id']) for src in state['sources']
                    if src['format'] == 'epub'}
         if any(src.get('mixed_nav') for src in sources.values()):
             raise BookError('目标书目录与正文或附文混排，请拆分后重新导入。')
         multiple = {sid: Counter(seg['path'] for seg in src['segments'].values()) for sid, src in sources.items()}
+        layout_pages = (self.full.layout or {}).get('pages', []) if self.full else []
+        replace_front = [p for p in layout_pages if p['role'] == 'front' and p.get('matter_mode') == 'replace']
+        replace_back = [p for p in layout_pages if p['role'] == 'back' and p.get('matter_mode') == 'replace']
+        has_front_intro = any(p.get('matter_kind') == 'intro' for p in replace_front) or len(replace_front) >= 2
+        has_front_preface = bool(replace_front)
+        has_back_slot = bool(replace_back)
+
         excluded = []
+        has_info_page = False
+        extracted_intro = None
+        extracted_preface = None
+        extracted_afterword = None
+
         for n, active in walk(state['tree']):
-            source = sources.get(n['source_id'])
-            if not active or not source or n['children'] or len(n['segments']) != 1:
+            if not active or n['children'] or len(n['segments']) != 1:
                 continue
             cid = n['segments'][0]
+            source = sources.get(n['source_id'])
+            if not source:
+                # TXT source: extract explicit 简介 / 后记 nodes only when master has a styled slot.
+                txt_title = n['title'].strip()
+                if txt_title in {'简介', '内容简介'} and has_front_intro and extracted_intro is None:
+                    body = parse_xml((directory / 'sources' / n['source_id'] / 'segments' / (cid + '.xhtml')).read_bytes())
+                    blocks = extract_matter_blocks(body, txt_title)
+                    if blocks:
+                        extracted_intro = {'title': txt_title, 'blocks': blocks}
+                        n['included'] = False
+                        excluded.append(n['title'])
+                elif txt_title in {'后记', '完本感言', '完结感言', '作者感言'} and has_back_slot and extracted_afterword is None:
+                    body = parse_xml((directory / 'sources' / n['source_id'] / 'segments' / (cid + '.xhtml')).read_bytes())
+                    blocks = extract_matter_blocks(body, txt_title)
+                    if blocks:
+                        extracted_afterword = {'title': txt_title, 'blocks': blocks}
+                        n['included'] = False
+                        excluded.append(n['title'])
+                continue
             seg = source['segments'].get(cid)
             if not seg:
                 continue
@@ -325,12 +362,70 @@ class Batch:
             if multiple[source['id']][seg['path']] > 1:
                 continue
             role = role_for(body, seg['path'], n['title'], source.get('cover'), target=True)
-            if role in {'front', 'back', 'cover'}:
+            if role not in {'front', 'back', 'cover'}:
+                continue
+            if role == 'cover':
                 n['included'] = False
                 excluded.append(n['title'])
                 if n['id'] in state.get('reading_order', []):
                     state['reading_order'].remove(n['id'])
-        return excluded
+                continue
+            kind = classify_matter_kind(body, seg['path'], n['title'], n['title'], role)
+            if is_info_node(n, {cid: seg}) or kind == 'titlepage':
+                has_info_page = True
+                n['included'] = False
+                excluded.append(n['title'])
+                if n['id'] in state.get('reading_order', []):
+                    state['reading_order'].remove(n['id'])
+                continue
+            blocks = extract_matter_blocks(body, n['title'])
+            if role == 'front' and kind == 'intro' and blocks and extracted_intro is None:
+                if has_front_intro or replace_front:
+                    extracted_intro = {'title': n['title'], 'blocks': blocks}
+                    n['included'] = False
+                    excluded.append(n['title'])
+                    if n['id'] in state.get('reading_order', []):
+                        state['reading_order'].remove(n['id'])
+            elif role == 'front' and blocks and extracted_preface is None:
+                if has_front_preface:
+                    extracted_preface = {'title': n['title'], 'blocks': blocks}
+                    n['included'] = False
+                    excluded.append(n['title'])
+                    if n['id'] in state.get('reading_order', []):
+                        state['reading_order'].remove(n['id'])
+            elif role == 'back' and blocks and extracted_afterword is None:
+                if has_back_slot:
+                    extracted_afterword = {'title': n['title'], 'blocks': blocks}
+                    n['included'] = False
+                    excluded.append(n['title'])
+                    if n['id'] in state.get('reading_order', []):
+                        state['reading_order'].remove(n['id'])
+
+        if extracted_intro is None:
+            desc = str(target_meta.get('description') or '').strip()
+            if desc:
+                extracted_intro = {
+                    'title': '内容简介',
+                    'blocks': [ET.tostring(x('p', text=line.strip()), encoding='unicode')
+                               for line in desc.splitlines() if line.strip()],
+                }
+
+        active_chapters = sum(bool(n['segments']) and not is_info_node(n) for n, active in walk(state['tree']) if active)
+        book_info = {
+            'has_info_page': has_info_page,
+            'title': str(target_meta.get('title') or state['metadata'].get('title') or '未命名').strip(),
+            'author': str(target_meta.get('author') or '').strip() or '未知',
+            'source_url': safe_external_url(target_meta.get('source_url', '')),
+            'chapter_count': active_chapters,
+            'status': completion_status_label(target_meta.get('status', '')),
+            'extra_notes': [],
+        }
+        return excluded, {
+            'book_info': book_info,
+            'intro': extracted_intro,
+            'preface': extracted_preface,
+            'afterword': extracted_afterword,
+        }
 
     def item(self, key):
         if key not in self.items:

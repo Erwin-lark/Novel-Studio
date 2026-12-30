@@ -7,13 +7,24 @@ import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from books import (EPUB, NUM, TEXT_TYPES, BookError, atomic_json, checked_zip, elements,
-                   local, nav_has_prose, parse_xml, read_toc, resolve, safe_path, sanitize, scene_break, text_of, uid, walk, x)
+from books import (EPUB, NUM, TEXT_TYPES, XHTML, BookError, atomic_json, checked_zip, completion_status_label,
+                   elements, local, nav_has_prose, normalize_completion_status, parse_xml, read_toc,
+                   resolve, safe_external_url, safe_path, sanitize, scene_break, text_of, uid, walk, x)
 
 TYPE = '{' + EPUB + '}type'
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 CONTAINERS = {'article', 'section', 'div', 'main', 'header'}
 ROLES = {'cover', 'front', 'back', 'chapter', 'volume', 'omit'}
+MATTER_MODES = {'replace', 'keep_source', 'omit'}
+MATTER_KIND_LABELS = {
+    'titlepage': '扉页 / 说明卡',
+    'intro': '内容简介',
+    'preface': '前言 / 序',
+    'reader_guide': '阅读器设置说明',
+    'afterword': '后记 / 感言',
+    'front_other': '前置附页',
+    'back_other': '后置附页',
+}
 SLOT = 'data-studio-slot'
 ORNAMENT = re.compile(r'ornament|decor|flourish|vignette|filigree|adorn|fleur|top[-_]?img|header[-_]?img|banner|花饰|装饰|纹样', re.I)
 DIVIDER = re.compile(r'divider|separator|scene[-_ ]?break|分隔', re.I)
@@ -24,10 +35,17 @@ CHAPTER_SEQ = re.compile(
     r'(\s*[:：、.\-]?\s*)(.+)$',
     re.I,
 )
-FRONT_STEMS = {'titlepage', 'title', 'copyright', 'front', 'dedication', 'halftitle', 'pretxt', 'ins', 'instruction', 'info', 'bookinfo', 'preface'}
-FRONT_TITLES = {'版权', '版权页', '扉页', '献词', '书名页', '制作说明', '简版制作说明', '阅读说明', '排版说明', '内容简介', '书籍信息'}
+FRONT_STEMS = {'titlepage', 'title', 'copyright', 'front', 'dedication', 'halftitle', 'pretxt', 'ins', 'instruction', 'info', 'bookinfo', 'book-info', 'preface'}
+FRONT_TITLES = {'版权', '版权页', '扉页', '献词', '书名页', '制作说明', '简版制作说明', '阅读说明', '排版说明', '内容简介', '作品简介', '书籍信息'}
 BACK_STEMS = {'back', 'colophon', 'afterword', 'acknowledgments', 'backmatter', 'about', 'post'}
 BACK_TITLES = {'封底', '后记', '作者简介', '致谢', '完本感言', '完结感言', '作者感言', '全书完'}
+READER_GUIDE_RE = re.compile(r'多看阅读|多看设置|微信读书|掌阅|预设背景|调整字体大小|排版设为|最佳阅读效果|font[- ]?size|阅读设置', re.I)
+TITLEPAGE_KIND_RE = re.compile(r'titlepage|book[-_]?info|copyright|halftitle|imprint|instruction|制作说明|简版制作说明|排版说明|出版说明|版权|扉页|书名页|书籍信息', re.I)
+INTRO_KIND_RE = re.compile(r'pretxt|synopsis|blurb|intro(?:duction)?|内容简介|作品简介|内容提要|故事梗概|^简介$', re.I)
+PREFACE_KIND_RE = re.compile(r'preface|foreword|dedication|序言|自序|前言|导读|引语|献词|^序$', re.I)
+AFTERWORD_KIND_RE = re.compile(r'post(?:script)?|afterword|colophon|acknowledgments|about|后记|完本感言|完结感言|作者感言|全书完|致谢|封底|作者简介', re.I)
+SAFE_INLINE_TAGS = {'a', 'em', 'strong', 'b', 'i', 'u', 's', 'sub', 'sup', 'br', 'span', 'code', 'small'}
+BLOCKED_MATTER_TAGS = {'table', 'form', 'input', 'button', 'select', 'textarea', 'audio', 'video'}
 
 
 def role_for(body, path, title, cover, *, target=False, heading='', toc_label='', toc_has_children=False):
@@ -42,7 +60,21 @@ def role_for(body, path, title, cover, *, target=False, heading='', toc_label=''
         return 'volume'
     if toc_has_children and sum(len(text_of(p).strip()) for p in elements(body, 'p')) < 80:
         return 'volume'
-    if types & {'chapter', 'prologue', 'epilogue', 'bodymatter'} or sum(local(el.tag) in HEADINGS for el in body.iter()) > 1:
+    if types & {'chapter', 'prologue', 'epilogue', 'bodymatter'}:
+        return 'chapter'
+    # A file called “back” or “title” can still be a story chapter. Only
+    # exclude unambiguous publication pages from a target's reading order.
+    if target:
+        if types & {'titlepage', 'halftitlepage', 'copyright-page', 'dedication', 'imprint', 'preface', 'foreword', 'abstract'} or (
+                name in {'titlepage', 'copyright', 'halftitle', 'bookinfo', 'book-info', 'preface', 'foreword'}
+                or any(lbl in {'版权页', '扉页', '书名页', '书籍信息', '内容简介', '作品简介', '前言', '序言', '自序', '出版说明'} for lbl in labels)):
+            return 'front'
+        if types & {'colophon', 'acknowledgments', 'about-the-author', 'afterword', 'postscript'} or (
+                name in {'afterword', 'postscript', 'colophon', 'acknowledgments'}
+                or any(lbl in {'封底', '作者简介', '致谢', '后记', '完本感言', '完结感言', '作者感言'} for lbl in labels)):
+            return 'back'
+        return 'chapter'
+    if sum(local(el.tag) in HEADINGS for el in body.iter()) > 1:
         return 'chapter'
     if 'cover' in types or (not text_of(body).strip() and name in {'cover', 'coverpage'}) or any(lbl == '封面' for lbl in labels):
         return 'cover'
@@ -50,15 +82,6 @@ def role_for(body, path, title, cover, *, target=False, heading='', toc_label=''
         return 'cover'
     if types & {'footnotes', 'endnotes', 'rearnotes'} or name in {'notes', 'footnotes', 'endnotes'}:
         return 'omit'
-    # A file called “back” or “title” can still be a story chapter. Only
-    # exclude unambiguous publication pages from a target's reading order.
-    if target:
-        if types & {'titlepage', 'halftitlepage', 'copyright-page', 'dedication', 'imprint'} or (
-                name in {'titlepage', 'copyright', 'halftitle'} or any(lbl in {'版权页', '扉页', '书名页'} for lbl in labels)):
-            return 'front'
-        if types & {'colophon', 'acknowledgments', 'about-the-author'} or any(lbl in {'封底', '作者简介', '致谢'} for lbl in labels):
-            return 'back'
-        return 'chapter'
     if (types & {'frontmatter', 'titlepage', 'halftitlepage', 'copyright-page', 'dedication', 'imprint'}
             or name in FRONT_STEMS
             or name.startswith(('instruction', 'pretxt'))
@@ -69,6 +92,250 @@ def role_for(body, path, title, cover, *, target=False, heading='', toc_label=''
             or any(lbl in BACK_TITLES for lbl in labels)):
         return 'back'
     return 'chapter'
+
+
+def classify_matter_kind(body, path, title, label, role):
+    """Classify a front/back page into a generic semantic slot kind."""
+    types = set(body.get(TYPE, '').split())
+    if len(body) == 1:
+        types.update(body[0].get(TYPE, '').split())
+    stem = Path(path).stem.lower()
+    heading = next((text_of(el).strip() for el in body.iter() if local(el.tag) in HEADINGS and text_of(el).strip()), '')
+    cues = [c for c in (stem, title, label, heading) if c]
+    if any(READER_GUIDE_RE.search(c) for c in cues):
+        return 'reader_guide'
+    if role == 'back' or (types & {'afterword', 'postscript', 'colophon', 'acknowledgments', 'about-the-author'}) or any(
+            AFTERWORD_KIND_RE.search(c) for c in cues):
+        return 'afterword'
+    if (types & {'abstract', 'synopsis'}) or any(INTRO_KIND_RE.search(c) for c in cues):
+        return 'intro'
+    if (types & {'titlepage', 'halftitlepage', 'copyright-page', 'imprint'}) or any(TITLEPAGE_KIND_RE.search(c) for c in cues):
+        return 'titlepage'
+    if (types & {'preface', 'foreword', 'introduction', 'dedication'}) or any(PREFACE_KIND_RE.search(c) for c in cues):
+        return 'preface'
+    joined_text = text_of(body)[:1200]
+    if READER_GUIDE_RE.search(joined_text):
+        return 'reader_guide'
+    return 'front_other' if role == 'front' else 'back_other'
+
+
+def _parse_css_rgb(token):
+    token = token.strip().lower()
+    if token.startswith('#'):
+        hx = token[1:]
+        if len(hx) == 3 and re.fullmatch(r'[0-9a-f]{3}', hx):
+            return tuple(int(c * 2, 16) for c in hx) + (1.0,)
+        if len(hx) == 6 and re.fullmatch(r'[0-9a-f]{6}', hx):
+            return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4)) + (1.0,)
+        return None
+    m = re.match(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)', token)
+    if m:
+        alpha = float(m.group(4)) if m.group(4) is not None else 1.0
+        return int(m.group(1)), int(m.group(2)), int(m.group(3)), alpha
+    return None
+
+
+def _luminance(rgb):
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255.0
+
+
+def detect_link_tone(css_text, body, primary_attrs, heading_attrs):
+    """Detect whether a replaced matter card sits on a dark or light surface."""
+    classes = set()
+    for el in body.iter():
+        classes.update(el.get('class', '').split())
+    for attrs in (primary_attrs, heading_attrs):
+        if attrs and attrs.get('class'):
+            classes.update(attrs['class'].split())
+    # Collect inline styles plus relevant CSS blocks.
+    chunks = [el.get('style', '') for el in body.iter() if el.get('style')]
+    for block in re.finditer(r'([^{}]+)\{([^}]*)\}', css_text):
+        sel, decls = block.group(1), block.group(2)
+        if 'body' in sel.lower() or any(('.' + c) in sel for c in classes):
+            chunks.append(decls)
+    combined = ';'.join(chunks)
+    dark_bg = False
+    light_fg = False
+    for m in re.finditer(r'(?:^|[;\s])(background(?:-color)?|color)\s*:\s*([^;]+)', combined, re.I):
+        prop, val = m.group(1).lower(), m.group(2)
+        for col in re.findall(r'#[0-9a-fA-F]{3,6}\b|rgba?\([^)]+\)', val):
+            parsed = _parse_css_rgb(col)
+            if not parsed or parsed[3] < 0.25:
+                continue
+            lum = _luminance(parsed)
+            if prop.startswith('background') and lum < 0.42:
+                dark_bg = True
+            elif prop == 'color' and lum > 0.58:
+                light_fg = True
+    return 'dark' if (dark_bg or light_fg) else 'light'
+
+
+def matter_skeleton(page, css_text=''):
+    """Extract a style-preserving replaceable skeleton for a front/back page."""
+    body = copy.deepcopy(page['body'])
+    for el in body.iter():
+        if local(el.tag).lower() in BLOCKED_MATTER_TAGS and text_of(el).strip():
+            return {'replaceable': False, 'reason': '此页包含表格或表单排版，暂不支持安全替换文字。'}
+        if local(el.tag).lower() == 'svg' and any(local(c.tag).lower() in {'text', 'tspan'} and text_of(c).strip() for c in el.iter()):
+            return {'replaceable': False, 'reason': '此页包含矢量内嵌文字，暂不支持安全替换文字。'}
+    inline_and_matched = [el.get('style', '') for el in body.iter() if el.get('style')]
+    page_classes = {c for el in body.iter() for c in el.get('class', '').split()}
+    for block in re.finditer(r'([^{}]+)\{([^}]*)\}', css_text):
+        sel, decls = block.group(1), block.group(2)
+        if 'body' in sel.lower() or any(('.' + c) in sel for c in page_classes):
+            inline_and_matched.append(decls)
+    if re.search(r'(?i)position\s*:\s*(?:absolute|fixed)', ';'.join(inline_and_matched)):
+        return {'replaceable': False, 'reason': '此页使用绝对定位排版，暂不支持安全替换文字。'}
+    nonempty_lis = [el for el in elements(body, 'li') if text_of(el).strip()]
+    parents = {child: el for el in body.iter() for child in el}
+    heading = next((el for el in body.iter()
+                    if (local(el.tag) in HEADINGS and (text_of(el).strip() or el.get('title', '').strip()))
+                    or (local(el.tag) == 'p' and re.search(r'title|heading|post|head|ovaltitle', el.get('class', ''), re.I)
+                        and 0 < len(text_of(el).strip()) < 80)), None)
+    all_ps = [el for el in body.iter() if local(el.tag) == 'p' and el is not heading
+              and not scene_break(el) and text_of(el).strip()
+              and local(parents.get(el, body).tag) not in {'li', 'td', 'th', 'dt', 'dd'}]
+    if len(nonempty_lis) >= 3 and len(nonempty_lis) > len(all_ps):
+        return {'replaceable': False, 'reason': '此页以多级列表或阅读器校准格式为主，仅支持保留原文或跳过。'}
+    if not all_ps and heading is None:
+        return {'replaceable': False, 'reason': '此页不含可替换的标题或正文段落结构，仅支持保留原文或跳过。'}
+    # Group candidate paragraphs by immediate container to find the primary prose container.
+    groups = {}
+    for p in all_ps:
+        parent = parents.get(p, body)
+        groups.setdefault(parent, []).append(p)
+    container = body
+    if groups:
+        def container_score(item):
+            parent, ps = item
+            # Prefer containers whose paragraphs carry non-link prose over short promo/footnote links.
+            non_link_chars = sum(len(text_of(p).strip()) for p in ps if not (len(p) == 1 and local(p[0].tag) == 'a'))
+            bonus = 200 if local(parent.tag) == 'blockquote' or re.search(r'oval|card|foot|intro|content|info|note', parent.get('class', ''), re.I) else 0
+            return (non_link_chars + bonus, len(ps))
+        container = max(groups.items(), key=container_score)[0]
+    container_ps = groups.get(container, [])
+    primary_p = container_ps[0] if container_ps else None
+    order = list(body.iter())
+    first_pos = order.index(primary_p) if primary_p is not None else len(order)
+    divider = next((el for el in container if local(el.tag) == 'hr' or scene_break(el)
+                    or (not text_of(el).strip() and DIVIDER.search(el.get('class', '')))), None)
+    secondary_p = None
+    if container_ps:
+        after_div = [p for p in container_ps[1:] if divider is not None and order.index(p) > order.index(divider)]
+        secondary_p = after_div[0] if after_div else next(
+            (p for p in container_ps[1:] if attributes(p) != attributes(primary_p)), None)
+    primary_attrs = attributes(primary_p) if primary_p is not None else {}
+    secondary_attrs = attributes(secondary_p) if secondary_p is not None else {}
+    divider_spec = {'tag': local(divider.tag), 'attrs': attributes(divider)} if divider is not None else None
+    heading_attrs = attributes(heading) if heading is not None else {}
+
+    keep = {body, container}
+    for el in (heading, primary_p):
+        cur = el
+        while cur is not None:
+            keep.add(cur)
+            cur = parents.get(cur)
+
+    if heading is not None:
+        dest = next((c for c in heading.iter() if (c.text or '').strip() and local(c.tag) in {'span', 'strong', 'em'}), heading)
+        for child in heading.iter():
+            child.text = child.tail = None
+            for attr in ('title', 'aria-label', 'alt'):
+                child.attrib.pop(attr, None)
+        dest.set(SLOT, 'matter_title')
+    if primary_p is not None:
+        primary_p[:] = []
+        primary_p.text = None
+        primary_p.set(SLOT, 'matter_flow')
+    else:
+        container.append(x('p', {SLOT: 'matter_flow'}))
+
+    def trim_matter(parent):
+        parent.text = None
+        for attr in ('title', 'aria-label'):
+            parent.attrib.pop(attr, None)
+        for el in list(parent):
+            el.tail = None
+            if el is heading or el is primary_p:
+                continue
+            if el in keep:
+                trim_matter(el)
+                continue
+            # Preserve pure decorative images/ornaments inside wrappers (e.g. logo.jpg),
+            # while stripping all source prose text, footnotes, promos, and links.
+            has_graphic = bool(elements(el, 'img') or elements(el, 'svg'))
+            if has_graphic and not text_of(el).strip():
+                continue
+            parent.remove(el)
+
+    trim_matter(body)
+    return {
+        'replaceable': True,
+        'reason': '',
+        'skeleton': ET.tostring(body, encoding='unicode'),
+        'primary_attrs': primary_attrs,
+        'secondary_attrs': secondary_attrs,
+        'divider': divider_spec,
+        'heading_attrs': heading_attrs,
+        'link_tone': detect_link_tone(css_text, page['body'], primary_attrs, heading_attrs),
+    }
+
+
+def extract_matter_blocks(body, title=''):
+    """Extract sanitized text/inline blocks from a target front/back page."""
+    clean_body = copy.deepcopy(body)
+    sanitize(clean_body)
+
+    def sanitize_inline(node_el):
+        out = ET.Element('{' + XHTML + '}' + local(node_el.tag))
+        if local(node_el.tag) == 'a':
+            href = safe_external_url(node_el.get('href', ''))
+            if href:
+                out.set('href', href)
+                out.set('data-studio-link', '1')
+            else:
+                out.tag = '{' + XHTML + '}span'
+        out.text = node_el.text
+        for ch in node_el:
+            tag = local(ch.tag).lower()
+            if tag in SAFE_INLINE_TAGS:
+                sub = sanitize_inline(ch)
+                sub.tail = ch.tail
+                out.append(sub)
+            else:
+                flat = ET.Element('{' + XHTML + '}span')
+                flat.text = text_of(ch)
+                flat.tail = ch.tail
+                out.append(flat)
+        return out
+
+    blocks = []
+    skipped_first_title = False
+    norm_title = re.sub(r'\s+', '', title or '')
+    for el in clean_body.iter():
+        tag = local(el.tag).lower()
+        if tag in HEADINGS or tag == 'p':
+            txt = text_of(el).strip()
+            if not txt:
+                continue
+            if not skipped_first_title and tag in HEADINGS and norm_title and re.sub(r'\s+', '', txt) == norm_title:
+                skipped_first_title = True
+                continue
+            skipped_first_title = True
+            p = x('p')
+            p.text = el.text
+            for ch in el:
+                ctag = local(ch.tag).lower()
+                if ctag in SAFE_INLINE_TAGS:
+                    sub = sanitize_inline(ch)
+                    sub.tail = ch.tail
+                    p.append(sub)
+                else:
+                    span = x('span', text=text_of(ch))
+                    span.tail = ch.tail
+                    p.append(span)
+            blocks.append(ET.tostring(p, encoding='unicode'))
+    return blocks
 
 
 def clean(body, *, target=False):
@@ -227,8 +494,32 @@ class Master:
         if source.get('cover') and source['cover'] not in source['resources']:
             raise BookError('母版封面缺失，请修复后重试或仅迁移样式。')
         if any(p['role'] in {'front', 'back'} for p in self.pages):
-            self.warnings.add('前置页和后置页将连同原页面内容一并沿用自源本。')
+            self.warnings.add('源本前后附页将默认保留视觉样式并替换为正文书对应内容（无对应内容将自动跳过，可在高级微调中调整）。')
+        self._css_cache = {}
+        for p in self.pages:
+            self._prepare_matter_meta(p)
         self.initial_warnings = self.warnings.copy()
+
+    def _page_css_text(self, page):
+        parts = []
+        for s in page['sheets']:
+            if 'css' in s:
+                parts.append(s['css'])
+            elif 'path' in s:
+                key = s['path']
+                if key not in self._css_cache:
+                    asset_file = self.root / 'assets' / safe_path(key)
+                    self._css_cache[key] = asset_file.read_text('utf-8-sig', errors='replace') if asset_file.is_file() else ''
+                parts.append(self._css_cache[key])
+        return '\n'.join(parts)
+
+    def _prepare_matter_meta(self, page):
+        role = page['role'] if page['role'] in {'front', 'back'} else 'front'
+        kind = classify_matter_kind(page['body'], page['path'], page['title'], page['label'], role)
+        skel = matter_skeleton(page, self._page_css_text(page))
+        page['_matter_kind'] = kind
+        page['_matter_skel'] = skel
+        page['_default_matter_mode'] = 'omit' if (kind == 'reader_guide' or not skel['replaceable']) else 'replace'
 
     def review(self):
         cover = self.source.get('cover')
@@ -239,9 +530,19 @@ class Master:
                     summary=counts,
                     extra_dc=self.source.get('extra_dc', []),
                     metadata=self.source.get('metadata', {}),
-                    pages=[dict(label=p['label'][:100], path=p['path'], role=p['role']) for p in self.pages])
+                    pages=[dict(
+                        index=i,
+                        label=p['label'][:100],
+                        path=p['path'],
+                        role=p['role'],
+                        matter_kind=p['_matter_kind'],
+                        matter_kind_label=MATTER_KIND_LABELS[p['_matter_kind']],
+                        replaceable=p['_matter_skel']['replaceable'],
+                        fallback_reason=p['_matter_skel']['reason'],
+                        default_matter_mode=p['_default_matter_mode'],
+                    ) for i, p in enumerate(self.pages)])
 
-    def compile(self, roles):
+    def compile(self, roles, matter_modes=None):
         self.warnings = self.initial_warnings.copy()
         if roles is None:
             roles = [p['role'] for p in self.pages]
@@ -249,7 +550,9 @@ class Master:
             raise BookError('请重新核对母版页面。')
         if 'chapter' not in roles or roles.count('cover') > 1:
             raise BookError('请至少选择一个章页版型，并只保留一张封面页。')
+        modes_in = matter_modes if isinstance(matter_modes, dict) else {}
         pages = []
+        omitted_matter = []
         seen_templates = set()
         if self.source.get('cover') and 'cover' not in roles:
             self.warnings.add('母版只有封面图，将为它生成独立封面页。')
@@ -257,8 +560,17 @@ class Master:
             self.warnings.add('分卷将使用章标题版式。')
         for i, (original, role) in enumerate(zip(self.pages, roles)):
             if role == 'omit':
+                if original['role'] in {'front', 'back'}:
+                    omitted_matter.append({
+                        'index': i, 'label': original['label'], 'path': original['path'],
+                        'role': original['role'], 'matter_kind': original['_matter_kind'],
+                        'reason': '已跳过',
+                    })
                 continue
             page = copy.deepcopy(original)
+            page.pop('_matter_kind', None)
+            page.pop('_matter_skel', None)
+            page.pop('_default_matter_mode', None)
             page.update(role=role, index=i)
             if role in {'chapter', 'volume'}:
                 skeleton(page, self.warnings)
@@ -277,6 +589,31 @@ class Master:
                 if sig in seen_templates:
                     continue
                 seen_templates.add(sig)
+            elif role in {'front', 'back'}:
+                kind = classify_matter_kind(original['body'], original['path'], original['title'], original['label'], role)
+                skel = matter_skeleton(original, self._page_css_text(original))
+                raw_mode = modes_in.get(str(i), modes_in.get(i))
+                if raw_mode is None:
+                    mode = 'omit' if (kind == 'reader_guide' or not skel['replaceable']) else 'replace'
+                else:
+                    if raw_mode not in MATTER_MODES:
+                        raise BookError('无效的附页处理方式。')
+                    mode = raw_mode
+                if mode == 'omit':
+                    reason = ('已跳过（阅读器设置说明，目标书无对应内容）' if kind == 'reader_guide'
+                              else ('已跳过（' + skel['reason'] + '）' if not skel['replaceable'] else '已跳过（用户选择跳过）'))
+                    omitted_matter.append({
+                        'index': i, 'label': original['label'], 'path': original['path'],
+                        'role': role, 'matter_kind': kind, 'reason': reason,
+                    })
+                    continue
+                if mode == 'replace' and not skel['replaceable']:
+                    raise BookError('页面「' + original['label'][:40] + '」结构特殊，仅支持保留源本原文或跳过：' + skel['reason'])
+                page['matter_kind'] = kind
+                page['matter_mode'] = mode
+                if mode == 'replace':
+                    page['matter_skel'] = skel
+                page['body'] = ET.tostring(page['body'], encoding='unicode')
             else:
                 page['body'] = ET.tostring(page['body'], encoding='unicode')
             pages.append(page)
@@ -285,7 +622,7 @@ class Master:
             nav = copy.deepcopy(self.nav)
             navigation_layout(nav, self.warnings)
             nav['body'] = ET.tostring(nav['body'], encoding='unicode')
-        self.layout = dict(pages=pages, nav=nav, direction=self.direction)
+        self.layout = dict(pages=pages, omitted_matter=omitted_matter, nav=nav, direction=self.direction)
         return sorted(self.warnings)
 
     def install(self, directory, state):
@@ -530,7 +867,10 @@ class Edition:
         self.css_warnings = set()
         self.import_count = 0
         self.expanded_bytes = 0
+        self.matter_assignments = {}
+        self.matter_report = []
         groups = {'chapter': [], 'volume': []}
+        raw_aux = []
         for page in layout['pages']:
             role = page['role']
             if role in groups:
@@ -539,11 +879,12 @@ class Edition:
             if role == 'cover' and renderer.state['cover']['kind'] != 'template' and self.catalog.get('cover'):
                 continue
             key = 'page-' + str(int(page['index']))
-            self.aux[key] = page
-            (self.back if role == 'back' else self.front).append(key)
-            renderer.doc_map[self.sid, page['path']] = key + '.xhtml'
+            raw_aux.append((key, page))
         if not groups['chapter']:
             raise BookError('完整母版缺少章页版型。')
+
+        self._resolve_matter(raw_aux, layout.get('omitted_matter', []))
+
         if self.nav:
             renderer.doc_map[self.sid, self.nav['path']] = 'nav.xhtml'
             position = self.nav['position']
@@ -567,6 +908,153 @@ class Edition:
             self.pages[nid] = page
             renderer.doc_map.setdefault((self.sid, page['path']), nid + '.xhtml')
 
+    def _default_target_matter(self):
+        meta = self.r.state.get('metadata', {})
+        desc = str(meta.get('description') or '').strip()
+        intro = None
+        if desc:
+            intro = {
+                'title': '内容简介',
+                'blocks': [ET.tostring(x('p', text=line.strip()), encoding='unicode')
+                           for line in desc.splitlines() if line.strip()],
+            }
+        return {
+            'book_info': {
+                'has_info_page': False,
+                'title': str(meta.get('title') or '未命名').strip(),
+                'author': str(meta.get('author') or '').strip() or '未知',
+                'source_url': safe_external_url(meta.get('source_url', '')),
+                'chapter_count': self.r.chapter_count,
+                'status': completion_status_label(meta.get('status', '')),
+                'extra_notes': [],
+            },
+            'intro': intro,
+            'preface': None,
+            'afterword': None,
+        }
+
+    def _resolve_matter(self, raw_aux, omitted_matter):
+        target_matter = self.r.state.get('target_matter') or self._default_target_matter()
+        book_info = target_matter.get('book_info')
+        intro = target_matter.get('intro')
+        preface = target_matter.get('preface')
+        afterword = target_matter.get('afterword')
+
+        replace_front = [(k, p) for k, p in raw_aux if p['role'] == 'front' and p.get('matter_mode', 'keep_source') == 'replace']
+        replace_back = [(k, p) for k, p in raw_aux if p['role'] == 'back' and p.get('matter_mode', 'keep_source') == 'replace']
+        assigned = {}
+
+        if book_info:
+            slot = next(((k, p) for k, p in replace_front if p.get('matter_kind') == 'titlepage'), None)
+            if slot is None and (book_info.get('has_info_page') or not (intro and intro.get('blocks'))):
+                slot = next(((k, p) for k, p in replace_front if p.get('matter_kind') in {'intro', 'front_other'}), None)
+            if slot is not None:
+                assigned[slot[0]] = {
+                    'slot': 'book_info',
+                    'title': '书籍信息',
+                    'book_info': book_info,
+                    'intro': None,
+                    'status_text': '已保留源本样式，替换为正文书书籍信息（5 项）',
+                }
+
+        if intro and intro.get('blocks'):
+            slot = next(((k, p) for k, p in replace_front if k not in assigned and p.get('matter_kind') == 'intro'), None)
+            if slot is not None:
+                assigned[slot[0]] = {
+                    'slot': 'intro',
+                    'title': intro.get('title') or '内容简介',
+                    'blocks': intro['blocks'],
+                    'status_text': '已保留源本样式，替换为正文书内容简介',
+                }
+            else:
+                info_key = next((k for k, a in assigned.items() if a['slot'] == 'book_info'), None)
+                if info_key is not None:
+                    assigned[info_key]['intro'] = intro
+                    assigned[info_key]['status_text'] = '已保留源本样式，替换为正文书书籍信息与简介'
+                else:
+                    fallback = next(((k, p) for k, p in replace_front if k not in assigned), None)
+                    if fallback is not None:
+                        assigned[fallback[0]] = {
+                            'slot': 'intro',
+                            'title': intro.get('title') or '内容简介',
+                            'blocks': intro['blocks'],
+                            'status_text': '已保留源本样式，替换为正文书内容简介',
+                        }
+
+        if preface and preface.get('blocks'):
+            slot = next(((k, p) for k, p in replace_front
+                         if k not in assigned and p.get('matter_kind') in {'preface', 'front_other'}), None)
+            if slot is None:
+                slot = next(((k, p) for k, p in replace_front if k not in assigned), None)
+            if slot is not None:
+                assigned[slot[0]] = {
+                    'slot': 'preface',
+                    'title': preface.get('title') or '前言',
+                    'blocks': preface['blocks'],
+                    'status_text': '已保留源本样式，替换为正文书「' + (preface.get('title') or '前言') + '」',
+                }
+
+        if afterword and afterword.get('blocks'):
+            slot = next(((k, p) for k, p in replace_back if k not in assigned), None)
+            if slot is not None:
+                assigned[slot[0]] = {
+                    'slot': 'afterword',
+                    'title': afterword.get('title') or '后记',
+                    'blocks': afterword['blocks'],
+                    'status_text': '已保留源本样式，替换为正文书「' + (afterword.get('title') or '后记') + '」',
+                }
+
+        report = []
+        for key, page in raw_aux:
+            role = page['role']
+            if role == 'cover':
+                self.aux[key] = page
+                self.front.append(key)
+                self.r.doc_map[self.sid, page['path']] = key + '.xhtml'
+                continue
+            mode = page.get('matter_mode', 'keep_source')
+            kind = page.get('matter_kind', 'front_other' if role == 'front' else 'back_other')
+            if mode == 'keep_source':
+                self.aux[key] = page
+                (self.back if role == 'back' else self.front).append(key)
+                self.r.doc_map[self.sid, page['path']] = key + '.xhtml'
+                report.append({
+                    'index': page['index'], 'id': key, 'label': page.get('label') or page.get('title') or key,
+                    'path': page['path'], 'role': role, 'action': 'kept',
+                    'status_text': '已保留源本原文字与样式',
+                })
+            elif key in assigned:
+                info = assigned[key]
+                self.aux[key] = page
+                (self.back if role == 'back' else self.front).append(key)
+                self.matter_assignments[key] = info
+                self.r.doc_map[self.sid, page['path']] = key + '.xhtml'
+                report.append({
+                    'index': page['index'], 'id': key, 'label': page.get('label') or page.get('title') or key,
+                    'display_title': info['title'], 'path': page['path'], 'role': role, 'action': 'replaced',
+                    'status_text': info['status_text'],
+                })
+            else:
+                reason = {
+                    'intro': '已跳过（目标书无内容简介）',
+                    'preface': '已跳过（目标书无对应前言或说明）',
+                    'afterword': '已跳过（目标书无后记 / 完本感言）',
+                    'reader_guide': '已跳过（阅读器设置说明，目标书无对应内容）',
+                }.get(kind, '已跳过（目标书无对应附页内容）')
+                report.append({
+                    'index': page['index'], 'id': None, 'label': page.get('label') or page.get('title') or key,
+                    'path': page['path'], 'role': role, 'action': 'omitted',
+                    'status_text': reason,
+                })
+
+        for item in omitted_matter:
+            report.append({
+                'index': item['index'], 'id': None, 'label': item['label'],
+                'path': item['path'], 'role': item['role'], 'action': 'omitted',
+                'status_text': item['reason'],
+            })
+        self.matter_report = sorted(report, key=lambda r: r['index'])
+
     def prepare(self, page, preview):
         body = clean(parse_xml(page['body']))
         if local(body.tag) != 'body':
@@ -578,7 +1066,7 @@ class Edition:
         if 'style' in el.attrib:
             el.set('style', self.r.css(el.get('style'), self.sid, page['path'], preview))
 
-    def document(self, title, page, body, preview, node=None):
+    def document(self, title, page, body, preview, node=None, extra_css=''):
         key = (tuple((item.get('path'), item.get('css'), item.get('media')) for item in page['sheets']), preview)
         if key not in self.sheets:
             css = []
@@ -602,6 +1090,8 @@ class Edition:
                 css.append(rules)
             self.sheets[key] = '\n'.join(css)
         css = self.sheets[key]
+        if extra_css:
+            css += '\n' + extra_css
         if node:
             css += self.r.overrides(node)
         return self.r.document(title, body, css, preview, page['html'])
@@ -729,8 +1219,120 @@ class Edition:
 
     def extra(self, key, preview):
         page = self.aux[key]
-        body = self.prepare(page, preview)
-        return self.document(page['title'], page, body, preview)
+        assignment = self.matter_assignments.get(key)
+        if not assignment:
+            body = self.prepare(page, preview)
+            return self.document(page['title'], page, body, preview)
+        skel = page['matter_skel']
+        body = clean(parse_xml(skel['skeleton']))
+        if local(body.tag) != 'body':
+            raise BookError('母版附页结构无效。')
+        self.r.rewrite(body, self.sid, page['path'], preview)
+        parents = {child: parent for parent in body.iter() for child in parent}
+        slots = {el.attrib.pop(SLOT): el for el in body.iter() if SLOT in el.attrib}
+        title_slot = slots.get('matter_title')
+        flow = slots['matter_flow']
+        primary_attrs = skel.get('primary_attrs', {})
+        secondary_attrs = skel.get('secondary_attrs') or primary_attrs
+        divider_spec = skel.get('divider')
+
+        if title_slot is not None:
+            title_slot.text = assignment['title']
+
+        generated = []
+        if title_slot is None:
+            heading_p = x('p', text=assignment['title'])
+            style_attrs(heading_p, skel.get('heading_attrs') or primary_attrs)
+            if not skel.get('heading_attrs'):
+                heading_p.set('style', (heading_p.get('style', '') + '; font-weight: bold; text-align: center; text-indent: 0;').lstrip('; '))
+            self.inline(heading_p, page, preview)
+            generated.append(heading_p)
+
+        def styled_p(text='', attrs=None):
+            p = x('p', text=text)
+            style_attrs(p, attrs or primary_attrs)
+            self.inline(p, page, preview)
+            return p
+
+        if assignment['slot'] == 'book_info':
+            bi = assignment['book_info']
+            rows = [
+                ('原文标题：', bi['title'], ''),
+                ('原文作者：', bi['author'], ''),
+                ('原文链接：', None, safe_external_url(bi.get('source_url', ''))),
+                ('总计章节：', f"总计 {bi['chapter_count']} 章", ''),
+                ('是否完结：', bi['status'], ''),
+            ]
+            for label, val, url in rows:
+                p = styled_p('', primary_attrs)
+                p.text = label
+                if url:
+                    a_attrs = {'href': url, 'data-studio-link': '1'}
+                    if preview:
+                        a_attrs['target'] = '_blank'
+                        a_attrs['rel'] = 'noopener noreferrer'
+                    ET.SubElement(p, '{' + XHTML + '}a', a_attrs).text = url
+                elif val is None:
+                    p.text = label + '未提供'
+                else:
+                    p.text = label + val
+                generated.append(p)
+
+            secondary_blocks = []
+            if assignment.get('intro') and assignment['intro'].get('blocks'):
+                intro_title = styled_p(assignment['intro'].get('title') or '内容简介', secondary_attrs)
+                secondary_blocks.append(intro_title)
+                for raw_block in assignment['intro']['blocks']:
+                    blk = parse_xml(raw_block)
+                    style_attrs(blk, secondary_attrs)
+                    self.inline(blk, page, preview)
+                    for a in elements(blk, 'a'):
+                        safe_href = safe_external_url(a.get('href', ''))
+                        if safe_href:
+                            a.set('href', safe_href)
+                            a.set('data-studio-link', '1')
+                            if preview:
+                                a.set('target', '_blank')
+                                a.set('rel', 'noopener noreferrer')
+                        else:
+                            a.attrib.pop('href', None)
+                    secondary_blocks.append(blk)
+            elif bi.get('extra_notes'):
+                for note_line in bi['extra_notes']:
+                    secondary_blocks.append(styled_p(note_line, secondary_attrs))
+
+            if secondary_blocks:
+                if divider_spec:
+                    div_el = x(divider_spec['tag'])
+                    style_attrs(div_el, divider_spec.get('attrs', {}))
+                    self.inline(div_el, page, preview)
+                    generated.append(div_el)
+                generated.extend(secondary_blocks)
+        else:
+            for raw_block in assignment.get('blocks', []):
+                blk = parse_xml(raw_block)
+                style_attrs(blk, primary_attrs)
+                self.inline(blk, page, preview)
+                for a in elements(blk, 'a'):
+                    safe_href = safe_external_url(a.get('href', ''))
+                    if safe_href:
+                        a.set('href', safe_href)
+                        a.set('data-studio-link', '1')
+                        if preview:
+                            a.set('target', '_blank')
+                            a.set('rel', 'noopener noreferrer')
+                    else:
+                        a.attrib.pop('href', None)
+                generated.append(blk)
+
+        replace(parents[flow], flow, generated)
+        link_color = '#ffd97d' if skel.get('link_tone') == 'dark' else '#1d4ed8'
+        extra_css = (
+            f'a[data-studio-link], a[data-studio-link]:visited {{ color: {link_color}; '
+            f'text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; word-break: break-word; }}\n'
+            f'p {{ overflow-wrap: anywhere; }}'
+        )
+        return self.document(assignment['title'], page, body, preview, extra_css=extra_css)
 
     def prune(self):
         """Keep dependencies of every reusable variant, including unused volume/last pages."""

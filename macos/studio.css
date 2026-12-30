@@ -50,12 +50,17 @@ button.border, .example, .binding .masterDrop, .transfer .masterDrop, .bubble, #
   button:not(.primary):hover, #page [contenteditable]:hover { background: var(--tint); }
   .counter, .counter b, #dialogbody label, #dialogbody details, #details details, .bubble,
   #proposalActions, #selection, #toast, #chat, .gateway, .transferRow, .transferTools,
-  .transferSlot, .transferAdvanced, .transferNote {
+  .transferSlot, .transferAdvanced, .transferNote, .transferMatterSummary, .transferMatterSection, .transferMatterReport {
     background-color: var(--canvas); color: var(--ink);
   }
-  .transferTargetChips li, .transferModeCard {
+  .transferTargetChips li, .transferModeCard, .transferMatterList li, .transferMatterReport li, #modal #dialogbody label.transferMatterRow {
     background-color: var(--paper); border-color: var(--border); color: var(--ink);
   }
+  .transferMatterBadge { background: var(--canvas); border-color: var(--border); color: var(--ink); }
+  .transferMatterBadge[data-tone="ok"] { background: #1d3c32; color: var(--positive); border-color: #2f5e4e; }
+  .transferMatterBadge[data-tone="warn"] { background: #413314; color: #f6cc74; border-color: #6b521f; }
+  .transferMatterBadge[data-tone="muted"] { color: var(--dim); }
+  .transferMatterWarn { color: #f6cc74 !important; }
   .transferModeCard:has(:checked) {
     background-color: var(--tint); border-color: var(--accent);
   }
